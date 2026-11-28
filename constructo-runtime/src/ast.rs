@@ -1,5 +1,6 @@
 //! The syntax trees for data-type declarations and data values.
 
+use crate::codec;
 use crate::diagnostics::Pos;
 use std::fmt;
 
@@ -210,6 +211,108 @@ impl fmt::Display for Type {
 }
 
 impl Value {
+    /// The name of a tagged value, as it is written, such as `Follow` for `Follow` or `Preferences` for
+    /// `Preferences { ... }`, whatever follows the name. A name that starts with a lower-case letter or `_`, such as
+    /// `true`, is a reference to a const, which is not resolved. `None` for any other kind of value.
+    pub fn tag(&self) -> Option<&str> {
+        match &self.kind {
+            ValueKind::Tagged { name, .. } => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The members of a record, either untagged, as in `{ x: 1 }`, or after a tag, as in `Move { x: 1 }`. `None` for
+    /// any other kind of value.
+    pub fn members(&self) -> Option<&[Member]> {
+        match &self.kind {
+            ValueKind::Record(members)
+            | ValueKind::Tagged {
+                body: Some(TaggedBody::Record(members)),
+                ..
+            } => Some(members),
+            _ => None,
+        }
+    }
+
+    /// The value of the member called `name` of a record, as for `members`. `None` if the value is not a record or
+    /// has no such member. A duplicate member is not an error here: the first is found.
+    pub fn field(&self, name: &str) -> Option<&Value> {
+        self.members()?.iter().find(|m| m.name == name).map(|m| &m.value)
+    }
+
+    /// The value of the member called `name` of a record, as for `field`, or an error at this value that says why
+    /// there is none, in the words of `check`: `Missing field layout in Preferences`, or for a value that is not a
+    /// record, `Expected a record but found Nat`. A duplicate member is not an error here: the first is found.
+    pub fn require_field(&self, name: &str) -> Result<&Value, codec::Error> {
+        let Some(members) = self.members() else {
+            return Err(codec::expected("a record", self));
+        };
+        match members.iter().find(|m| m.name == name) {
+            Some(member) => Ok(&member.value),
+            None => {
+                let owner = self.tag().unwrap_or("record");
+                Err(codec::Error::at(
+                    self.pos,
+                    format!("Missing field {} in {}", name, owner),
+                ))
+            }
+        }
+    }
+
+    // The `as_` accessors convert a value that should be of one kind, and are an error at the value if it is not, in
+    // the words of `check`, such as `Expected String but found Nat`.
+
+    /// The text of a string.
+    pub fn as_str(&self) -> Result<&str, codec::Error> {
+        match &self.kind {
+            ValueKind::Str(text) => Ok(text),
+            _ => Err(codec::expected("String", self)),
+        }
+    }
+
+    /// The elements of an array, either untagged, as in `[1, 2]`, or after a tag, as in `Users[u1, u2]`.
+    pub fn as_array(&self) -> Result<&[Value], codec::Error> {
+        match &self.kind {
+            ValueKind::Array(items)
+            | ValueKind::Tagged {
+                body: Some(TaggedBody::Array(items)),
+                ..
+            } => Ok(items),
+            _ => Err(codec::expected("an array", self)),
+        }
+    }
+
+    /// A `Bool` of the prelude: `True` or `False`, or `true` or `false`, which are the prelude's consts for them, or
+    /// the full names `constructo.prelude::True` and `constructo.prelude::False`, which a codec writes with
+    /// `Names::Full`. These names are known here, although the syntax knows no types, because a `Bool` is too common
+    /// for every reader to work this out again. They are accepted even when the prelude is not loaded.
+    pub fn as_bool(&self) -> Result<bool, codec::Error> {
+        match &self.kind {
+            ValueKind::Tagged { name, body: None } => match name.as_str() {
+                "true" | "True" | "constructo.prelude::True" => Ok(true),
+                "false" | "False" | "constructo.prelude::False" => Ok(false),
+                _ => Err(codec::expected("Bool", self)),
+            },
+            _ => Err(codec::expected("Bool", self)),
+        }
+    }
+
+    /// A `Nat`, as a `u64`. A number that is too large is an error at it.
+    pub fn as_u64(&self) -> Result<u64, codec::Error> {
+        codec::read_nat(self)
+    }
+
+    /// An `Int`, or a `Nat` widened to one, as an `i64`. A number that is too large is an error at it.
+    pub fn as_i64(&self) -> Result<i64, codec::Error> {
+        codec::read_int(self, true)
+    }
+
+    /// A `Float`, or a `Nat` or an `Int` widened to one, as the nearest `f64`. A number too large for an `f64` is an
+    /// error at it.
+    pub fn as_f64(&self) -> Result<f64, codec::Error> {
+        codec::read_float(self, true)
+    }
+
     /// Collects the names that the value uses on their own or as the tag of a body, with their positions. Any of them
     /// may refer to a const, which is for the caller to decide.
     pub fn names<'a>(&'a self, out: &mut Vec<(&'a str, Pos)>) {
@@ -227,5 +330,146 @@ impl Value {
             }
             ValueKind::Nat(_) | ValueKind::Int(_) | ValueKind::Float(_) | ValueKind::Str(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::codec::parse_one;
+
+    #[test]
+    fn a_tag_is_the_name_whatever_follows_it() {
+        assert_eq!(parse_one("Follow").unwrap().tag(), Some("Follow"));
+        assert_eq!(parse_one("Move { x: 1 }").unwrap().tag(), Some("Move"));
+        assert_eq!(parse_one("Write(\"hi\")").unwrap().tag(), Some("Write"));
+        assert_eq!(parse_one("true").unwrap().tag(), Some("true"));
+        assert_eq!(parse_one("\"Follow\"").unwrap().tag(), None);
+        assert_eq!(parse_one("{ x: 1 }").unwrap().tag(), None);
+    }
+
+    #[test]
+    fn members_are_those_of_a_record_tagged_or_not() {
+        let names = |text: &str| {
+            parse_one(text)
+                .unwrap()
+                .members()
+                .map(|ms| ms.iter().map(|m| m.name.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(names("{ x: 1, y: 2 }"), Some(vec!["x".to_string(), "y".to_string()]));
+        assert_eq!(names("Move { x: 1 }"), Some(vec!["x".to_string()]));
+        assert_eq!(names("Move {}"), Some(vec![]));
+        assert_eq!(names("Move"), None);
+        assert_eq!(names("Move(1)"), None);
+        assert_eq!(names("[1]"), None);
+    }
+
+    #[test]
+    fn a_field_is_found_by_its_name() {
+        let value = parse_one("Prefs { layout: Icons, start: \"/home\", start: \"/tmp\" }").unwrap();
+        assert_eq!(value.field("layout").and_then(|v| v.tag()), Some("Icons"));
+        assert_eq!(value.field("start").and_then(|v| v.as_str().ok()), Some("/home"));
+        assert!(value.field("missing").is_none());
+        assert!(parse_one("[1]").unwrap().field("layout").is_none());
+    }
+
+    #[test]
+    fn a_required_field_is_found_or_says_why_not() {
+        let value = parse_one("Prefs {\n  layout: Icons,\n  start: \"/home\",\n  start: \"/tmp\" }").unwrap();
+        assert_eq!(value.require_field("layout").unwrap().tag(), Some("Icons"));
+        assert_eq!(value.require_field("start").unwrap().as_str().unwrap(), "/home");
+        let missing = value.require_field("missing").unwrap_err();
+        assert_eq!(missing.message(), "Missing field missing in Prefs");
+        assert_eq!(missing.pos(), Some(value.pos));
+        let untagged = parse_one("{ x: 1 }").unwrap().require_field("y").unwrap_err();
+        assert_eq!(untagged.message(), "Missing field y in record");
+        let not_a_record = parse_one("\n  42").unwrap().require_field("x").unwrap_err();
+        assert_eq!(not_a_record.message(), "Expected a record but found Nat");
+        assert_eq!(not_a_record.pos().map(|p| (p.line, p.col)), Some((2, 3)));
+        let tagged_tuple = parse_one("Prefs(1)").unwrap().require_field("x").unwrap_err();
+        assert_eq!(tagged_tuple.message(), "Expected a record but found Prefs");
+    }
+
+    /// The message of the error of a conversion that fails.
+    fn refused<T: std::fmt::Debug>(result: Result<T, crate::codec::Error>) -> String {
+        result.unwrap_err().message().to_string()
+    }
+
+    #[test]
+    fn a_string_is_its_text() {
+        assert_eq!(parse_one("\"a\\nb\"").unwrap().as_str().unwrap(), "a\nb");
+        assert_eq!(
+            refused(parse_one("Follow").unwrap().as_str()),
+            "Expected String but found Follow"
+        );
+        assert_eq!(
+            refused(parse_one("42").unwrap().as_str()),
+            "Expected String but found Nat"
+        );
+    }
+
+    #[test]
+    fn an_array_is_its_elements_tagged_or_not() {
+        assert_eq!(parse_one("[1, 2]").unwrap().as_array().unwrap().len(), 2);
+        assert_eq!(parse_one("Users[1]").unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(
+            refused(parse_one("Users").unwrap().as_array()),
+            "Expected an array but found Users"
+        );
+        assert_eq!(
+            refused(parse_one("{ x: [1] }").unwrap().as_array()),
+            "Expected an array but found a record"
+        );
+    }
+
+    #[test]
+    fn a_bool_is_true_or_false_by_either_name() {
+        for (text, truth) in [
+            ("true", true),
+            ("True", true),
+            ("constructo.prelude::True", true),
+            ("false", false),
+            ("False", false),
+            ("constructo.prelude::False", false),
+        ] {
+            assert_eq!(parse_one(text).unwrap().as_bool().unwrap(), truth);
+        }
+        assert_eq!(
+            refused(parse_one("Yes").unwrap().as_bool()),
+            "Expected Bool but found Yes"
+        );
+        assert_eq!(
+            refused(parse_one("other.project::True").unwrap().as_bool()),
+            "Expected Bool but found other.project::True"
+        );
+        assert_eq!(
+            refused(parse_one("True(1)").unwrap().as_bool()),
+            "Expected Bool but found True"
+        );
+        assert_eq!(
+            refused(parse_one("\"true\"").unwrap().as_bool()),
+            "Expected Bool but found String"
+        );
+    }
+
+    #[test]
+    fn a_number_is_read_with_widening_and_must_fit() {
+        assert_eq!(parse_one("42").unwrap().as_u64().unwrap(), 42);
+        assert_eq!(refused(parse_one("-1").unwrap().as_u64()), "Expected Nat but found Int");
+        assert_eq!(
+            refused(parse_one("18446744073709551616").unwrap().as_u64()),
+            "The number 18446744073709551616 does not fit Nat"
+        );
+        assert_eq!(parse_one("-7").unwrap().as_i64().unwrap(), -7);
+        assert_eq!(parse_one("7").unwrap().as_i64().unwrap(), 7);
+        assert_eq!(
+            refused(parse_one("1.5").unwrap().as_i64()),
+            "Expected Int but found Float"
+        );
+        assert_eq!(parse_one("2.5").unwrap().as_f64().unwrap(), 2.5);
+        assert_eq!(parse_one("-3").unwrap().as_f64().unwrap(), -3.0);
+        assert_eq!(
+            refused(parse_one("\"1\"").unwrap().as_f64()),
+            "Expected Float but found String"
+        );
     }
 }

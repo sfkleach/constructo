@@ -28,21 +28,27 @@ How the generated code is used is in the
 A program can also read values without generated code, as a tree that is not checked against any type:
 
 ```rust
-use constructo_runtime::ast::ValueKind;
 use constructo_runtime::codec::{parse, write_text};
 
-let values = parse("Move { x: 1, y: -2 };").expect("a value");
-if let ValueKind::Tagged { name, .. } = &values[0].kind {
-    assert_eq!(name, "Move");
-}
-assert_eq!(write_text(&values), "Move { x: 1, y: -2 };\n");
+// In a function that returns a `Result`, such as `fn main() -> Result<(), Box<dyn std::error::Error>>`.
+let values = parse("Move { x: 1, y: -2, by: \"me\" };")?;
+assert_eq!(values[0].tag(), Some("Move"));
+assert_eq!(values[0].require_field("by")?.as_str()?, "me");
+assert_eq!(values[0].require_field("x")?.as_i64()?, 1);
+assert_eq!(write_text(&values), "Move { x: 1, y: -2, by: \"me\" };\n");
 ```
+
+A `Value` has accessors, so a program can read the parts it wants without a `match` on its `kind`. The lookups
+`tag`, `members` and `field` give an `Option`. `require_field` and the conversions `as_str`, `as_array`, `as_bool`,
+`as_u64`, `as_i64` and `as_f64` give a `Result`, whose error says what was wrong and where, in the words of
+`constructo check`, such as `Missing field by in Move` or `Expected String but found Nat`.
 
 ## Versions
 
 The version of this crate is that of `constructo`, since the two are released together, and `constructo` depends on
-exactly that version. Before 1.0, a change to the API is made only in a new minor version, as Cargo's rules for
-compatibility allow, so a generated file that names `0.1` works with every `0.1.x`.
+exactly that version. Before 1.0, as Cargo's rules for compatibility allow, a change to the API that could break a
+program is made only in a new minor version, and an addition comes in a patch version, so a generated file that names
+`0.1` works with every `0.1.x`.
 
 ## Licence
 

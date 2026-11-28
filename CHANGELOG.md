@@ -2,6 +2,15 @@
 
 Following the style in https://keepachangelog.com/en/1.0.0/
 
+## Unreleased
+
+### Added
+
+- `Value` in `constructo-runtime` has accessors for reading a tree of values without generated code. The lookups
+  `tag()`, `members()` and `field(name)` return an `Option`. `require_field(name)` and the conversions `as_str()`,
+  `as_array()`, `as_bool()`, `as_u64()`, `as_i64()` and `as_f64()` return a `Result`, whose error says what was
+  wrong and where, in the words of `check` (decision 58).
+
 ## v0.1.0 - 2026-11-27
 
 ### Added
