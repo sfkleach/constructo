@@ -19,6 +19,9 @@ lives in its own folder, together with the example files it uses.
 2. [Reading Constructo files](02-reading-constructo-files/README.md): read the
    preferences file into a Rust program, first without the type-definitions
    and then with them, and compare the two approaches.
+3. [Writing Constructo files](03-writing-constructo-files/README.md): read the
+   preferences file, change its bookmarks and write it back, and see what a
+   round-trip keeps and what it loses.
 
 ## Conventions in the lessons
 
