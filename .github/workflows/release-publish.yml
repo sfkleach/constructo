@@ -19,6 +19,12 @@ permissions:
   contents: write
   id-token: write
 
+# A step with no shell of its own is run with `bash -e`, without pipefail, so a pipeline whose first command fails
+# would succeed if its last did. With the shell named, it is run with `bash -eo pipefail`.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   publish:
     runs-on: ubuntu-24.04

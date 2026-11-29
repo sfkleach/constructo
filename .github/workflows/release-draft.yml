@@ -11,6 +11,12 @@ on:
 permissions:
   contents: write
 
+# A step with no shell of its own is run with `bash -e`, without pipefail, so a pipeline whose first command fails
+# would succeed if its last did. With the shell named, it is run with `bash -eo pipefail`.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   draft:
     runs-on: ubuntu-24.04
@@ -34,7 +40,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          version=$(sed -n '/^version *= *"/{s/^version *= *"\(.*\)"/\1/p;q}' Cargo.toml)
           if [[ "$TAG" != "v$version" && "$TAG" != "v$version-"* ]]; then
             echo "::error::The tag $TAG does not name the version v$version of Cargo.toml."
             exit 1
