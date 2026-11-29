@@ -259,6 +259,26 @@ impl Value {
         }
     }
 
+    /// The value of the member called `name` of a record, which can be changed, or the same error as
+    /// `require_field`. A duplicate member is not an error here: the first is found.
+    pub fn require_field_mut(&mut self, name: &str) -> Result<&mut Value, codec::Error> {
+        // The checks are made by `require_field`, before anything is borrowed mutably, because its error must look at
+        // `self`, which a mutable borrow being returned would not allow.
+        self.require_field(name)?;
+        let members = match &mut self.kind {
+            ValueKind::Record(members)
+            | ValueKind::Tagged {
+                body: Some(TaggedBody::Record(members)),
+                ..
+            } => members,
+            _ => unreachable!("require_field has found a record"),
+        };
+        match members.iter_mut().find(|m| m.name == name) {
+            Some(member) => Ok(&mut member.value),
+            None => unreachable!("require_field has found the member"),
+        }
+    }
+
     // The `as_` accessors convert a value that should be of one kind, and are an error at the value if it is not, in
     // the words of `check`, such as `Expected String but found Nat`.
 
@@ -279,6 +299,21 @@ impl Value {
                 ..
             } => Ok(items),
             _ => Err(codec::expected("an array", self)),
+        }
+    }
+
+    /// The elements of an array, as for `as_array`, which can be changed, added to and taken away from.
+    pub fn as_array_mut(&mut self) -> Result<&mut Vec<Value>, codec::Error> {
+        // The check is made by `as_array`, before anything is borrowed mutably, because its error must look at `self`,
+        // which a mutable borrow being returned would not allow.
+        self.as_array()?;
+        match &mut self.kind {
+            ValueKind::Array(items)
+            | ValueKind::Tagged {
+                body: Some(TaggedBody::Array(items)),
+                ..
+            } => Ok(items),
+            _ => unreachable!("as_array has found an array"),
         }
     }
 
@@ -471,5 +506,52 @@ mod tests {
             refused(parse_one("\"1\"").unwrap().as_f64()),
             "Expected Float but found String"
         );
+    }
+
+    /// The written text of a value, for comparing values whose positions differ, as those of a built value do.
+    fn text(value: &super::Value) -> String {
+        crate::codec::write_text(std::slice::from_ref(value))
+    }
+
+    #[test]
+    fn a_field_can_be_changed_in_place() {
+        let mut value = parse_one("Move { x: 1, y: 2 }").unwrap();
+        *value.require_field_mut("y").unwrap() = crate::codec::nat(3);
+        assert_eq!(text(&value), text(&parse_one("Move { x: 1, y: 3 }").unwrap()));
+        let mut untagged = parse_one("{ x: 1 }").unwrap();
+        *untagged.require_field_mut("x").unwrap() = crate::codec::string("one");
+        assert_eq!(text(&untagged), text(&parse_one("{ x: \"one\" }").unwrap()));
+    }
+
+    #[test]
+    fn a_field_to_change_has_the_errors_of_require_field() {
+        for (text, name) in [("Move { x: 1 }", "y"), ("{ x: 1 }", "y"), ("Move", "x"), ("[1]", "x")] {
+            let expected = parse_one(text).unwrap().require_field(name).unwrap_err().to_string();
+            let found = parse_one(text)
+                .unwrap()
+                .require_field_mut(name)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(found, expected);
+        }
+    }
+
+    #[test]
+    fn an_array_can_be_changed_in_place_tagged_or_not() {
+        let mut value = parse_one("[1, 2]").unwrap();
+        value.as_array_mut().unwrap().push(crate::codec::nat(3));
+        assert_eq!(text(&value), text(&parse_one("[1, 2, 3]").unwrap()));
+        let mut tagged = parse_one("Users[u1, u2]").unwrap();
+        tagged.as_array_mut().unwrap().remove(0);
+        assert_eq!(text(&tagged), text(&parse_one("Users[u2]").unwrap()));
+    }
+
+    #[test]
+    fn an_array_to_change_has_the_errors_of_as_array() {
+        for text in ["1", "\"a\"", "{ x: 1 }", "Users", "Users(1)"] {
+            let expected = parse_one(text).unwrap().as_array().unwrap_err().to_string();
+            let found = parse_one(text).unwrap().as_array_mut().unwrap_err().to_string();
+            assert_eq!(found, expected);
+        }
     }
 }
