@@ -11,9 +11,14 @@ reference.
 The numbered lessons build on each other, so read them in order. Each lesson
 lives in its own folder, together with the example files it uses.
 
+0. [Getting started](00-getting-started/README.md): install `cargo` and the
+   `constructo` tool on your computer.
 1. [Preferences files](01-preferences-file/README.md): describe the settings
    of a file explorer as types, write a preferences file that matches them, and
    check it with `constructo check`.
+2. [Reading Constructo files](02-reading-constructo-files/README.md): read the
+   preferences file into a Rust program, first without the type-definitions
+   and then with them, and compare the two approaches.
 
 ## Conventions in the lessons
 

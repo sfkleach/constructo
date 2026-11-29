@@ -15,8 +15,8 @@ comes with a built-in way of describing the structure of the data.
 ## Prerequisites
 
 Make sure the `constructo` tool is installed before proceeding with
-this lesson. See the [README.md](../../../README.md) file for installation
-instructions. 
+this lesson. See [lesson 00, Getting Started](../00-getting-started/README.md)
+for how to install it.
 
 N.B. If you are an experienced programmer you may find that reading this
 tutorial is enough. But the tool allows you to rehearse the example

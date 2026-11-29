@@ -65,8 +65,9 @@ also an iterator of the values, which stops after the first error, and a limit o
 ## Versions
 
 The version of this crate is that of `constructo`, since the two are released together, and `constructo` depends on
-exactly that version. A generated file names the version of the `constructo` that wrote it as the least version of
-this crate that it needs, since it may call what was added in that version.
+exactly that version. Before 1.0, as Cargo's rules for compatibility allow, a breaking change to the API is made only
+in a new minor version, and an addition comes in a patch version, so a generated file that names `0.1` works with
+every `0.1.x`.
 
 ## Licence
 
