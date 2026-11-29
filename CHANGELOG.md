@@ -2,6 +2,14 @@
 
 Following the style in https://keepachangelog.com/en/1.0.0/
 
+## Unreleased
+
+### Added
+
+- `Value` in `constructo-runtime` has `require_field_mut(name)` and `as_array_mut()`, for changing a tree of values in
+  place without generated code. They check as `require_field` and `as_array` do, with the same errors, and give a
+  mutable reference (decision 59).
+
 ## v0.1.1 - 2026-11-28
 
 ### Added
