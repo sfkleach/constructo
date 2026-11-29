@@ -32,17 +32,31 @@ jobs:
             exit 1
           fi
 
-      # The draft is the record that release-draft.yml tested the tag, so a tag without one is not published.
-      - name: Check that the tag has a draft release
+      # The draft is the record that release-draft.yml tested the tag, so a tag without one is not published. A tag
+      # with more than one is refused, since which was tested last cannot be told from here, and a tag that has been
+      # released already is refused too. The draft is then published by its id, so that it is the one that was checked.
+      - name: Find the one draft release of the tag
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: |
-          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
-          if [[ "$draft" != "true" ]]; then
-            echo "::error::The release $TAG is not a draft, so it has been published already or was not made."
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            | jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | "\(.id) \(.draft)"')
+          drafts=()
+          while read -r id draft; do
+            [[ -z "$id" ]] && continue
+            if [[ "$draft" != "true" ]]; then
+              echo "::error::The tag $TAG has been released already, as release $id."
+              exit 1
+            fi
+            drafts+=("$id")
+          done <<< "$releases"
+          if [[ ${#drafts[@]} -ne 1 ]]; then
+            echo "::error::The tag $TAG has ${#drafts[@]} draft releases, and should have one: run release-draft again."
             exit 1
           fi
+          echo "id=${drafts[0]}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,5 +81,5 @@ jobs:
       - name: Publish the draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          ID: ${{ steps.draft.outputs.id }}
+        run: gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest=true --silent
