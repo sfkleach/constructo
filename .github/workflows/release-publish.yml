@@ -25,6 +25,12 @@ defaults:
   run:
     shell: bash
 
+# The two release workflows share one group for each tag, so that a draft is never replaced while it is being
+# published, and a run waits for the other rather than cancelling it.
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-24.04
