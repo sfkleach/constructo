@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "constructo-runtime"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f792f252c342761fdbd3bf5d3fb0b6a9829cfaff78f8334a731ee9ed4a596038"
+checksum = "10b89c097268ea3468a8f03e6a3552dffdd23c7d7f9c1e5757ae736a9e770f0f"
 
 [[package]]
 name = "read-prefs-typed"

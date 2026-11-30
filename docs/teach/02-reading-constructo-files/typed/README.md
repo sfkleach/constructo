@@ -27,7 +27,7 @@ To create a project like this yourself, start with:
 ```console
 $ cargo new read-prefs-typed
 $ cd read-prefs-typed
-$ cargo add constructo-runtime@0.1.1
+$ cargo add constructo-runtime@0.1.2
 ```
 
 Then copy `explorer.types` into the project folder and generate the code from

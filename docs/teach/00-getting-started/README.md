@@ -57,7 +57,7 @@ Again, check first whether you already have it:
 
 ```console
 $ constructo --version
-constructo 0.1.0
+constructo 0.1.2
 ```
 
 If it prints a version number, `constructo` is already installed and you are
@@ -78,7 +78,7 @@ works:
 
 ```console
 $ constructo --version
-constructo 0.1.0
+constructo 0.1.2
 ```
 
 That's it: you are ready for [lesson 01](../01-preferences-file/README.md).
