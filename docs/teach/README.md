@@ -22,6 +22,8 @@ lives in its own folder, together with the example files it uses.
 3. [Writing Constructo files](03-writing-constructo-files/README.md): read the
    preferences file, change its bookmarks and write it back, and see what a
    round-trip keeps and what it loses.
+4. [Projects](04-projects/README.md): split the types into two files and
+   make them into a project, so that a command only has to name the folder.
 
 ## Conventions in the lessons
 
