@@ -1,0 +1,22 @@
+// The quiz is a tree. Each question leads to another node for each reply, and
+// the leaves are the answers that the quiz can guess. The types of who added
+// what, and when, are in submissions.types.
+enum Node =
+    Question {
+        text: String,
+        yes: Node,
+        no: Node,
+        submitted: Submission,
+        tally: Tally,
+        alternatives: [Alternative],
+    },
+    Answer {
+        thing: String,
+        submitted: Submission,
+    };
+
+// How many times a question has been answered each way.
+enum Tally = Tally { answered_yes: Nat, answered_no: Nat };
+
+// A question that someone has proposed in place of the one in the quiz.
+enum Alternative = Alternative { text: String, submitted: Submission };

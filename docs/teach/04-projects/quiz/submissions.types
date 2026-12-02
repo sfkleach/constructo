@@ -1,0 +1,5 @@
+// Who added something, and when. Nothing here is about the quiz.
+enum Submission = Submission { by: String, on: Date };
+
+// A day of the calendar.
+enum Date = Date { year: Nat, month: Nat, day: Nat };

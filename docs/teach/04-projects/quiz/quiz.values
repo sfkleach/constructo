@@ -1,0 +1,30 @@
+// A small quiz, which can guess three things.
+Question {
+    text: "Is it alive?",
+    yes: Question {
+        text: "Does it bark?",
+        yes: Answer {
+            thing: "a dog",
+            submitted: Submission { by: "alex", on: Date { year: 2026, month: 11, day: 3 } },
+        },
+        no: Answer {
+            thing: "a cabbage",
+            submitted: Submission { by: "sam", on: Date { year: 2026, month: 11, day: 17 } },
+        },
+        submitted: Submission { by: "sam", on: Date { year: 2026, month: 11, day: 17 } },
+        tally: Tally { answered_yes: 4, answered_no: 8 },
+        alternatives: [],
+    },
+    no: Answer {
+        thing: "a pebble",
+        submitted: Submission { by: "alex", on: Date { year: 2026, month: 11, day: 3 } },
+    },
+    submitted: Submission { by: "alex", on: Date { year: 2026, month: 11, day: 3 } },
+    tally: Tally { answered_yes: 12, answered_no: 5 },
+    alternatives: [
+        Alternative {
+            text: "Is it an animal?",
+            submitted: Submission { by: "kim", on: Date { year: 2026, month: 11, day: 20 } },
+        },
+    ],
+};
