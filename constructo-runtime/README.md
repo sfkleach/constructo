@@ -40,9 +40,27 @@ assert_eq!(write_text(&values), "Move { x: 1, y: -2, by: \"me\" };\n");
 
 A `Value` has accessors, so a program can read the parts it wants without a `match` on its `kind`. The lookups
 `tag`, `members` and `field` give an `Option`. `require_field` and the conversions `as_str`, `as_array`, `as_bool`,
-`as_u64`, `as_i64` and `as_f64` give a `Result`, whose error says what was wrong and where, in the words of
+`as_option`, `as_u64`, `as_i64` and `as_f64` give a `Result`, whose error says what was wrong and where, in the words of
 `constructo check`, such as `Missing field by in Move` or `Expected String but found Nat`. To change a tree in
 place, `require_field_mut` and `as_array_mut` give the same checks and errors, and a mutable reference.
+
+## Reading a stream
+
+`codec::Reader` reads the values of a stream one at a time, and hands back each one as soon as its `;` has arrived, so
+a program can handle the values of a pipe or a connection that stays open:
+
+```rust
+use constructo_runtime::codec::Reader;
+
+let mut input = Reader::new(std::io::stdin().lock());
+while let Some(value) = input.read()? {
+    // Handle the value.
+}
+```
+
+Lines and columns in errors are those in the whole stream, and an error in one value does not stop the reader. It is
+also an iterator of the values, which stops after the first error, and a limit on the size of a value can be set with
+`set_max_value_bytes`. The generated codec has a typed reader built on it, `Codec::reader`.
 
 ## Versions
 
