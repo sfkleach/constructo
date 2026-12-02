@@ -157,9 +157,10 @@ server, which can reject one bad message and keep the connection open.
 - The iterators stop after the first error, as the task says and as `convert`
   does for lines. A caller that wants to carry on uses `read`.
 
-An unterminated string does not swallow the values after it, because a newline
-ends the string in the framer as in the lexer. Only a `;` later on the same
-line is taken into the bad value.
+An unterminated string does not swallow every value after it, because a newline
+ends the string in the framer as in the lexer. A `;` later on the same line is
+inside the string, for the lexer too, so the bad value runs on to the next `;`
+after the line, and the values after that are read as usual.
 
 ## Tests
 
@@ -171,8 +172,8 @@ In `constructo-runtime`:
   1 forces every token, every string and every multi-byte character across a
   buffer boundary.
 - **Framing cases.** A `;` in a string, in a comment and after an escaped
-  quote; an unterminated string followed by a newline and a good value, which
-  must still be read; a `//` comment at the end of input without a newline; a final value
+  quote; an unterminated string, after which reading carries on from the
+  first `;` after its line; a `//` comment at the end of input without a newline; a final value
   without a `;`; empty input; input with only comments; a BOM at the start,
   and a U+FEFF character later in the input, which must not be stripped.
 - **No read-ahead.** Use a `Read` that serves `Some(true);` and then panics if

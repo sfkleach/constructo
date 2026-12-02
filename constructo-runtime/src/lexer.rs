@@ -79,10 +79,16 @@ pub fn strip_bom(text: &str) -> &str {
 
 /// Splits `text` into tokens, always ending with a single `Tok::Eof`.
 pub fn lex(text: &str) -> Vec<Token> {
-    let text = strip_bom(text);
+    lex_from(strip_bom(text), Pos { line: 1, col: 1 })
+}
+
+/// Splits `text` into tokens, as `lex` does, for a text that is a part of a longer one and starts at `start` in it, so
+/// that the positions of the tokens are those in the whole. The text is not the start of the whole, so a byte order
+/// mark at its start is not removed.
+pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
-    let (mut i, mut line, mut col) = (0usize, 1u32, 1u32);
+    let (mut i, mut line, mut col) = (0usize, start.line, start.col);
     while i < chars.len() {
         let c = chars[i];
         let pos = Pos { line, col };

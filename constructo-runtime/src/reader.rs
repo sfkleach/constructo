@@ -1,0 +1,439 @@
+//! Reading the values of a stream one at a time, as each arrives.
+//!
+//! The reader works in two steps. It first finds where the next value ends in the bytes of the stream, which is at the
+//! first `;` that is outside a string and a comment. Then it parses the text of that one value, with the parser that
+//! reads a whole text, starting at the line and column where the value began. So the parser need not be incremental,
+//! and a value is read exactly as it is in a whole text.
+
+use crate::ast::Value;
+use crate::codec::Error;
+use crate::diagnostics::Pos;
+use crate::parser::{parse_stream_value, Experimental};
+use std::io::{BufRead, ErrorKind};
+
+/// The bytes of a byte order mark in UTF-8.
+const BOM: &[u8] = b"\xEF\xBB\xBF";
+
+/// Reads the values of a stream one at a time, as each arrives.
+///
+/// `read` returns a value as soon as its `;` has been read, without waiting for anything after it, so it suits a pipe
+/// or a connection that stays open. The line and column of a value, and of an error in it, are those in the whole
+/// stream. A byte order mark at the start of the stream is removed.
+///
+/// An error in a value, such as a syntax error or text that is not UTF-8, is returned by the `read` of that value, and
+/// the next `read` carries on with the value after it, since where the bad value ends is known. An error in reading the
+/// stream, or a value over the limit of `set_max_value_bytes`, is fatal: every later `read` returns it again.
+///
+/// The reader is also an `Iterator` of the values, which stops after the first error.
+///
+/// A string that is not closed ends at the end of its line, as it does for the parser, so a `;` later on that line is
+/// inside the string and does not end the value. The bad value then runs on to the next `;`, and the values after that
+/// are read as usual.
+pub struct Reader<R> {
+    inner: R,
+    /// The position in the stream at which the next value starts.
+    next: Pos,
+    /// Whether nothing has been read yet, so that a byte order mark is removed only at the start of the stream.
+    at_start: bool,
+    max_value_bytes: Option<usize>,
+    /// The error that ended the stream, which every later `read` returns.
+    fatal: Option<Error>,
+    /// Whether the iterator has returned an error, after which it stops.
+    done: bool,
+}
+
+/// Where the reader is in the text of a value as it looks for the `;` that ends it. Each byte that matters is ASCII,
+/// and in UTF-8 a byte below 0x80 is always a whole character, so the bytes can be looked at one at a time, and a
+/// character that is split between two reads of the stream needs no special care.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Normal,
+    /// After a `/`, which starts a comment if another `/` follows it.
+    Slash,
+    Comment,
+    String,
+    /// After a `\` in a string, whose next byte is part of the escape.
+    Escape,
+}
+
+impl State {
+    /// The state after `byte`, or `None` if the byte is the `;` that ends the value.
+    fn next(self, byte: u8) -> Option<State> {
+        Some(match (self, byte) {
+            (State::Normal | State::Slash, b';') => return None,
+            (State::Normal | State::Slash, b'"') => State::String,
+            (State::Normal, b'/') => State::Slash,
+            (State::Slash, b'/') => State::Comment,
+            (State::Normal | State::Slash, _) => State::Normal,
+            (State::Comment, b'\n') => State::Normal,
+            (State::Comment, _) => State::Comment,
+            // A string cannot span lines: the lexer ends it at a newline with an error, even after a `\`, and goes on
+            // with what follows as it would after a string. Doing the same here means that a string that is not closed
+            // does not swallow the values on the lines after it.
+            (State::String | State::Escape, b'\n') => State::Normal,
+            (State::String, b'\\') => State::Escape,
+            (State::String, b'"') => State::Normal,
+            (State::String | State::Escape, _) => State::String,
+        })
+    }
+}
+
+impl<R: BufRead> Reader<R> {
+    /// A reader of the values of `inner`, from its start, with no limit on the size of a value.
+    pub fn new(inner: R) -> Reader<R> {
+        Reader {
+            inner,
+            next: Pos { line: 1, col: 1 },
+            at_start: true,
+            max_value_bytes: None,
+            fatal: None,
+            done: false,
+        }
+    }
+
+    /// Sets the most bytes that one value may take in the stream, counting the white space and comments before it and
+    /// its `;`, or removes the limit with `None`, which is the default. A value that is longer is a fatal error, so
+    /// that a value that never ends cannot use memory without limit. There is no default because no one size suits
+    /// every program and every machine.
+    pub fn set_max_value_bytes(&mut self, limit: Option<usize>) {
+        self.max_value_bytes = limit;
+    }
+
+    /// The most bytes that one value may take in the stream, if there is a limit.
+    pub fn max_value_bytes(&self) -> Option<usize> {
+        self.max_value_bytes
+    }
+
+    /// The next value, or `None` at the end of the stream.
+    pub fn read(&mut self) -> Result<Option<Value>, Error> {
+        if let Some(error) = &self.fatal {
+            return Err(error.clone());
+        }
+        let bytes = match self.frame() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.fatal = Some(error.clone());
+                return Err(error);
+            }
+        };
+        let start = self.next;
+        let mut bytes = &bytes[..];
+        if std::mem::take(&mut self.at_start) {
+            bytes = bytes.strip_prefix(BOM).unwrap_or(bytes);
+        }
+        self.next = advance(start, bytes);
+        let text = std::str::from_utf8(bytes)
+            .map_err(|e| Error::at(advance(start, &bytes[..e.valid_up_to()]), "Invalid UTF-8 in the text"))?;
+        parse_stream_value(text, start, Experimental::default()).map_err(|e| Error::at(e.pos, e.message))
+    }
+
+    /// The stream, where the reader has got to in it: just after the `;` of the last value read. What has not been read
+    /// is still in it, including what it holds in its buffer.
+    pub fn into_inner(self) -> R {
+        self.inner
+    }
+
+    /// The bytes of the next value and of the white space and comments before it, with the `;` that ends it, or all
+    /// that is left of the stream if no `;` ends it. They are consumed from the stream, and nothing after them is.
+    fn frame(&mut self) -> Result<Vec<u8>, Error> {
+        let mut bytes = Vec::new();
+        let mut state = State::Normal;
+        loop {
+            let available = match self.inner.fill_buf() {
+                Ok(available) => available,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(Error::at(advance(self.next, &bytes), e.to_string())),
+            };
+            if available.is_empty() {
+                return Ok(bytes);
+            }
+            let mut used = available.len();
+            let mut ended = false;
+            for (i, &byte) in available.iter().enumerate() {
+                match state.next(byte) {
+                    Some(after) => state = after,
+                    None => {
+                        used = i + 1;
+                        ended = true;
+                        break;
+                    }
+                }
+            }
+            if let Some(limit) = self.max_value_bytes {
+                if bytes.len() + used > limit {
+                    return Err(Error::at(
+                        self.next,
+                        format!("The value is longer than the limit of {} bytes", limit),
+                    ));
+                }
+            }
+            bytes.extend_from_slice(&available[..used]);
+            self.inner.consume(used);
+            if ended {
+                return Ok(bytes);
+            }
+        }
+    }
+}
+
+impl<R: BufRead> Iterator for Reader<R> {
+    type Item = Result<Value, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let item = self.read().transpose();
+        self.done = matches!(item, Some(Err(_)));
+        item
+    }
+}
+
+/// The position after `bytes`, which start at `pos`. A column is a character, so a byte that continues a character in
+/// UTF-8 is not counted.
+fn advance(mut pos: Pos, bytes: &[u8]) -> Pos {
+    for &byte in bytes {
+        if byte == b'\n' {
+            pos.line += 1;
+            pos.col = 1;
+        } else if byte & 0xC0 != 0x80 {
+            pos.col += 1;
+        }
+    }
+    pos
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::parse;
+    use std::io::{BufReader, Read};
+
+    /// The values that a reader gives before its first error, and the error, if any.
+    fn read_all<R: BufRead>(reader: &mut Reader<R>) -> (Vec<Value>, Option<Error>) {
+        let mut values = Vec::new();
+        loop {
+            match reader.read() {
+                Ok(Some(value)) => values.push(value),
+                Ok(None) => return (values, None),
+                Err(error) => return (values, Some(error)),
+            }
+        }
+    }
+
+    /// Reads `text` one value at a time, through a buffer of `capacity` bytes.
+    fn read_text(text: &str, capacity: usize) -> (Vec<Value>, Option<Error>) {
+        read_all(&mut Reader::new(BufReader::with_capacity(capacity, text.as_bytes())))
+    }
+
+    const TEXTS: &[&str] = &[
+        "",
+        "  // Only a comment.",
+        "// Only a comment.\n",
+        "1;",
+        "1",
+        "1;2;3",
+        "1;2;3;",
+        "1;;2",
+        ";1",
+        "1; ;",
+        "a b;",
+        "1; 2 3;",
+        "[1, 2",
+        "[1, 2;",
+        "\"a;b\";",
+        "\"a\\\";b\";c;",
+        "x; // c;\ny;",
+        "1 // No newline at the end.",
+        "x;/;y",
+        "x;/\"a;b\";",
+        "1.;",
+        "\"\\q;\";",
+        "\"open;\n2;",
+        "Move { x: 1, y: \"é;\" };\nnull;",
+        "\"😀\"; ü; ;",
+        "\u{feff}1;2;",
+        "1;\u{feff}2;",
+        "Some(true);\nnull;\nSome(maybe);\n",
+        "Preferences {\n    show_hidden: true,\n    bookmarks: [\"/a\", \"/b\"],\n};\n",
+        "{ a: [1, 2.5, -3], b: \"x\\u0041\" }; T(1, n: 2);",
+        "[[[[[[[[[[1]]]]]]]]]];",
+    ];
+
+    #[test]
+    fn reading_one_value_at_a_time_agrees_with_parse() {
+        for text in TEXTS {
+            for capacity in [1, 3, 8192] {
+                let (values, error) = read_text(text, capacity);
+                match parse(text) {
+                    Ok(expected) => {
+                        assert_eq!(error, None, "{text:?} with a buffer of {capacity}");
+                        assert_eq!(values, expected, "{text:?} with a buffer of {capacity}");
+                    }
+                    Err(expected) => {
+                        assert_eq!(error, Some(expected), "{text:?} with a buffer of {capacity}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_of_white_space_and_comments_is_the_end() {
+        assert_eq!(read_text("1;  // The end.\n  ", 1), (parse("1;").unwrap(), None));
+        assert_eq!(read_text("", 1), (vec![], None));
+    }
+
+    #[test]
+    fn a_semi_colon_in_a_string_or_a_comment_does_not_end_the_value() {
+        let (values, error) = read_text("[\"a;\", // b;\n \"c\\\";\"];\n2;", 1);
+        assert_eq!(error, None);
+        assert_eq!(values.len(), 2);
+        assert_eq!(values[0].as_array().unwrap().len(), 2);
+    }
+
+    /// A stream that serves its text and panics if it is read again after all of it has been consumed, as a pipe
+    /// would block when the writer has written nothing more.
+    struct Once {
+        text: &'static [u8],
+        at: usize,
+    }
+
+    impl Read for Once {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.fill_buf()?.len().min(out.len());
+            out[..n].copy_from_slice(&self.text[self.at..self.at + n]);
+            self.consume(n);
+            Ok(n)
+        }
+    }
+
+    impl BufRead for Once {
+        fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+            assert!(self.at < self.text.len(), "the reader waited for more input");
+            Ok(&self.text[self.at..])
+        }
+
+        fn consume(&mut self, n: usize) {
+            self.at += n;
+        }
+    }
+
+    #[test]
+    fn a_value_is_returned_without_reading_past_its_semi_colon() {
+        let mut reader = Reader::new(Once {
+            text: b"Some(true);",
+            at: 0,
+        });
+        let value = reader.read().unwrap().unwrap();
+        assert_eq!(value.tag(), Some("Some"));
+    }
+
+    #[test]
+    fn positions_are_those_in_the_whole_stream() {
+        let (values, error) = read_text("Some(true);\nnull;\n  Some(\"é\", [maybe;\n", 1);
+        assert_eq!(values.len(), 2);
+        assert_eq!(values[1].pos, Pos { line: 2, col: 1 });
+        let error = error.unwrap();
+        assert_eq!(error.pos(), Some(Pos { line: 3, col: 19 }));
+        assert_eq!(error.message(), "Expected comma or ']'");
+    }
+
+    #[test]
+    fn reading_carries_on_after_a_bad_value_but_the_iterator_stops() {
+        // The `;` after the string that is not closed is inside it, so the bad value runs on to the end of `2;`.
+        let text = "1;\n\"open;\n2;\n[;\n\"\\q\";\n6;";
+        let mut reader = Reader::new(text.as_bytes());
+        assert!(reader.read().unwrap().is_some());
+        assert_eq!(reader.read().unwrap_err().message(), "Unterminated string");
+        assert_eq!(reader.read().unwrap_err().message(), "Expected value");
+        assert_eq!(reader.read().unwrap_err().message(), "Invalid escape in string");
+        let last = reader.read().unwrap().unwrap();
+        assert_eq!(last.pos, Pos { line: 6, col: 1 });
+        assert!(reader.read().unwrap().is_none());
+
+        let items: Vec<_> = Reader::new(text.as_bytes()).collect();
+        assert_eq!(items.len(), 2);
+        assert!(items[0].is_ok() && items[1].is_err());
+    }
+
+    #[test]
+    fn text_that_is_not_utf8_is_an_error_in_its_value_only() {
+        let mut reader = Reader::new(&b"1;\n2\xff;\n3;"[..]);
+        assert!(reader.read().unwrap().is_some());
+        let error = reader.read().unwrap_err();
+        assert_eq!(error.pos(), Some(Pos { line: 2, col: 2 }));
+        assert_eq!(error.message(), "Invalid UTF-8 in the text");
+        assert_eq!(reader.read().unwrap().unwrap().pos, Pos { line: 3, col: 1 });
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_removed_only_at_the_start() {
+        let (values, error) = read_text("\u{feff}1;", 1);
+        assert_eq!((values[0].pos, error), (Pos { line: 1, col: 1 }, None));
+        let (values, error) = read_text("1;\u{feff}2;", 1);
+        assert_eq!(values.len(), 1);
+        assert_eq!(error.unwrap().message(), "Unexpected character '\u{feff}'");
+    }
+
+    #[test]
+    fn the_stream_is_left_just_after_the_last_value() {
+        let mut reader = Reader::new(BufReader::with_capacity(4, "1;\n2; the rest".as_bytes()));
+        reader.read().unwrap();
+        reader.read().unwrap();
+        let mut rest = String::new();
+        reader.into_inner().read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, " the rest");
+    }
+
+    #[test]
+    fn a_value_over_the_limit_is_a_fatal_error() {
+        let mut reader = Reader::new("12;\n1234;\n5;".as_bytes());
+        reader.set_max_value_bytes(Some(4));
+        assert_eq!(reader.max_value_bytes(), Some(4));
+        assert!(reader.read().unwrap().is_some());
+        let error = reader.read().unwrap_err();
+        assert_eq!(error.message(), "The value is longer than the limit of 4 bytes");
+        assert_eq!(error.pos(), Some(Pos { line: 1, col: 4 }));
+        assert_eq!(reader.read().unwrap_err(), error);
+    }
+
+    #[test]
+    fn a_value_of_exactly_the_limit_is_read() {
+        let mut reader = Reader::new("123;".as_bytes());
+        reader.set_max_value_bytes(Some(4));
+        assert!(reader.read().unwrap().is_some());
+    }
+
+    #[test]
+    fn the_limit_stops_a_value_that_never_ends() {
+        let mut reader = Reader::new(BufReader::new(std::io::repeat(b'[')));
+        reader.set_max_value_bytes(Some(100_000));
+        assert!(reader.read().is_err());
+    }
+
+    #[test]
+    fn without_a_limit_a_long_value_is_read() {
+        let text = format!("\"{}\";", "x".repeat(1_000_000));
+        let mut reader = Reader::new(text.as_bytes());
+        assert_eq!(reader.max_value_bytes(), None);
+        assert_eq!(reader.read().unwrap().unwrap().as_str().unwrap().len(), 1_000_000);
+    }
+
+    /// A stream that fails whenever it is read.
+    struct Broken;
+
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("the disk is on fire"))
+        }
+    }
+
+    #[test]
+    fn an_error_in_reading_the_stream_is_fatal() {
+        let mut reader = Reader::new(BufReader::new(Broken));
+        let error = reader.read().unwrap_err();
+        assert_eq!(error.message(), "the disk is on fire");
+        assert_eq!(reader.read().unwrap_err(), error);
+    }
+}
