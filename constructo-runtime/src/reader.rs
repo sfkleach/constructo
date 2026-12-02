@@ -142,7 +142,16 @@ impl<R: BufRead> Reader<R> {
             let available = match self.inner.fill_buf() {
                 Ok(available) => available,
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                Err(e) => return Err(Error::at(advance(self.next, &bytes), e.to_string())),
+                Err(e) => {
+                    // The position is counted as it is for a value that is read, without a byte order mark at the
+                    // start of the stream.
+                    let read = if self.at_start {
+                        bytes.strip_prefix(BOM).unwrap_or(&bytes)
+                    } else {
+                        &bytes
+                    };
+                    return Err(Error::at(advance(self.next, read), e.to_string()));
+                }
             };
             if available.is_empty() {
                 return Ok(bytes);
@@ -190,14 +199,15 @@ impl<R: BufRead> Iterator for Reader<R> {
 }
 
 /// The position after `bytes`, which start at `pos`. A column is a character, so a byte that continues a character in
-/// UTF-8 is not counted.
+/// UTF-8 is not counted. A stream may never end, so a line or a column stops at the largest there can be rather than
+/// overflow, which would panic or wrap round.
 fn advance(mut pos: Pos, bytes: &[u8]) -> Pos {
     for &byte in bytes {
         if byte == b'\n' {
-            pos.line += 1;
+            pos.line = pos.line.saturating_add(1);
             pos.col = 1;
         } else if byte & 0xC0 != 0x80 {
-            pos.col += 1;
+            pos.col = pos.col.saturating_add(1);
         }
     }
     pos
@@ -427,6 +437,56 @@ mod tests {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
             Err(std::io::Error::other("the disk is on fire"))
         }
+    }
+
+    /// A stream that serves its text, and then fails.
+    struct FailsAfter(&'static [u8]);
+
+    impl Read for FailsAfter {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() {
+                return Err(std::io::Error::other("the disk is on fire"));
+            }
+            let n = self.0.len().min(out.len());
+            out[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn the_position_of_an_error_in_reading_does_not_count_a_byte_order_mark() {
+        let mut reader = Reader::new(BufReader::new(FailsAfter(b"\xEF\xBB\xBF1")));
+        assert_eq!(reader.read().unwrap_err().pos(), Some(Pos { line: 1, col: 2 }));
+        let mut reader = Reader::new(BufReader::new(FailsAfter(b"1;\xEF\xBB\xBF2")));
+        reader.read().unwrap();
+        assert_eq!(reader.read().unwrap_err().pos(), Some(Pos { line: 1, col: 5 }));
+    }
+
+    #[test]
+    fn a_position_stops_at_the_largest_rather_than_overflow() {
+        let near = Pos {
+            line: u32::MAX - 1,
+            col: u32::MAX - 1,
+        };
+        assert_eq!(
+            advance(near, b"abc"),
+            Pos {
+                line: u32::MAX - 1,
+                col: u32::MAX
+            }
+        );
+        assert_eq!(advance(near, b"\n\n\n"), Pos { line: u32::MAX, col: 1 });
+        let value = parse_stream_value("  [1, 2];", near, Experimental::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            value.pos,
+            Pos {
+                line: u32::MAX - 1,
+                col: u32::MAX
+            }
+        );
     }
 
     #[test]

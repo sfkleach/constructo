@@ -85,6 +85,9 @@ pub fn lex(text: &str) -> Vec<Token> {
 /// Splits `text` into tokens, as `lex` does, for a text that is a part of a longer one and starts at `start` in it, so
 /// that the positions of the tokens are those in the whole. The text is not the start of the whole, so a byte order
 /// mark at its start is not removed.
+///
+/// A position stops at the largest line or column there can be rather than overflow, which a stream that never ends
+/// could otherwise make it do.
 pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
@@ -94,15 +97,15 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
         let pos = Pos { line, col };
         if c == '\n' {
             i += 1;
-            line += 1;
+            line = line.saturating_add(1);
             col = 1;
         } else if c.is_whitespace() {
             i += 1;
-            col += 1;
+            col = col.saturating_add(1);
         } else if c == '/' && chars.get(i + 1) == Some(&'/') {
             while i < chars.len() && chars[i] != '\n' {
                 i += 1;
-                col += 1;
+                col = col.saturating_add(1);
             }
         } else if c.is_ascii_digit() || c == '+' || c == '-' {
             let (tok, end, error_at) = scan_number(&chars, i);
@@ -111,13 +114,13 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
                     Tok::Error(message),
                     Pos {
                         line,
-                        col: col + (index - i) as u32,
+                        col: col.saturating_add((index - i) as u32),
                     },
                 ),
                 None => (tok, pos),
             };
             tokens.push(Token { tok, pos });
-            col += (end - i) as u32;
+            col = col.saturating_add((end - i) as u32);
             i = end;
         } else if c == '"' {
             let (tok, end, error_at) = match scan_string(&chars, i) {
@@ -127,18 +130,18 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
             let pos = match error_at {
                 Some(index) => Pos {
                     line,
-                    col: col + (index - i) as u32,
+                    col: col.saturating_add((index - i) as u32),
                 },
                 None => pos,
             };
             tokens.push(Token { tok, pos });
-            col += (end - i) as u32;
+            col = col.saturating_add((end - i) as u32);
             i = end;
         } else if c.is_ascii_alphabetic() || c == '_' {
             let start = i;
             while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
                 i += 1;
-                col += 1;
+                col = col.saturating_add(1);
             }
             let word: String = chars[start..i].iter().collect();
             let tok = if word == KEYWORDS[0] {
@@ -157,7 +160,7 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
                 pos,
             });
             i += 2;
-            col += 2;
+            col = col.saturating_add(2);
         } else {
             let tok = match c {
                 '=' => Tok::Eq,
@@ -178,7 +181,7 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
             };
             tokens.push(Token { tok, pos });
             i += 1;
-            col += 1;
+            col = col.saturating_add(1);
         }
     }
     tokens.push(Token {
