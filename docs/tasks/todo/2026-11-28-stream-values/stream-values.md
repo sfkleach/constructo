@@ -37,12 +37,60 @@ values files does not yet support it.
 
 ## Goal
 
-Add to `constructo-runtime` an iterator over the values of a `BufRead`, along
-the lines of:
+The primitive is reading _one_ value from an open stream, and leaving the
+stream where it is for whatever reads next. An iterator is then a thin layer on
+top. Both are wanted. Lesson 02a of the tutorial
+(`docs/teach/02a-reading-from-streams/`) is written against this API, and is
+its first caller.
+
+**In `constructo-runtime`**, a reader that wraps a `BufRead`, along the lines
+of:
 
 ```rust
-pub fn values<R: BufRead>(reader: R) -> impl Iterator<Item = Result<Value, Error>>
+pub struct Reader<R> { ... }
+
+impl<R: BufRead> Reader<R> {
+    pub fn new(inner: R) -> Reader<R>;
+    /// The next value, `Ok(None)` at the end of the input.
+    pub fn read(&mut self) -> Result<Option<Value>, Error>;
+    /// The stream back, positioned just after the last value read.
+    pub fn into_inner(self) -> R;
+}
+
+impl<R: BufRead> Iterator for Reader<R> {
+    type Item = Result<Value, Error>;
+}
 ```
+
+**In the generated codec**, a typed reader on top of it:
+
+```rust
+impl Codec {
+    pub fn reader<R: BufRead>(&self, inner: R) -> Reader<'_, R>;
+}
+
+impl<R: BufRead> Reader<'_, R> {
+    /// The next value as a `T`, `Ok(None)` at the end of the input.
+    pub fn read<T>(&mut self) -> Result<Option<T>, Error> where Codec: ReadValue<T>;
+    /// An iterator of the values, each as a `T`.
+    /// Borrows the reader, so that the stream is still there afterwards.
+    pub fn values<T>(&mut self) -> impl Iterator<Item = Result<T, Error>> + '_ where Codec: ReadValue<T>;
+    pub fn into_inner(self) -> R;
+}
+```
+
+Why a reader rather than only an iterator:
+
+- **The type is chosen per value.** A protocol may read a header and then a
+  body whose type depends on it. An iterator fixes one `T` for the stream.
+- **Reading can take turns with writing.** A client or server reads one
+  request, writes a reply and reads the next, which needs the stream between
+  values, not hidden inside an iterator.
+- **It needs a struct, not a free function over `&mut R`.** `BufRead` lets a
+  call `consume` only up to the `;`, so the bytes after it stay for the next
+  read, and that part could be stateless. But the line and column must carry
+  on across calls, and a byte-order mark is stripped only at the start, so
+  something must hold that state between values.
 
 The `&str` functions stay, as thin wrappers, since they are the simplest API
 for a small file and the existing callers use them.

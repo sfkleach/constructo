@@ -1,0 +1,3 @@
+// The stream is of the prelude type `Bool?`, so there is nothing to declare
+// yet. The file is still needed, because `constructo codegen` writes the codec
+// from it.

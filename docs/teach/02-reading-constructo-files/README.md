@@ -316,6 +316,7 @@ Now you have seen how we can read Constructo data from files and put the data
 into Rust variables. 
 
 - The next step is figure how to write Rust variables into Constructo data files.
-  See [Writing Constructo files](03-writing-constructo-files/README.md).
-- You might want to go deeper and learn more about how to lazily read values
-  from a file.
+  See [Writing Constructo files](../03-writing-constructo-files/README.md).
+- You might want to go deeper and learn how to read values one at a time from
+  a stream that may never end. See
+  [Reading Constructo values from a stream](../02a-reading-from-streams/README.md).
