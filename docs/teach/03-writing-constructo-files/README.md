@@ -37,7 +37,7 @@ and generate the code from the types:
 ```console
 $ cargo new bookmarks
 $ cd bookmarks
-$ cargo add constructo-runtime@0.1.2
+$ cargo add constructo-runtime@0.1.3
 $ constructo codegen --lang=rust explorer.types > src/explorer.rs
 ```
 
