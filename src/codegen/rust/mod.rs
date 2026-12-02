@@ -56,7 +56,7 @@ pub fn generate(model: &Model, defaults: &Defaults, adoptions: &Adoptions) -> Re
         ));
     }
     text.push_str(&format!(
-        "//! It needs the crate constructo-runtime {}.\n",
+        "//! It needs the crate constructo-runtime, at least version {}.\n",
         RUNTIME_VERSION
     ));
     text.push_str("#![allow(non_camel_case_types, non_snake_case, dead_code, clippy::all)]\n");
@@ -87,10 +87,10 @@ pub fn generate(model: &Model, defaults: &Defaults, adoptions: &Adoptions) -> Re
     Ok(Generated { text, warnings })
 }
 
-/// The version of `constructo-runtime` that the generated code needs, as its major and minor numbers, which is that of
-/// `constructo`, since the two are released together. A version before 1.0 is compatible with those of the same minor
-/// number, so the file names no more, and changes only when a release could change what it needs.
-const RUNTIME_VERSION: &str = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"));
+/// The least version of `constructo-runtime` that the generated code needs, which is the full version of
+/// `constructo`, since the two are released together and the code may call what was added to the runtime in this
+/// version. It follows the version of `constructo`, so it changes with every release.
+const RUNTIME_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Adds a line at the level of indentation, leaving an empty line empty.
 fn push_line(text: &mut String, line: &str, level: usize) {

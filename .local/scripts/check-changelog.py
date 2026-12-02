@@ -9,7 +9,9 @@ Exits with a non-zero status if:
 - The version in the first ## heading does not match the version in Cargo.toml, or
 - The version in Cargo.lock does not match the version in Cargo.toml, or
 - The version of constructo-runtime, in its Cargo.toml or in Cargo.lock, is not that of constructo, or
-- constructo does not depend on exactly that version of constructo-runtime.
+- constructo does not depend on exactly that version of constructo-runtime, or
+- The examples of the header of generated code, in the README of constructo-runtime and in the spec of codegen, do not
+  name that version.
 
 The two crates are published together, the runtime first, and the code that constructo codegen writes names the
 version of the runtime that it needs from the version of constructo, so they cannot differ.
@@ -80,6 +82,31 @@ def check_runtime(version: str) -> None:
         sys.exit(1)
 
 
+# The files that show the header of generated code, which names the least version of the runtime that it needs, and
+# the text that each must have for the version.
+HEADER_EXAMPLES = {
+    f"{RUNTIME}/README.md": [
+        "//! It needs the crate constructo-runtime, at least version {v}.",
+        'constructo-runtime = "{v}"',
+    ],
+    "docs/specs/codegen-command.md": [
+        "//! It needs the crate constructo-runtime, at least version {v}.",
+        'constructo-runtime = "{v}"',
+    ],
+}
+
+
+def check_header_examples(version: str) -> None:
+    """Fail unless the examples of the header of generated code name this version, which the header itself does."""
+    for path, needed in HEADER_EXAMPLES.items():
+        with open(path) as f:
+            content = f.read()
+        for text in needed:
+            if text.format(v=version) not in content:
+                print(f"FAIL: {path} should have '{text.format(v=version)}', as the generated code does.")
+                sys.exit(1)
+
+
 def main() -> None:
     with open("CHANGELOG.md") as f:
         content = f.read()
@@ -137,6 +164,7 @@ def main() -> None:
         sys.exit(1)
 
     check_runtime(version)
+    check_header_examples(version)
 
     print(
         f"OK: Top CHANGELOG section is '{heading}' (matches Cargo.toml v{version}, Cargo.lock v{locked}, "
