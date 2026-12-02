@@ -2,6 +2,20 @@
 
 Following the style in https://keepachangelog.com/en/1.0.0/
 
+## v0.1.3 - 2026-12-02
+
+### Added
+
+- `constructo-runtime` reads the values of a stream one at a time with `codec::Reader`, which wraps a `BufRead` and
+  hands back each value as soon as its `;` has arrived, without reading past it. It has `read`, `into_inner` and an
+  `Iterator` impl. Lines and columns are those in the whole stream, an error in one value does not stop the reader, and
+  `set_max_value_bytes` sets an optional limit on the size of a value, which has no default (decision 60).
+- The code that `constructo codegen --lang=rust` generates has `Codec::reader`, a typed reader built on it, whose
+  `read::<T>()` names the type of each value and whose `values::<T>()` is an iterator. `Reader` is a name that the
+  generated code adds, so a declared type called `Reader` is renamed, as `Codec` is (decision 60).
+- `Value` in `constructo-runtime` has `as_option()`, which accepts `None`, `null` and `Some(x)`, and their full names,
+  and gives the value inside, with the messages of `check` for a `Some` or a `None` with the wrong body (decision 61).
+
 ## v0.1.2 - 2026-11-29
 
 ### Added
