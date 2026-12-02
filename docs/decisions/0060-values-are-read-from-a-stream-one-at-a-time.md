@@ -6,7 +6,7 @@ Every way of reading values in `constructo-runtime` took the whole text as a `&s
 ends. A program reading a pipe or a connection that stays open could not handle a value until the writer had finished,
 and for a stream that never ends, never. Lesson 02a of the tutorial reads such a stream, a value of type `Bool?` a
 second from a script, and was written against an API that did not exist. The task is
-`docs/tasks/2026-11-28-stream-values/`, with its plan.
+`docs/tasks/done/2026-11-28-stream-values/`, with its plan.
 
 This is a **Leap**. The API was set out by the task and the lesson, and the one real question, how to find the end of
 a value without an incremental parser, had one simple answer.
