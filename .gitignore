@@ -2,3 +2,6 @@
 _build/
 __pycache__/
 /_tmp/
+
+# The build output of the projects of the tutorial, for a lesson followed in place.
+/docs/teach/**/target/
