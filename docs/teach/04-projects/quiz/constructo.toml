@@ -1,6 +1,6 @@
 [project]
 # The full name of the project: two or more parts, separated by dots.
-name = "teach.explorer"
+name = "teach.quiz"
 # The files that belong to the project, as glob patterns in the folder of the project.
 include = ["**/*.types"]
 exclude = []
