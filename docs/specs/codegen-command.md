@@ -175,7 +175,8 @@ is written.
 - A named parameter that has a name of the form `_0` gets a `_`, since those name the parameters that have none.
 - A constructor that has the name of an enum of its project, its own included, takes the name of its own enum in front,
   as `ShapeCircle`, and a number after that if that is taken too. An enum keeps its name.
-- A type with a name that the generated code adds, `Codec`, `ReadValue`, `WriteValue` or `DefaultValue`, gets a `_`.
+- A type with a name that the generated code adds, `Codec`, `Reader`, `ReadValue`, `WriteValue` or `DefaultValue`,
+  gets a `_`.
 - A module whose name is taken, by another module or a type of the root, is numbered, and the other keeps its name.
 - A type parameter that is left out, and whose name does not start with `_`, is a warning too, though it is not a
   change of name.
@@ -209,6 +210,8 @@ let text = codec.write(&drawing)?;
 - **`read::<T>(&self, text)`** reads the one value of the text as a `T`. A text with more or fewer values is an error
   at line 1, column 1: `Expected one value but found 2`.
 - **`read_all::<T>(&self, text)`** reads every value of the text, each as a `T`, into a `Vec<T>`.
+- **`reader(&self, stream)`** makes a `Reader` of a `BufRead`, which reads its values one at a time, as each arrives,
+  with this codec. It is described [below](#reading-a-stream).
 - **`write(&self, &value)`** writes a value as text, ended by `;` and a new line.
 - **`write_all(&self, &[value])`** writes each of the values so, one after the other. An error has the index of its
   value at the front of its path, as `[2].layer`.
@@ -221,6 +224,35 @@ Each returns a `Result` whose error is `constructo_runtime::codec::Error`. The t
 `Vec<T>`, `Option<T>` and `Box<T>`. A program calls `read` and `write`, and not the traits, which need `Codec:
 ReadValue<T>` and so on. The traits are the file's own, so a program can implement them for a type of any crate. The
 impls for the types of a project are in its module.
+
+### Reading a stream
+
+A `Reader` reads the values of a stream one at a time, so that a program can handle each as it arrives, from a pipe or
+a connection that stays open, without waiting for the end of the stream:
+
+```rust
+let codec = shapes::codec();
+let mut input = codec.reader(std::io::stdin().lock());
+while let Some(shape) = input.read::<shapes::Shape>()? {
+    // Handle the shape.
+}
+```
+
+- **`read::<T>(&mut self)`** reads the next value as a `T`, and is `Ok(None)` at the end of the stream. Each call names
+  its own type, so a stream can hold values of several types, as when one value says what the next one is.
+- **`values::<T>(&mut self)`** is an iterator of the values that are left, each a `Result<T, Error>`, which stops after
+  the first error. It borrows the reader, which can read on when the iterator is done with.
+- **`set_max_value_bytes(&mut self, Option<usize>)`** sets the most bytes that one value may take, counting the white
+  space and comments before it and its `;`, or removes the limit with `None`, which is the default. A longer value is
+  an error, after which every `read` gives the same error.
+- **`into_inner(self)`** gives the stream back, just after the `;` of the last value read.
+
+A value is read as soon as its `;` has arrived, and nothing after the `;` is read. The last value of the stream needs
+no `;`. The codec's settings apply to each value as they do to `read`. The position of an error is its line and column
+in the whole stream. An error in one value, whether of syntax, of type or of UTF-8, is returned by its `read`, and the
+next `read` carries on with the value after it. An error in reading the stream is returned by every later `read`.
+
+The reader is built on `constructo_runtime::codec::Reader`, which reads a stream in the same way as untyped `Value`s.
 
 ### Reading is constrained by the type
 

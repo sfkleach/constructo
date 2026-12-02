@@ -379,6 +379,22 @@ fn a_constructor_whose_name_with_its_enum_is_taken_is_numbered() {
 }
 
 #[test]
+fn a_type_called_reader_yields_to_the_reader_of_the_codec() {
+    let generated = rust("enum Reader = Reader(String); enum Source = File(String), Stream(Reader);");
+    assert_lines(
+        &generated,
+        &[
+            "pub struct Reader_(pub ::std::string::String);",
+            "pub struct Stream(pub self::Reader_);",
+            "pub struct Reader<'c, R> {",
+        ],
+    );
+    assert!(warnings(&generated)[0].starts_with(
+        "WARNING: The enum example.app::Reader is Reader_ in Rust, since Reader is a name that the generated code adds"
+    ));
+}
+
+#[test]
 fn a_type_yields_to_a_name_that_the_generated_code_adds() {
     let generated = rust("enum Codec = Codec; enum Holder = Holder(Codec), ReadValue(Nat);");
     assert_lines(

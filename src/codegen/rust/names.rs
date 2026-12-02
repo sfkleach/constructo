@@ -21,7 +21,7 @@ const NOT_RAW: &[&str] = &["self", "super", "crate", "Self", "_"];
 
 /// The names of types that the generated code adds, which a type of the declarations yields to. `codec`, the function,
 /// is in Rust's other namespace, so no type can clash with it.
-const FIXED: &[&str] = &["Codec", "ReadValue", "WriteValue", "DefaultValue"];
+const FIXED: &[&str] = &["Codec", "Reader", "ReadValue", "WriteValue", "DefaultValue"];
 
 /// A name as an identifier: raw if it is a keyword, and `None` if it cannot be one at all.
 fn identifier(name: &str) -> Option<String> {

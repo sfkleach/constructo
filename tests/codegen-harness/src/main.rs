@@ -606,6 +606,78 @@ impl Harness {
     }
 }
 
+impl Harness {
+    /// The codec's reader of a stream: the type of each value is chosen as it is read, an error in a value is at its
+    /// position in the whole stream and does not stop the reader, and the codec's settings apply.
+    fn streams(&self) {
+        let codec = schema::codec();
+        let text = "Dot;\n7;\nSome(true);\nunit;\n";
+        let mut reader = codec.reader(text.as_bytes());
+        let shape = reader.read::<Shape>();
+        let number = reader.read::<u64>();
+        let answer = reader.read::<Option<bool>>();
+        let constant = reader.read::<Shape>();
+        let end = reader.read::<Shape>();
+        self.expect(
+            "a reader reads each value of a stream as the type that is asked for",
+            matches!(shape, Ok(Some(Shape::Dot)))
+                && number == Ok(Some(7))
+                && answer == Ok(Some(Some(true)))
+                && constant == Ok(Some(Shape::Circle(schema::Circle { radius: 1.0 })))
+                && end == Ok(None),
+            || format!("{:?} {:?} {:?} {:?} {:?}", shape, number, answer, constant, end),
+        );
+
+        let text = "Dot;\nCircle { radius: \"big\" };\nPair(1, -2);\n";
+        let mut reader = codec.reader(text.as_bytes());
+        let first = reader.read::<Shape>();
+        let bad = reader.read::<Shape>();
+        let after = reader.read::<Shape>();
+        self.expect(
+            "a type error is at its place in the stream, and the reader carries on after it",
+            first.is_ok()
+                && bad.as_ref().is_err_and(|e| {
+                    e.message() == "Expected Float but found String"
+                        && e.path() == "radius"
+                        && e.pos().is_some_and(|pos| (pos.line, pos.col) == (2, 18))
+                })
+                && matches!(after, Ok(Some(Shape::Pair(_)))),
+            || format!("{:?} {:?} {:?}", first, bad, after),
+        );
+        let items: Vec<_> = codec.reader(text.as_bytes()).values::<Shape>().collect();
+        self.expect(
+            "the iterator of a reader stops after the first error",
+            items.len() == 2 && items[0].is_ok() && items[1].is_err(),
+            || format!("{:?}", items),
+        );
+
+        let mut reader = codec.reader("Dot; Circle { radius: 1.0 }; 42; the rest".as_bytes());
+        let shapes: Vec<_> = reader.values::<Shape>().take(2).collect();
+        let number = reader.read::<u64>();
+        let mut rest = String::new();
+        let _ = std::io::Read::read_to_string(&mut reader.into_inner(), &mut rest);
+        self.expect(
+            "the iterator borrows the reader, which then reads on, and gives the stream back",
+            shapes.len() == 2 && shapes.iter().all(Result::is_ok) && number == Ok(Some(42)) && rest == " the rest",
+            || format!("{:?} {:?} {:?}", shapes, number, rest),
+        );
+
+        let mut narrow = schema::codec();
+        narrow.set_widening(false);
+        let mut reader = narrow.reader("Circle { radius: 3 };".as_bytes());
+        reader.set_max_value_bytes(Some(64));
+        let refused = reader.read::<Shape>();
+        self.expect(
+            "a reader reads with the settings of its codec",
+            reader.max_value_bytes() == Some(64)
+                && refused
+                    .as_ref()
+                    .is_err_and(|e| e.message() == "Expected Float but found Nat"),
+            || format!("{:?}", refused),
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let [_, constructo, examples, out] = &args[..] else {
@@ -623,4 +695,5 @@ fn main() {
     harness.scenario();
     harness.names();
     harness.limits();
+    harness.streams();
 }

@@ -56,6 +56,72 @@ pub fn codec() -> self::Codec {
     }
 }
 
+/// Reads the values of a stream one at a time with a codec, as each arrives: `Codec::reader` makes one. Each `read`
+/// says the type of the value that it reads, so a stream may hold values of different types. A value is returned as
+/// soon as its `;` has been read, and the line and column of an error are those in the whole stream. An error in one
+/// value, of syntax or of type, does not stop the reader: the next `read` carries on with the value after it.
+pub struct Reader<'c, R> {
+    codec: &'c self::Codec,
+    inner: ::constructo_runtime::codec::Reader<R>,
+}
+
+impl<'c, R: ::std::io::BufRead> self::Reader<'c, R> {
+    /// The next value as a `T`, or `None` at the end of the stream.
+    pub fn read<T>(&mut self) -> ::std::result::Result<::std::option::Option<T>, ::constructo_runtime::codec::Error>
+    where
+        self::Codec: self::ReadValue<T>,
+    {
+        match self.inner.read()? {
+            ::std::option::Option::Some(value) => {
+                <self::Codec as self::ReadValue<T>>::read_value(self.codec, &value, 0).map(::std::option::Option::Some)
+            }
+            ::std::option::Option::None => ::std::result::Result::Ok(::std::option::Option::None),
+        }
+    }
+
+    /// An iterator of the values that are left, each as a `T`, which stops after the first error. It borrows the
+    /// reader, so that the stream is still there when the iterator is done with.
+    pub fn values<'r, T>(
+        &'r mut self,
+    ) -> impl ::std::iter::Iterator<Item = ::std::result::Result<T, ::constructo_runtime::codec::Error>> + 'r
+    where
+        self::Codec: self::ReadValue<T>,
+        T: 'r,
+    {
+        let mut done = false;
+        // The iterator is boxed so that its type mentions only `'r` and `T`. A closure has the lifetime `'c` of the
+        // reader in its type, which Rust 2021 does not let a returned `impl Trait` capture unless it is named with
+        // `use<...>`, and that needs Rust 1.82. The box costs one allocation for the whole iterator.
+        let values: ::std::boxed::Box<
+            dyn ::std::iter::Iterator<Item = ::std::result::Result<T, ::constructo_runtime::codec::Error>> + 'r,
+        > = ::std::boxed::Box::new(::std::iter::from_fn(move || {
+            if done {
+                return ::std::option::Option::None;
+            }
+            let item = self.read::<T>().transpose();
+            done = ::std::matches!(item, ::std::option::Option::Some(::std::result::Result::Err(_)));
+            item
+        }));
+        values
+    }
+
+    /// Sets the most bytes that one value may take in the stream, or removes the limit with `None`, which is the
+    /// default, as `constructo_runtime::codec::Reader::set_max_value_bytes` does.
+    pub fn set_max_value_bytes(&mut self, limit: ::std::option::Option<usize>) {
+        self.inner.set_max_value_bytes(limit);
+    }
+
+    /// The most bytes that one value may take in the stream, if there is a limit.
+    pub fn max_value_bytes(&self) -> ::std::option::Option<usize> {
+        self.inner.max_value_bytes()
+    }
+
+    /// The stream, just after the `;` of the last value read.
+    pub fn into_inner(self) -> R {
+        self.inner.into_inner()
+    }
+}
+
 impl self::Codec {
     /// Reads the one value of a text as a `T`.
     pub fn read<T>(&self, text: &str) -> ::std::result::Result<T, ::constructo_runtime::codec::Error>
@@ -78,6 +144,14 @@ impl self::Codec {
             .iter()
             .map(|value| <Self as self::ReadValue<T>>::read_value(self, value, 0))
             .collect()
+    }
+
+    /// A reader of the values of a stream, one at a time as each arrives, each read with this codec and its settings.
+    pub fn reader<R: ::std::io::BufRead>(&self, inner: R) -> self::Reader<'_, R> {
+        self::Reader {
+            codec: self,
+            inner: ::constructo_runtime::codec::Reader::new(inner),
+        }
     }
 
     /// Writes a value as text, ended by `;` and a new line.
