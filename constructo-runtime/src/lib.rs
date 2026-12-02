@@ -12,4 +12,5 @@ pub mod diagnostics;
 pub mod lexer;
 pub mod limits;
 pub mod parser;
+mod reader;
 pub mod values_text;

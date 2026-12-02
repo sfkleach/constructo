@@ -10,7 +10,7 @@ use crate::ast::{
     Variant, VariantBody,
 };
 use crate::diagnostics::{shown, Pos};
-use crate::lexer::{lex, Tok, Token};
+use crate::lexer::{lex, lex_from, Tok, Token};
 use crate::limits::MAX_DEPTH;
 
 /// The first syntax error found in a text.
@@ -100,6 +100,20 @@ pub fn parse_file(text: &str, experimental: Experimental) -> (SourceKind, Result
         SourceKind::Values => parser.values().map(Parsed::Values),
     };
     (kind, parsed)
+}
+
+/// Parses the text of one value of a stream, which starts at `start` in the stream and ends with the `;` after the
+/// value, or with the end of the stream for the last value. A text of only white space and comments is `None`, and is
+/// found only at the end of a stream.
+///
+/// It is the parser of `codec::Reader`, and accepts a value exactly as `parse_values_with` accepts it in a whole text,
+/// with the same error at the same position.
+pub fn parse_stream_value(text: &str, start: Pos, experimental: Experimental) -> Result<Option<Value>> {
+    let mut parser = Parser {
+        tokens: lex_from(text, start),
+        ..Parser::new("", experimental)
+    };
+    parser.stream_value()
 }
 
 struct Parser {
@@ -551,6 +565,26 @@ impl Parser {
             }
         }
         Ok(values)
+    }
+
+    /// One value and its `;`, as `values` parses each of the values of a whole text.
+    fn stream_value(&mut self) -> Result<Option<Value>> {
+        if self.peek() == &Tok::Eof {
+            return Ok(None);
+        }
+        let value = self.value()?;
+        match self.peek() {
+            Tok::Semi => self.bump(),
+            Tok::Eof => return Ok(Some(value)),
+            _ => return self.error("semi-colon"),
+        }
+        // The reader ends the text at the first `;` outside a string or a comment, so nothing follows it. The check is
+        // defensive: if the reader and the lexer ever disagreed about where a string or a comment ends, a value would
+        // otherwise be dropped without a word.
+        if self.peek() != &Tok::Eof {
+            return self.error("end of the value");
+        }
+        Ok(Some(value))
     }
 
     fn value(&mut self) -> Result<Value> {

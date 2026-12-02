@@ -12,6 +12,8 @@ use crate::parser::parse_values;
 use crate::values_text::render;
 use std::fmt;
 
+pub use crate::reader::Reader;
+
 /// How a codec writes the name of a constructor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Names {
