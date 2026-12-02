@@ -332,6 +332,36 @@ impl Value {
         }
     }
 
+    /// An `Option` of the prelude: `None` for `None`, or `null`, which is the prelude's const for it, and the value
+    /// inside for `Some(x)`. The full names `constructo.prelude::None`, `constructo.prelude::null` and
+    /// `constructo.prelude::Some` are accepted too. As for `as_bool`, these names are known here because an `Option` is
+    /// too common for every reader to work this out again, and they are accepted even when the prelude is not loaded.
+    /// The value inside is not checked, since its type is not known here, and is for the caller to read.
+    ///
+    /// A `Some` or a `None` with the wrong body is an error with the message of `constructo check`, such as
+    /// `Constructor Some takes 1 value(s) but has 2`, and anything else is `Expected Option but found ...`.
+    pub fn as_option(&self) -> Result<Option<&Value>, codec::Error> {
+        let ValueKind::Tagged { name, body } = &self.kind else {
+            return Err(codec::expected("Option", self));
+        };
+        match (name.as_str(), body) {
+            ("None" | "constructo.prelude::None" | "null" | "constructo.prelude::null", None) => Ok(None),
+            ("None" | "constructo.prelude::None", Some(_)) => Err(codec::Error::at(
+                self.pos,
+                format!("Constructor {} takes no fields", name),
+            )),
+            ("Some" | "constructo.prelude::Some", Some(TaggedBody::Tuple(args))) => {
+                let [inside] = codec::arguments(args, [None], name, self.pos)?;
+                Ok(Some(inside.expect("a parameter without a name is always bound")))
+            }
+            ("Some" | "constructo.prelude::Some", _) => Err(codec::Error::at(
+                self.pos,
+                format!("Constructor {} takes a tuple", name),
+            )),
+            _ => Err(codec::expected("Option", self)),
+        }
+    }
+
     /// A `Nat`, as a `u64`. A number that is too large is an error at it.
     pub fn as_u64(&self) -> Result<u64, codec::Error> {
         codec::read_nat(self)
@@ -484,6 +514,43 @@ mod tests {
             refused(parse_one("\"true\"").unwrap().as_bool()),
             "Expected Bool but found String"
         );
+    }
+
+    #[test]
+    fn an_option_is_none_or_some_by_any_of_its_names() {
+        for text in ["None", "null", "constructo.prelude::None", "constructo.prelude::null"] {
+            assert_eq!(parse_one(text).unwrap().as_option().unwrap(), None, "{text}");
+        }
+        for text in ["Some(true)", "constructo.prelude::Some(true)"] {
+            let value = parse_one(text).unwrap();
+            assert_eq!(
+                value.as_option().unwrap().map(|v| v.as_bool()),
+                Some(Ok(true)),
+                "{text}"
+            );
+        }
+        let nested = parse_one("Some(Some(1))").unwrap();
+        let inner = nested.as_option().unwrap().unwrap().as_option().unwrap().unwrap();
+        assert_eq!(inner.as_u64(), Ok(1));
+    }
+
+    #[test]
+    fn an_option_with_the_wrong_body_has_the_message_of_check() {
+        for (text, message) in [
+            ("Some()", "Constructor Some takes 1 value(s) but has 0"),
+            ("Some(1, 2)", "Constructor Some takes 1 value(s) but has 2"),
+            ("Some(x: 1)", "Unknown argument x in Some"),
+            ("Some { x: 1 }", "Constructor Some takes a tuple"),
+            ("Some[1]", "Constructor Some takes a tuple"),
+            ("Some", "Constructor Some takes a tuple"),
+            ("None(1)", "Constructor None takes no fields"),
+            ("Maybe(1)", "Expected Option but found Maybe"),
+            ("other.project::None", "Expected Option but found other.project::None"),
+            ("1", "Expected Option but found Nat"),
+            ("[1]", "Expected Option but found an array"),
+        ] {
+            assert_eq!(refused(parse_one(text).unwrap().as_option()), message, "{text}");
+        }
     }
 
     #[test]
