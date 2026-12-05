@@ -1683,6 +1683,19 @@ expect_convert_error "jsonl-exact: --to-array does not apply" 2 "ERROR: --to-arr
 expect_convert_error "jsonl is not a format" 2 "ERROR: jsonl is not a format; choose json-exact, jsonl-exact" \
     --to=jsonl "$CONVERT/leaf.values"
 
+# The date and time literals keep their text in `json-exact`, and `json-typed` writes them in the canonical form.
+temporal_dir=_build/functest-temporal
+mkdir -p "$temporal_dir"
+printf 'enum E = E(DateTime, OffsetDateTime);\n' > "$temporal_dir/e.types"
+printf 'E(DateTime@"2026-12-05 10:00", OffsetDateTime@"2026-12-05t10:00:00.500+00:00");\n' > "$temporal_dir/e.values"
+printf '{"E":["2026-12-05T10:00:00","2026-12-05T10:00:00.5Z"]}\n' > "$temporal_dir/typed.json"
+printf '%s\n' '{"constructor":"E","tuple":[{"date_time":"2026-12-05 10:00"},{"offset_date_time":"2026-12-05t10:00:00.500+00:00"}]}' \
+    > "$temporal_dir/exact.json"
+expect_json "json-typed: date and time literals are canonical" "$temporal_dir/typed.json" --to=json-typed --compact \
+    "$temporal_dir/e.types" "$temporal_dir/e.values"
+expect_json "json-exact: date and time literals keep their text" "$temporal_dir/exact.json" --to=json-exact --compact \
+    "$temporal_dir/e.values"
+
 # `json-typed` writes natural JSON, and the values are checked against the types first.
 TYPED="$CONVERT/typed"
 expect_json "json-typed: every kind of value, pretty" "$TYPED/kinds.json" --to=json-typed --to-array \

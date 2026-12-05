@@ -640,17 +640,10 @@ pub fn encode_exact(file: &str, value: &Value) -> Result<Json, Diagnostic> {
         ValueKind::Int(text) => object(vec![("int", string(text))]),
         ValueKind::Float(text) => object(vec![("float", string(text))]),
         ValueKind::Str(text) => object(vec![("string", string(text))]),
-        // Temporary, until this format writes the literals.
-        ValueKind::Date { .. }
-        | ValueKind::Time { .. }
-        | ValueKind::DateTime { .. }
-        | ValueKind::OffsetDateTime { .. } => {
-            return Err(Diagnostic::new(
-                file,
-                value.pos,
-                "Date and time literals cannot be converted yet",
-            ))
-        }
+        ValueKind::Date { text, .. } => object(vec![("date", string(text))]),
+        ValueKind::Time { text, .. } => object(vec![("time", string(text))]),
+        ValueKind::DateTime { text, .. } => object(vec![("date_time", string(text))]),
+        ValueKind::OffsetDateTime { text, .. } => object(vec![("offset_date_time", string(text))]),
         ValueKind::Array(items) => object(vec![("array", encode_all(file, items)?)]),
         ValueKind::Record(members) => object(vec![("record", encode_members(file, members)?)]),
         ValueKind::Tagged { name, body } => {

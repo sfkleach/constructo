@@ -43,6 +43,7 @@ fn ty_text(ty: &Ty) -> String {
         Ty::Int => "Int".to_string(),
         Ty::Float => "Float".to_string(),
         Ty::Str => "String".to_string(),
+        Ty::Temporal(temporal) => temporal.name().to_string(),
         Ty::Array(element) => format!("[{}]", ty_text(element)),
         Ty::Record(_) => "a record".to_string(),
         Ty::Enum(name, _) => shown(name).to_string(),
@@ -114,7 +115,7 @@ impl Checker<'_> {
                 let first = found[0].clone();
                 Ok(found.iter().all(|t| same(t, &first)).then_some(first))
             }
-            Ty::Nat | Ty::Int | Ty::Float | Ty::Str | Ty::Array(_) => {
+            Ty::Nat | Ty::Int | Ty::Float | Ty::Str | Ty::Temporal(_) | Ty::Array(_) => {
                 fail(pos, format!("A value of {} has no field {}", ty_text(ty), name))
             }
             _ => Ok(None),
@@ -696,6 +697,7 @@ pub(super) fn join(a: &Ty, b: &Ty) -> Option<Ty> {
             Some(if rank(x) >= rank(y) { x.clone() } else { y.clone() })
         }
         (Ty::Str, Ty::Str) => Some(Ty::Str),
+        (Ty::Temporal(x), Ty::Temporal(y)) if x == y => Some(Ty::Temporal(*x)),
         (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(std::rc::Rc::new(join(x, y)?))),
         (Ty::Record(xs), Ty::Record(ys)) if xs.len() == ys.len() => {
             // The fields are paired by name and not by position, as `compatible` pairs them, and the join keeps the

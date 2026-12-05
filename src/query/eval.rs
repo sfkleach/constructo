@@ -11,6 +11,7 @@ use super::syntax::*;
 use super::types::{known, Types};
 use crate::ast::{Argument, Member, TaggedBody, Value, ValueKind};
 use crate::diagnostics::{Diagnostic, Pos};
+use crate::typecheck::TemporalType;
 use crate::typecheck::{bind_arguments, Ty};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -1500,6 +1501,7 @@ fn fits(ty: &Ty, value: &Value) -> bool {
         (Ty::Int, ValueKind::Int(_) | ValueKind::Nat(_)) => true,
         (Ty::Float, ValueKind::Float(_) | ValueKind::Int(_) | ValueKind::Nat(_)) => true,
         (Ty::Str, ValueKind::Str(_)) => true,
+        (Ty::Temporal(temporal), kind) => TemporalType::of(kind) == Some(*temporal),
         (Ty::Array(element), ValueKind::Array(items)) => items.iter().all(|item| fits(element, item)),
         (Ty::Record(fields), ValueKind::Record(members)) => {
             members.len() == fields.len()

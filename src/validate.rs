@@ -7,7 +7,16 @@ use crate::diagnostics::{Diagnostic, Pos};
 use std::collections::{HashMap, HashSet};
 
 /// The basic types, which are built in to the language.
-pub const BASIC_TYPES: [&str; 4] = ["Nat", "Int", "Float", "String"];
+pub const BASIC_TYPES: [&str; 8] = [
+    "Nat",
+    "Int",
+    "Float",
+    "String",
+    "Date",
+    "Time",
+    "DateTime",
+    "OffsetDateTime",
+];
 
 fn is_basic(name: &str) -> bool {
     BASIC_TYPES.contains(&name)

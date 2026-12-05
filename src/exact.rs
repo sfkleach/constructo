@@ -10,7 +10,19 @@ use crate::json::{Kind, Member as JsonMember, Node};
 use crate::parser::{parse_values_with, Experimental};
 
 /// The keys that say what kind of value an object is, when it is not a constructor.
-const KINDS: [&str; 7] = ["nat", "int", "float", "string", "array", "record", "const"];
+const KINDS: [&str; 11] = [
+    "nat",
+    "int",
+    "float",
+    "string",
+    "date",
+    "time",
+    "date_time",
+    "offset_date_time",
+    "array",
+    "record",
+    "const",
+];
 
 /// Reads one value from a node, which must be an object. `file` is the name that diagnostics give. Each part of the
 /// value has the position of the node that it came from.
@@ -64,6 +76,10 @@ impl Reader<'_> {
             "int" => ValueKind::Int(self.number(first, "int")?),
             "float" => ValueKind::Float(self.number(first, "float")?),
             "string" => ValueKind::Str(self.string(&first.value, "string")?),
+            "date" => self.literal(first, "date", "Date")?,
+            "time" => self.literal(first, "time", "Time")?,
+            "date_time" => self.literal(first, "date_time", "DateTime")?,
+            "offset_date_time" => self.literal(first, "offset_date_time", "OffsetDateTime")?,
             "array" => ValueKind::Array(self.values(&first.value, "array")?),
             "record" => ValueKind::Record(self.members(&first.value, "record")?),
             _ => {
@@ -73,6 +89,14 @@ impl Reader<'_> {
             }
         };
         Ok(Value { pos, kind })
+    }
+
+    /// A date or time literal, whose text must be valid for its type.
+    fn literal(&self, member: &JsonMember, key: &str, type_name: &str) -> Result<ValueKind, Diagnostic> {
+        let text = self.string(&member.value, key)?;
+        ValueKind::literal(type_name, text)
+            .expect("the name is of a date or time type")
+            .map_err(|e| self.fail(member.value.pos, e.to_string()))
     }
 
     fn no_repeats(&self, members: &[JsonMember]) -> Result<(), Diagnostic> {
@@ -314,6 +338,19 @@ mod tests {
     fn reads_as(json: &str, expected: &str) {
         let value = read(json).unwrap_or_else(|e| panic!("{json}: {e}"));
         assert_eq!(text(&value), format!("{expected};\n"), "{json}");
+    }
+
+    #[test]
+    fn date_and_time_literals_keep_their_text() {
+        reads_as(r#"{"date": "2026-12-05"}"#, r#"Date@"2026-12-05""#);
+        reads_as(r#"{"time": "10:00"}"#, r#"Time@"10:00""#);
+        reads_as(r#"{"date_time": "2026-12-05 10:00"}"#, r#"DateTime@"2026-12-05 10:00""#);
+        reads_as(
+            r#"{"offset_date_time": "2026-12-05t10:00z"}"#,
+            r#"OffsetDateTime@"2026-12-05t10:00z""#,
+        );
+        assert!(fails(r#"{"date": "2026-02-30"}"#).contains("Invalid Date (t.json, line 1, col 10)"));
+        assert!(fails(r#"{"time": 10}"#).contains("time"));
     }
 
     #[test]

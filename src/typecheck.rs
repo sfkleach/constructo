@@ -368,6 +368,8 @@ pub enum Ty {
     Int,
     Float,
     Str,
+    /// One of the date and time types.
+    Temporal(TemporalType),
     Array(Rc<Ty>),
     Enum(String, Rc<Vec<Ty>>),
     Record(Rc<Vec<(String, Ty)>>),
@@ -376,6 +378,38 @@ pub enum Ty {
     Param(String),
     /// A type that the value of a const left open, in the inferred type of it.
     Gen(usize),
+}
+
+/// The four date and time types, which are built in as `Nat` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemporalType {
+    Date,
+    Time,
+    DateTime,
+    OffsetDateTime,
+}
+
+impl TemporalType {
+    /// The name of the type.
+    pub fn name(self) -> &'static str {
+        match self {
+            TemporalType::Date => "Date",
+            TemporalType::Time => "Time",
+            TemporalType::DateTime => "DateTime",
+            TemporalType::OffsetDateTime => "OffsetDateTime",
+        }
+    }
+
+    /// The type of a value, if it is a date or time literal.
+    pub fn of(kind: &ValueKind) -> Option<TemporalType> {
+        match kind {
+            ValueKind::Date { .. } => Some(TemporalType::Date),
+            ValueKind::Time { .. } => Some(TemporalType::Time),
+            ValueKind::DateTime { .. } => Some(TemporalType::DateTime),
+            ValueKind::OffsetDateTime { .. } => Some(TemporalType::OffsetDateTime),
+            _ => None,
+        }
+    }
 }
 
 enum Slot {
@@ -573,6 +607,7 @@ impl Checker<'_, '_> {
             Ty::Int => combine(b'I', "", &[]),
             Ty::Float => combine(b'F', "", &[]),
             Ty::Str => combine(b'S', "", &[]),
+            Ty::Temporal(temporal) => combine(b'T', temporal.name(), &[]),
             Ty::Var(id) => combine(b'V', &id.to_string(), &[]),
             Ty::Param(name) => combine(b'P', name, &[]),
             Ty::Gen(id) => combine(b'G', &id.to_string(), &[]),
@@ -610,6 +645,7 @@ impl Checker<'_, '_> {
             Ty::Int => out.push_str("Int"),
             Ty::Float => out.push_str("Float"),
             Ty::Str => out.push_str("String"),
+            Ty::Temporal(temporal) => out.push_str(temporal.name()),
             Ty::Array(elem) => {
                 out.push('[');
                 self.show_into(&elem, out);
@@ -669,12 +705,19 @@ impl Checker<'_, '_> {
                 }
                 _ => self.mismatch(pos, &expected, "String"),
             },
-            // Temporary, until the types of the literals are added.
             ValueKind::Date { .. }
             | ValueKind::Time { .. }
             | ValueKind::DateTime { .. }
             | ValueKind::OffsetDateTime { .. } => {
-                error(pos, "Date and time literals are not yet supported by the type checker")
+                let found = TemporalType::of(&value.kind).expect("the arm is of the date and time literals");
+                match expected {
+                    Ty::Temporal(wanted) if wanted == found => Ok(()),
+                    Ty::Var(_) => {
+                        self.bind(&expected, Ty::Temporal(found), false);
+                        Ok(())
+                    }
+                    _ => self.mismatch(pos, &expected, found.name()),
+                }
             }
             ValueKind::Array(items) => {
                 let elem = match &expected {
@@ -767,7 +810,7 @@ impl Checker<'_, '_> {
                 visited.insert(Rc::as_ptr(&fields).cast())
                     && fields.iter().any(|(_, field)| self.occurs_in(id, field, visited))
             }
-            Ty::Nat | Ty::Int | Ty::Float | Ty::Str | Ty::Param(_) | Ty::Gen(_) => false,
+            Ty::Nat | Ty::Int | Ty::Float | Ty::Str | Ty::Temporal(_) | Ty::Param(_) | Ty::Gen(_) => false,
         }
     }
 
@@ -828,6 +871,7 @@ impl Checker<'_, '_> {
                 Ok(())
             }
             (Ty::Str, Ty::Str) => Ok(()),
+            (Ty::Temporal(from), Ty::Temporal(to)) if from == to => Ok(()),
             (Ty::Param(from), Ty::Param(to)) if from == to => Ok(()),
             (Ty::Array(from), Ty::Array(to)) => self.conforms(pos, from, to, found),
             (Ty::Enum(from_name, from_args), Ty::Enum(to_name, to_args))
@@ -1024,6 +1068,8 @@ impl Checker<'_, '_> {
             *remaining -= 1;
             // The parts are pushed in reverse, so that they are taken in order.
             match &ty {
+                // No date or time is a better default than any other.
+                Ty::Temporal(_) => return Err(NoDefault::Recursive(ty.clone())),
                 Ty::Record(fields) => {
                     stack.extend(fields.iter().rev().map(|(_, field)| Step::Visit(field.clone())));
                 }
@@ -1076,7 +1122,8 @@ fn is_deeper_than(ty: &Ty, levels: u32) -> bool {
 
 /// Why a type has no default value that can be used.
 enum NoDefault {
-    /// The type was met again while working out its own default, so the expansion would never end.
+    /// The type has no default: it is a date or time type, an enum without constructors, or it was met again while
+    /// working out its own default, so the expansion would never end.
     Recursive(Ty),
     /// The expansion has more nodes than the limit.
     TooLarge,
@@ -1191,6 +1238,10 @@ pub(crate) fn instantiate(ty: &Type, params: &[TypeParam], args: &[Ty]) -> Ty {
                 "Int" => Ty::Int,
                 "Float" => Ty::Float,
                 "String" => Ty::Str,
+                "Date" => Ty::Temporal(TemporalType::Date),
+                "Time" => Ty::Temporal(TemporalType::Time),
+                "DateTime" => Ty::Temporal(TemporalType::DateTime),
+                "OffsetDateTime" => Ty::Temporal(TemporalType::OffsetDateTime),
                 _ => Ty::Enum(
                     name.clone(),
                     Rc::new(type_args.iter().map(|t| instantiate(t, params, args)).collect()),
@@ -1234,6 +1285,40 @@ mod tests {
     fn accepts_well_typed_constructors() {
         let values = "Circle { r: 1.5 }; Box { h: 1.0, w: 2.0 }; Dot; Pair(1, +2); Unit()";
         assert_eq!(errors(SHAPES, values, true), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_date_and_time_literals_have_their_own_types() {
+        let types = "enum E = E(Date, Time, DateTime, OffsetDateTime); const d = Date@\"2026-12-05\";";
+        let good = r#"E(d, Time@"10:00", DateTime@"2026-12-05T10:00", OffsetDateTime@"2026-12-05T10:00Z")"#;
+        assert_eq!(errors(types, good, true), Vec::<String>::new());
+        let cases = [
+            (
+                r#"E(Time@"10:00", Time@"10:00", d, d)"#,
+                "1:3 Expected Date but found Time",
+            ),
+            (
+                r#"E("2026-12-05", Time@"10:00", d, d)"#,
+                "1:3 Expected Date but found String",
+            ),
+            (
+                r#"[Date@"2026-12-05", Time@"10:00"]"#,
+                "1:21 Expected Date but found Time",
+            ),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(errors(types, value, true), vec![expected.to_string()], "{}", value);
+        }
+    }
+
+    #[test]
+    fn a_date_or_time_type_has_no_default_value() {
+        for name in ["Date", "Time", "DateTime", "OffsetDateTime"] {
+            let types = format!("enum E = E(x: {name}); enum F = F(x: {name}?);");
+            let expected = vec![format!("1:1 Type {name} has no default value")];
+            assert_eq!(errors(&types, "E()", true), expected);
+            assert_eq!(errors(&types, "F()", true), Vec::<String>::new());
+        }
     }
 
     #[test]

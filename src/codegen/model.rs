@@ -504,6 +504,8 @@ impl Builder {
             Ty::Int => TypeRef::Int,
             Ty::Float => TypeRef::Float,
             Ty::Str => TypeRef::String,
+            // Temporary: `codegen` refuses the date and time types before the model is built.
+            Ty::Temporal(_) => unreachable!("codegen does not yet take the date and time types"),
             Ty::Array(element) => TypeRef::Array(Box::new(self.inferred(element, project, at))),
             Ty::Enum(name, args) => TypeRef::Enum(
                 FullName::from_canonical(name),

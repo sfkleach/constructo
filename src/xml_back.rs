@@ -13,7 +13,8 @@ use crate::xml_tree::Element;
 use std::collections::HashSet;
 
 /// The elements that are values, for the messages.
-const KINDS: &str = "nat, int, float, string, array, record, const or constructor";
+const KINDS: &str =
+    "nat, int, float, string, date, time, date-time, offset-date-time, array, record, const or constructor";
 
 /// Reads the values of a document, whose root must be `values`. `file` is the name that diagnostics give. The values
 /// are read one at a time as `each` is called with them, so that the first problem is found when its value is
@@ -123,6 +124,19 @@ impl Reader<'_> {
                 let (text, _) = self.attribute(element, "value")?;
                 self.no_content(element)?;
                 ValueKind::Str(text.to_string())
+            }
+            "date" | "time" | "date-time" | "offset-date-time" => {
+                let (text, text_pos) = self.attribute(element, "value")?;
+                self.no_content(element)?;
+                let type_name = match element.name.as_str() {
+                    "date" => "Date",
+                    "time" => "Time",
+                    "date-time" => "DateTime",
+                    _ => "OffsetDateTime",
+                };
+                ValueKind::literal(type_name, text.to_string())
+                    .expect("the name is of a date or time type")
+                    .map_err(|e| self.fail(text_pos, e.to_string()))?
             }
             "const" => {
                 let (name, name_pos) = self.attribute(element, "name")?;
@@ -303,7 +317,18 @@ impl Reader<'_> {
 fn is_value_element(name: &str) -> bool {
     matches!(
         name,
-        "nat" | "int" | "float" | "string" | "array" | "record" | "const" | "constructor"
+        "nat"
+            | "int"
+            | "float"
+            | "string"
+            | "date"
+            | "time"
+            | "date-time"
+            | "offset-date-time"
+            | "array"
+            | "record"
+            | "const"
+            | "constructor"
     )
 }
 
@@ -316,6 +341,17 @@ mod tests {
     use crate::values_text::render;
     use crate::xml::{encode_xml, write_document};
     use crate::xml_tree::parse_document;
+
+    #[test]
+    fn date_and_time_literals_come_back_as_they_were_written() {
+        let source =
+            r#"[Date@"2026-12-05", Time@"10:00", DateTime@"2026-12-05 10:00", OffsetDateTime@"2026-12-05t10:00z"]"#;
+        let value = crate::parser::parse_values(source).unwrap().remove(0);
+        let element = encode_xml("t", &value).unwrap();
+        let document = write_document(std::slice::from_ref(&element), true);
+        assert_eq!(read(&document).unwrap(), render(&value, true));
+        assert!(fails(r#"<date value="2026-02-30"/>"#).contains("Invalid Date"));
+    }
 
     fn values_in(body: &str) -> String {
         format!("<values>{body}</values>")
