@@ -18,6 +18,7 @@ pub use constructo_runtime::parser;
 pub mod project;
 pub mod query;
 pub mod resolve;
+pub use constructo_runtime::temporal;
 #[cfg(test)]
 mod test_support;
 pub mod typecheck;
