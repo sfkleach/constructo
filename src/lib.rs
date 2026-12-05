@@ -728,14 +728,6 @@ fn check_with_layout(
             &mut found,
         );
     }
-    // Temporary, until `codegen` writes the date and time types.
-    if matches!(mode, ValueMode::Model(_)) && type_checked && found.is_empty() {
-        if let Some((index, pos)) = first_temporal(sources, &parsed_sources) {
-            let message = "Date and time types are not yet supported by codegen";
-            outcomes[index] = Outcome::Failed;
-            found.push((index, Diagnostic::new(&sources[index].name, pos, message)));
-        }
-    }
     if let ValueMode::Model(modelling) = mode {
         if type_checked && found.is_empty() {
             modelling.model = Some(codegen::model::build(
@@ -792,22 +784,6 @@ fn types_after_values(sources: &[Source], parsed_sources: &[Parsed]) -> Vec<(usi
         }
     }
     late
-}
-
-/// The first use of a date or time type, or literal, in the types files, with the index of its source. Their names are
-/// reserved, so a name that is one of them can only mean the built-in type.
-fn first_temporal(sources: &[Source], parsed: &[Parsed]) -> Option<(usize, diagnostics::Pos)> {
-    parsed.iter().enumerate().find_map(|(index, parsed)| {
-        let Parsed::Types(_) = parsed else { return None };
-        let token = lexer::lex(&sources[index].text)
-            .into_iter()
-            .find(|token| match &token.tok {
-                lexer::Tok::TypeName(name) => ["Date", "Time", "DateTime", "OffsetDateTime"].contains(&name.as_str()),
-                lexer::Tok::Temporal(_) => true,
-                _ => false,
-            })?;
-        Some((index, token.pos))
-    })
 }
 
 /// Type-checks the consts and then the values, and describes the type of each const.

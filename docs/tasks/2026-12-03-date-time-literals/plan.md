@@ -31,8 +31,8 @@ belongs to a later step, the arm reports an error rather than panicking.
    and report `Type Date has no default value`.
 4. **Convert.** `json-exact`, `xml` and `json-typed`, in both directions, with
    round-trip tests.
-5. **Codegen.** Read and write the four types, with no `DefaultValue`. Add
-   cases to `tests/codegen-harness/`.
+5. **Codegen.** Read and write the four types, whose `DefaultValue` impls only
+   give an error. Add cases to `tests/codegen-harness/`.
 6. **Query.** Literals, patterns and comparison first, then the parts, then the
    arithmetic and the differences. The query language has its own lexer and
    parser, so the literals have to be added there too.

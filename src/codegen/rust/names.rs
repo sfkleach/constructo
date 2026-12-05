@@ -486,6 +486,6 @@ pub(super) fn occurs(
         TypeRef::Array(element) => occurs(element, name, kept, kept_records, index),
         TypeRef::Enum(decl, args) => through(args, index.get(decl).map(|&at| &kept[at])),
         TypeRef::Record(at, args) => through(args, kept_records.get(*at)),
-        TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => false,
+        TypeRef::Temporal(_) | TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => false,
     }
 }

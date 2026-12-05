@@ -381,7 +381,7 @@ pub enum Ty {
 }
 
 /// The four date and time types, which are built in as `Nat` is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TemporalType {
     Date,
     Time,

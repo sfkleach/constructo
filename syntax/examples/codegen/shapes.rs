@@ -695,6 +695,134 @@ impl self::DefaultValue<::std::string::String> for self::Codec {
     }
 }
 
+impl self::ReadValue<::constructo_runtime::temporal::Date> for self::Codec {
+    fn read_value(
+        &self,
+        value: &::constructo_runtime::ast::Value,
+        depth: u32,
+    ) -> ::std::result::Result<::constructo_runtime::temporal::Date, ::constructo_runtime::codec::Error> {
+        self.read_with(value, depth, |value, _| value.as_date())
+    }
+}
+
+impl self::WriteValue<::constructo_runtime::temporal::Date> for self::Codec {
+    fn write_value(
+        &self,
+        value: &::constructo_runtime::temporal::Date,
+        depth: u32,
+    ) -> ::std::result::Result<::constructo_runtime::ast::Value, ::constructo_runtime::codec::Error> {
+        self.enter_write(depth)?;
+        ::std::result::Result::Ok(::constructo_runtime::codec::date(*value))
+    }
+}
+
+// No value of the type is a better default than any other. The impl is there because the codec asks for it of every
+// type, such as the `T` of an `Option<T>`.
+impl self::DefaultValue<::constructo_runtime::temporal::Date> for self::Codec {
+    fn default_value(
+        &self,
+        _budget: &mut usize,
+    ) -> ::std::result::Result<::constructo_runtime::temporal::Date, ::constructo_runtime::codec::NoDefault> {
+        ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("Date")))
+    }
+}
+
+impl self::ReadValue<::constructo_runtime::temporal::Time> for self::Codec {
+    fn read_value(
+        &self,
+        value: &::constructo_runtime::ast::Value,
+        depth: u32,
+    ) -> ::std::result::Result<::constructo_runtime::temporal::Time, ::constructo_runtime::codec::Error> {
+        self.read_with(value, depth, |value, _| value.as_time())
+    }
+}
+
+impl self::WriteValue<::constructo_runtime::temporal::Time> for self::Codec {
+    fn write_value(
+        &self,
+        value: &::constructo_runtime::temporal::Time,
+        depth: u32,
+    ) -> ::std::result::Result<::constructo_runtime::ast::Value, ::constructo_runtime::codec::Error> {
+        self.enter_write(depth)?;
+        ::std::result::Result::Ok(::constructo_runtime::codec::time(*value))
+    }
+}
+
+// No value of the type is a better default than any other. The impl is there because the codec asks for it of every
+// type, such as the `T` of an `Option<T>`.
+impl self::DefaultValue<::constructo_runtime::temporal::Time> for self::Codec {
+    fn default_value(
+        &self,
+        _budget: &mut usize,
+    ) -> ::std::result::Result<::constructo_runtime::temporal::Time, ::constructo_runtime::codec::NoDefault> {
+        ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("Time")))
+    }
+}
+
+impl self::ReadValue<::constructo_runtime::temporal::DateTime> for self::Codec {
+    fn read_value(
+        &self,
+        value: &::constructo_runtime::ast::Value,
+        depth: u32,
+    ) -> ::std::result::Result<::constructo_runtime::temporal::DateTime, ::constructo_runtime::codec::Error> {
+        self.read_with(value, depth, |value, _| value.as_date_time())
+    }
+}
+
+impl self::WriteValue<::constructo_runtime::temporal::DateTime> for self::Codec {
+    fn write_value(
+        &self,
+        value: &::constructo_runtime::temporal::DateTime,
+        depth: u32,
+    ) -> ::std::result::Result<::constructo_runtime::ast::Value, ::constructo_runtime::codec::Error> {
+        self.enter_write(depth)?;
+        ::std::result::Result::Ok(::constructo_runtime::codec::date_time(*value))
+    }
+}
+
+// No value of the type is a better default than any other. The impl is there because the codec asks for it of every
+// type, such as the `T` of an `Option<T>`.
+impl self::DefaultValue<::constructo_runtime::temporal::DateTime> for self::Codec {
+    fn default_value(
+        &self,
+        _budget: &mut usize,
+    ) -> ::std::result::Result<::constructo_runtime::temporal::DateTime, ::constructo_runtime::codec::NoDefault> {
+        ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("DateTime")))
+    }
+}
+
+impl self::ReadValue<::constructo_runtime::temporal::OffsetDateTime> for self::Codec {
+    fn read_value(
+        &self,
+        value: &::constructo_runtime::ast::Value,
+        depth: u32,
+    ) -> ::std::result::Result<::constructo_runtime::temporal::OffsetDateTime, ::constructo_runtime::codec::Error> {
+        self.read_with(value, depth, |value, _| value.as_offset_date_time())
+    }
+}
+
+impl self::WriteValue<::constructo_runtime::temporal::OffsetDateTime> for self::Codec {
+    fn write_value(
+        &self,
+        value: &::constructo_runtime::temporal::OffsetDateTime,
+        depth: u32,
+    ) -> ::std::result::Result<::constructo_runtime::ast::Value, ::constructo_runtime::codec::Error> {
+        self.enter_write(depth)?;
+        ::std::result::Result::Ok(::constructo_runtime::codec::offset_date_time(*value))
+    }
+}
+
+// No value of the type is a better default than any other. The impl is there because the codec asks for it of every
+// type, such as the `T` of an `Option<T>`.
+impl self::DefaultValue<::constructo_runtime::temporal::OffsetDateTime> for self::Codec {
+    fn default_value(
+        &self,
+        _budget: &mut usize,
+    ) -> ::std::result::Result<::constructo_runtime::temporal::OffsetDateTime, ::constructo_runtime::codec::NoDefault> {
+        ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("OffsetDateTime")))
+    }
+}
+
 impl<T> self::ReadValue<::std::vec::Vec<T>> for self::Codec
 where
     self::Codec: self::ReadValue<T>,

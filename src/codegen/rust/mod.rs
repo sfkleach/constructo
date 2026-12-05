@@ -337,6 +337,7 @@ impl<'m> Writer<'m> {
             )
         };
         match ty {
+            TypeRef::Temporal(temporal) => format!("::constructo_runtime::temporal::{}", temporal.name()),
             TypeRef::Nat => "::std::primitive::u64".to_string(),
             TypeRef::Int => "::std::primitive::i64".to_string(),
             TypeRef::Float => "::std::primitive::f64".to_string(),

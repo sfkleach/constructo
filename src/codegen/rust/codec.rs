@@ -250,7 +250,7 @@ fn substitute(ty: &TypeRef, params: &[String], args: &[TypeRef]) -> TypeRef {
             TypeRef::Enum(name.clone(), list.iter().map(|t| substitute(t, params, args)).collect())
         }
         TypeRef::Record(at, list) => TypeRef::Record(*at, list.iter().map(|t| substitute(t, params, args)).collect()),
-        TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => ty.clone(),
+        TypeRef::Temporal(_) | TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => ty.clone(),
     }
 }
 
