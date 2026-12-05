@@ -14,6 +14,7 @@ use crate::diagnostics::{Diagnostic, Pos};
 use crate::typecheck::TemporalType;
 use crate::typecheck::{bind_arguments, Ty};
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::rc::Rc;
 
 /// A value with where it came from: the name of its source and, through its position, where it is in that source.
@@ -329,6 +330,7 @@ pub fn eval(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Val> {
                 Lit::Int(t) => ValueKind::Int(t.clone()),
                 Lit::Float(t) => ValueKind::Float(t.clone()),
                 Lit::Str(t) => ValueKind::Str(t.clone()),
+                Lit::Temporal(kind) => kind.clone(),
             };
             one(made(kind, pos, &query_src(), true))
         }
@@ -1632,15 +1634,26 @@ fn binary(op: BinOp, left: &Expr, right: &Expr, pos: Pos, env: &Env, values: &mu
         return Ok(Val::One(arithmetic(op, &a, &b, pos)?));
     }
     if op.is_ordering() {
-        let ordering = match (string(&a), string(&b)) {
-            (Some(x), Some(y)) => x.cmp(y),
+        let ordering = match (string(&a), string(&b), temporal_order(&a.value.kind, &b.value.kind)) {
+            (Some(x), Some(y), _) => x.cmp(y),
+            (_, _, Some(ordering)) => ordering,
             _ => {
+                if TemporalType::of(&a.value.kind).is_some() && TemporalType::of(&b.value.kind).is_some() {
+                    return at_item(
+                        &a,
+                        format!(
+                            "{} is compared with {}, and they have no common type",
+                            capitalised(&describe(&a.value)),
+                            describe(&b.value)
+                        ),
+                    );
+                }
                 for operand in [&a, &b] {
                     if number(operand).is_none() {
                         return at_item(
                             operand,
                             format!(
-                                "{} compares numbers or strings, and this is {}",
+                                "{} compares numbers, strings, dates or times, and this is {}",
                                 op.symbol(),
                                 describe(&operand.value)
                             ),
@@ -1661,6 +1674,17 @@ fn binary(op: BinOp, left: &Expr, right: &Expr, pos: Pos, env: &Env, values: &mu
     }
     let same = equal(&a, &b)?;
     Ok(Val::One(boolean(if op == BinOp::Eq { same } else { !same }, pos)))
+}
+
+/// How two dates or times of one type are ordered, or `None` if they are not both of one such type.
+fn temporal_order(a: &ValueKind, b: &ValueKind) -> Option<Ordering> {
+    Some(match (a, b) {
+        (ValueKind::Date { value: p, .. }, ValueKind::Date { value: q, .. }) => p.cmp(q),
+        (ValueKind::Time { value: p, .. }, ValueKind::Time { value: q, .. }) => p.cmp(q),
+        (ValueKind::DateTime { value: p, .. }, ValueKind::DateTime { value: q, .. }) => p.cmp(q),
+        (ValueKind::OffsetDateTime { value: p, .. }, ValueKind::OffsetDateTime { value: q, .. }) => p.cmp(q),
+        _ => return None,
+    })
 }
 
 /// Whether two values are equal, structurally. Numbers must be of one kind, a literal adapting, and values of
@@ -1688,6 +1712,8 @@ fn equal(a: &Item, b: &Item) -> R<bool> {
             Ok(number::compare(&p, &q).map_err(num_error(a))?.is_eq())
         }
         (ValueKind::Str(p), ValueKind::Str(q)) => Ok(p == q),
+        // Two dates or times of one type are equal by what they say, however they are spelt.
+        (p, q) if temporal_order(p, q).is_some() => Ok(temporal_order(p, q) == Some(Ordering::Equal)),
         (ValueKind::Array(p), ValueKind::Array(q)) => sequence(a, p, b, q),
         (ValueKind::Record(p), ValueKind::Record(q)) => members(a, p, b, q),
         (ValueKind::Tagged { name: n, body: p }, ValueKind::Tagged { name: m, body: q }) => {
@@ -1802,6 +1828,7 @@ pub fn bind(pattern: &Pattern, of: &Item, env: &Env) -> R<Option<Env>> {
                 Lit::Int(t) => ValueKind::Int(t.clone()),
                 Lit::Float(t) => ValueKind::Float(t.clone()),
                 Lit::Str(t) => ValueKind::Str(t.clone()),
+                Lit::Temporal(kind) => kind.clone(),
             };
             let lit_item = made(kind, pattern.pos, &query_src(), true);
             Ok(equal(of, &lit_item)?.then(|| env.clone()))

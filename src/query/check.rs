@@ -33,15 +33,25 @@ impl Fixed {
         match &value.kind {
             ValueKind::Nat(t) | ValueKind::Int(t) | ValueKind::Float(t) => Fixed::Num(kind_of(t), false),
             ValueKind::Str(_) => Fixed::Str,
-            ValueKind::Date { .. } => Fixed::Temporal("a Date"),
-            ValueKind::Time { .. } => Fixed::Temporal("a Time"),
-            ValueKind::DateTime { .. } => Fixed::Temporal("a DateTime"),
-            ValueKind::OffsetDateTime { .. } => Fixed::Temporal("an OffsetDateTime"),
+            ValueKind::Date { .. }
+            | ValueKind::Time { .. }
+            | ValueKind::DateTime { .. }
+            | ValueKind::OffsetDateTime { .. } => Fixed::temporal(&value.kind),
             ValueKind::Array(_) => Fixed::Array,
             ValueKind::Record(_) => Fixed::Record,
             ValueKind::Tagged { name, body: None } if matches!(canonical(name), "true" | "false") => Fixed::Bool,
             ValueKind::Tagged { .. } => Fixed::Ctor,
         }
+    }
+
+    /// What a date or time literal fixes.
+    fn temporal(kind: &ValueKind) -> Fixed {
+        Fixed::Temporal(match kind {
+            ValueKind::Date { .. } => "a Date",
+            ValueKind::Time { .. } => "a Time",
+            ValueKind::DateTime { .. } => "a DateTime",
+            _ => "an OffsetDateTime",
+        })
     }
 
     /// Whether a value, a literal or not, has a type in common with what is fixed.
@@ -317,6 +327,7 @@ impl Checker {
                 Lit::Int(_) => Fixed::Num(NumKind::Int, true),
                 Lit::Float(_) => Fixed::Num(NumKind::Float, true),
                 Lit::Str(_) => Fixed::Str,
+                Lit::Temporal(kind) => Fixed::temporal(kind),
             }),
             ExprKind::Ctor { name, body } => {
                 match body {
@@ -488,11 +499,11 @@ impl Checker {
         if op.is_ordering() {
             for (k, e) in [(a, left), (b, right)] {
                 if let K::Fixed(f) = k {
-                    if !matches!(f, Fixed::Num(..) | Fixed::Str) {
+                    if !matches!(f, Fixed::Num(..) | Fixed::Str | Fixed::Temporal(_)) {
                         return fail(
                             e.pos,
                             format!(
-                                "{} compares numbers or strings, and this is {}",
+                                "{} compares numbers, strings, dates or times, and this is {}",
                                 op.symbol(),
                                 f.describe()
                             ),

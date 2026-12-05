@@ -13,6 +13,7 @@ use super::syntax::*;
 use super::types::{known, Types};
 use crate::ast::VariantBody;
 use crate::diagnostics::{Diagnostic, Pos};
+use crate::typecheck::TemporalType;
 use crate::typecheck::Ty;
 
 type R<T> = Result<T, Diagnostic>;
@@ -173,6 +174,7 @@ impl Checker<'_> {
             ExprKind::Const(name) => val(self.types.constant(name).and_then(|(_, ty)| ty.clone())),
             ExprKind::Lit(lit) => val(Some(match lit {
                 Lit::Str(_) => Ty::Str,
+                Lit::Temporal(kind) => Ty::Temporal(TemporalType::of(kind).expect("the literal is a date or time")),
                 // A number literal adapts to the kind it meets, so it fixes no type here.
                 _ => return val(None),
             })),
@@ -246,9 +248,27 @@ impl Checker<'_> {
                 self.value(operand)?;
                 val(None)
             }
-            ExprKind::Binary(_, a, b) => {
-                self.value(a)?;
-                self.value(b)?;
+            ExprKind::Binary(op, a, b) => {
+                let left = self.value(a)?;
+                let right = self.value(b)?;
+                // A date or time is only ever compared with another of its own type, so a mismatch that the types
+                // show is refused before the query runs.
+                if matches!(op, BinOp::Eq | BinOp::Ne) || op.is_ordering() {
+                    if let (Some(left), Some(right)) = (&left, &right) {
+                        let temporal = matches!(left, Ty::Temporal(_)) || matches!(right, Ty::Temporal(_));
+                        if temporal && known(left) && known(right) && !same(left, right) {
+                            return fail(
+                                pos,
+                                format!(
+                                    "{} compares a {} with a {}, and they have no common type",
+                                    op.symbol(),
+                                    ty_text(left),
+                                    ty_text(right)
+                                ),
+                            );
+                        }
+                    }
+                }
                 val(None)
             }
             ExprKind::If { branches, otherwise } => {
@@ -409,6 +429,9 @@ impl Checker<'_> {
             (ExprKind::Lit(Lit::Int(_)), _) => matches!(at, Ty::Int | Ty::Float),
             (ExprKind::Lit(Lit::Float(_)), _) => matches!(at, Ty::Float),
             (ExprKind::Lit(Lit::Str(_)), _) => matches!(at, Ty::Str),
+            (ExprKind::Lit(Lit::Temporal(kind)), _) => {
+                matches!(at, Ty::Temporal(temporal) if TemporalType::of(kind) == Some(*temporal))
+            }
             (ExprKind::Array(items), Ty::Array(element)) => items.iter().all(|item| self.fits(item, element)),
             (ExprKind::Array(_), _) => false,
             (ExprKind::Record { fields, base }, Ty::Record(declared)) => {
@@ -472,6 +495,16 @@ impl Checker<'_> {
     /// matched against.
     fn pattern(&mut self, pattern: &Pattern, ty: Option<&Ty>) -> R<()> {
         match &pattern.kind {
+            PatternKind::Lit(Lit::Temporal(kind)) => {
+                let found = Ty::Temporal(TemporalType::of(kind).expect("the literal is a date or time"));
+                match ty {
+                    Some(ty) if known(ty) && !same(ty, &found) => fail(
+                        pattern.pos,
+                        format!("A {} never matches a value of {}", ty_text(&found), ty_text(ty)),
+                    ),
+                    _ => Ok(()),
+                }
+            }
             PatternKind::Wild | PatternKind::Lit(_) => Ok(()),
             PatternKind::Bind(name) => {
                 self.scope.push((name.clone(), ty.cloned()));
@@ -672,6 +705,7 @@ fn agree(a: &Ty, b: &Ty, lenient: bool) -> bool {
                     .zip(ys.iter())
                     .all(|((n, p), (m, q))| n == m && agree(p, q, lenient))
         }
+        (Ty::Temporal(x), Ty::Temporal(y)) => x == y,
         (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
     }
 }

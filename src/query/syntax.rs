@@ -1,6 +1,7 @@
 //! The syntax tree of a query. See `docs/decisions/0044-queries-are-rust-like-expressions-over-a-stream-of-values.md`
 //! and the settled questions of `docs/tasks/done/2026-11-15-query-subcommand/query-subcommand.md`.
 
+use crate::ast::ValueKind;
 use crate::diagnostics::Pos;
 use std::rc::Rc;
 
@@ -29,6 +30,8 @@ pub enum Lit {
     Int(String),
     Float(String),
     Str(String),
+    /// A date or time literal.
+    Temporal(ValueKind),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
