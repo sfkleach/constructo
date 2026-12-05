@@ -2,7 +2,6 @@
 
 use crate::ast::ValueKind;
 use crate::diagnostics::Pos;
-use crate::temporal;
 
 /// The words that the lexer gives their own tokens, so that they cannot be the name of anything.
 pub const KEYWORDS: [&str; 2] = ["enum", "const"];
@@ -215,23 +214,17 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
 /// Returns the token, the index after the text that was consumed, and for a malformed literal the index of the error.
 /// An error in the string is where it is in the string, and any other is at the name.
 fn scan_fenced(name: &str, chars: &[char], start: usize, at: usize) -> (Tok, usize, Option<usize>) {
-    type Read = fn(String) -> Result<ValueKind, temporal::ParseError>;
-    let read: Read = match name {
-        "Date" => |text| text.parse().map(|value| ValueKind::Date { text, value }),
-        "Time" => |text| text.parse().map(|value| ValueKind::Time { text, value }),
-        "DateTime" => |text| text.parse().map(|value| ValueKind::DateTime { text, value }),
-        "OffsetDateTime" => |text| text.parse().map(|value| ValueKind::OffsetDateTime { text, value }),
-        _ => {
-            let message = format!("Unknown literal type {}", name);
-            return (Tok::Error(message), at + 1, Some(start));
-        }
-    };
+    // The empty text is not a value of any of the types, so this only asks whether the name is one of theirs.
+    if ValueKind::literal(name, String::new()).is_none() {
+        let message = format!("Unknown literal type {}", name);
+        return (Tok::Error(message), at + 1, Some(start));
+    }
     if chars.get(at + 1) != Some(&'"') {
         let message = "Expected a string after '@'".to_string();
         return (Tok::Error(message), at + 1, Some(at + 1));
     }
     match scan_string(chars, at + 1) {
-        Ok((text, end)) => match read(text) {
+        Ok((text, end)) => match ValueKind::literal(name, text).expect("the name was checked above") {
             Ok(kind) => (Tok::Temporal(kind), end, None),
             Err(error) => (Tok::Error(error.to_string()), end, Some(start)),
         },

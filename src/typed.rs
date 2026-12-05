@@ -104,13 +104,10 @@ impl Encoder {
                 Json::Number(number_text(text, matches!(ty, Some(Ty::Float))))
             }
             ValueKind::Str(text) => Json::Str(text.clone()),
-            // Temporary, until `json-typed` writes the literals.
-            ValueKind::Date { .. }
-            | ValueKind::Time { .. }
-            | ValueKind::DateTime { .. }
-            | ValueKind::OffsetDateTime { .. } => {
-                return error(node.pos, "Date and time literals cannot be converted yet")
-            }
+            ValueKind::Date { value, .. } => Json::Str(value.to_string()),
+            ValueKind::Time { value, .. } => Json::Str(value.to_string()),
+            ValueKind::DateTime { value, .. } => Json::Str(value.to_string()),
+            ValueKind::OffsetDateTime { value, .. } => Json::Str(value.to_string()),
             ValueKind::Array(items) => self.array(typed, items, depth)?,
             ValueKind::Record(members) => {
                 // The order is that of the type, which is the declaration for a field that has a declared type and the
@@ -271,6 +268,10 @@ impl Encoder {
                         Ty::Nat | Ty::Int => results.push(Json::Number("0".to_string())),
                         Ty::Float => results.push(Json::Number("0.0".to_string())),
                         Ty::Str => results.push(Json::Str(String::new())),
+                        // The check of the value has already refused to omit an argument of one of these types.
+                        Ty::Temporal(temporal) => {
+                            return error(pos, format!("Type {} has no default value", temporal.name()))
+                        }
                         Ty::Array(_) => results.push(Json::Array(Vec::new())),
                         Ty::Record(fields) => {
                             stack.push(Step::Object(fields.iter().map(|(name, _)| name.clone()).collect()));

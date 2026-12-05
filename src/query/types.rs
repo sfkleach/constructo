@@ -200,6 +200,7 @@ impl Types {
             Ty::Int => value(ValueKind::Int("+0".to_string())),
             Ty::Float => value(ValueKind::Float("0.0".to_string())),
             Ty::Str => value(ValueKind::Str(String::new())),
+            Ty::Temporal(temporal) => Err(format!("Type {} has no default value", temporal.name())),
             Ty::Array(_) => value(ValueKind::Array(Vec::new())),
             Ty::Record(fields) => {
                 let mut members = Vec::new();
@@ -279,6 +280,7 @@ pub fn type_name(ty: &Ty) -> String {
         Ty::Int => "Int".to_string(),
         Ty::Float => "Float".to_string(),
         Ty::Str => "String".to_string(),
+        Ty::Temporal(temporal) => temporal.name().to_string(),
         Ty::Array(element) => format!("[{}]", type_name(element)),
         Ty::Record(fields) if fields.is_empty() => "{}".to_string(),
         Ty::Record(fields) => {

@@ -184,6 +184,20 @@ pub enum ValueKind {
     },
 }
 
+impl ValueKind {
+    /// The literal of the type called `type_name` whose string holds `text`, as in `Date@"2026-12-03"`. `None` if
+    /// the name is not that of a date or time type, and an error if the text is not a value of the type.
+    pub fn literal(type_name: &str, text: String) -> Option<Result<ValueKind, temporal::ParseError>> {
+        Some(match type_name {
+            "Date" => text.parse().map(|value| ValueKind::Date { text, value }),
+            "Time" => text.parse().map(|value| ValueKind::Time { text, value }),
+            "DateTime" => text.parse().map(|value| ValueKind::DateTime { text, value }),
+            "OffsetDateTime" => text.parse().map(|value| ValueKind::OffsetDateTime { text, value }),
+            _ => return None,
+        })
+    }
+}
+
 /// What follows the name of a constructor in a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaggedBody {

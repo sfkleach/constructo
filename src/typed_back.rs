@@ -113,6 +113,7 @@ impl Reader<'_, '_, '_> {
             Ty::Int => "Int".to_string(),
             Ty::Float => "Float".to_string(),
             Ty::Str => "String".to_string(),
+            Ty::Temporal(temporal) => temporal.name().to_string(),
             Ty::Array(element) => format!("[{}]", self.show_to(element, depth - 1)),
             Ty::Record(fields) => {
                 let fields: Vec<String> = fields
@@ -159,6 +160,12 @@ impl Reader<'_, '_, '_> {
             Ty::Nat | Ty::Int | Ty::Float => self.number(ty, node)?,
             Ty::Str => match &node.kind {
                 Kind::Str(text) => ValueKind::Str(text.clone()),
+                _ => return Err(self.expected(node, "a string", ty)),
+            },
+            Ty::Temporal(temporal) => match &node.kind {
+                Kind::Str(text) => ValueKind::literal(temporal.name(), text.clone())
+                    .expect("the name is of a date or time type")
+                    .map_err(|e| self.fail(pos, e.to_string()))?,
                 _ => return Err(self.expected(node, "a string", ty)),
             },
             Ty::Array(element) => match &node.kind {
@@ -406,6 +413,28 @@ mod tests {
 
     const SHAPES: &str = "enum Shape = Circle { r: Float }, Square(Float), Rect(Float, Float), Dot, Ping(), \
          Many[Nat], Named(x: Nat, y: Nat);\nenum Pair<T> = Pair(T, T);";
+
+    #[test]
+    fn date_and_time_strings_are_read_by_the_rules_of_the_literals() {
+        for (ty, json, expected) in [
+            ("Date", "\"2026-12-05\"", "Date@\"2026-12-05\""),
+            ("Time", "\"10:00\"", "Time@\"10:00\""),
+            ("DateTime", "\"2026-12-05 10:00\"", "DateTime@\"2026-12-05 10:00\""),
+            (
+                "OffsetDateTime",
+                "\"2026-12-05t10:00z\"",
+                "OffsetDateTime@\"2026-12-05t10:00z\"",
+            ),
+            ("Option<Date>", "null", "None"),
+        ] {
+            assert_eq!(read("", ty, json).unwrap(), format!("{expected};\n"), "{ty}");
+        }
+        assert_eq!(read("", "Date", "\"2026-02-30\"").unwrap_err(), "1:1 Invalid Date");
+        assert_eq!(
+            read("", "Date", "5").unwrap_err(),
+            "1:1 Expected a string for Date, found a number"
+        );
+    }
 
     #[test]
     fn scalars_are_read_as_their_type() {
