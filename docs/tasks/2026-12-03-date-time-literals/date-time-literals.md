@@ -238,9 +238,15 @@ handles a type with no default for a reason other than recursion.
      `Date@"2026-01-31".add_months(1)` is `2026-02-28`, and a year after Feb 29
      is Feb 28. So `add_months(1).add_months(-1)` does not always come back to
      where it started, and the spec says so.
+   - Arithmetic on an `OffsetDateTime` works on its local fields, the ones that
+     are written, and keeps the offset. So `add_months` clamps to the month
+     ends of the local date, not of the date in UTC.
    - A `Time` wraps round midnight: `Time@"23:00:00".add_hours(2)` is
      `01:00:00`.
    - A result outside the years 0000 to 9999 is an error at that value.
 5. **Differences.** `days_since(other)`, an `Int`, on a `Date`, and
    `seconds_since(other)`, an `Int`, on a `DateTime` or an `OffsetDateTime`,
    between two values of the same kind. An `OffsetDateTime` uses its instant.
+   A part of a second is truncated toward zero, so a difference of 1.5 seconds
+   is `+1` one way round and `-1` the other, and `a.seconds_since(b)` is always
+   the negative of `b.seconds_since(a)`.
