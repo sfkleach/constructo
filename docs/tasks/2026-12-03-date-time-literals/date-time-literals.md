@@ -13,7 +13,7 @@ deliberately support the 4 time/date formats that TOML supports:
 - `Time@"14:30:00"` Local time
 - `Date@"2026-12-03"` Local date
 - `DateTime@"2026-12-03T14:30:00"` Local date time
-- `DateTime@"2026-12-03T14:30:00Z"` Offset date time
+- `OffsetDateTime@"2026-12-03T14:30:00Z"` Offset date time
 
 The general pattern is `TYPENAME@"VALUE_AS_TEXT"`, where the TYPENAME is a
 built-in type, which may be used in type expressions. And this notation is
