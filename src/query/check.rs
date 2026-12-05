@@ -20,6 +20,8 @@ pub enum Fixed {
     Num(NumKind, bool),
     Str,
     Bool,
+    /// A date or time literal, with the name of its type.
+    Temporal(&'static str),
     Record,
     Array,
     /// A constructor, which cannot be told from another without the types.
@@ -31,6 +33,10 @@ impl Fixed {
         match &value.kind {
             ValueKind::Nat(t) | ValueKind::Int(t) | ValueKind::Float(t) => Fixed::Num(kind_of(t), false),
             ValueKind::Str(_) => Fixed::Str,
+            ValueKind::Date { .. } => Fixed::Temporal("a Date"),
+            ValueKind::Time { .. } => Fixed::Temporal("a Time"),
+            ValueKind::DateTime { .. } => Fixed::Temporal("a DateTime"),
+            ValueKind::OffsetDateTime { .. } => Fixed::Temporal("an OffsetDateTime"),
             ValueKind::Array(_) => Fixed::Array,
             ValueKind::Record(_) => Fixed::Record,
             ValueKind::Tagged { name, body: None } if matches!(canonical(name), "true" | "false") => Fixed::Bool,
@@ -52,6 +58,7 @@ impl Fixed {
             Fixed::Num(k, _) => format!("a {}", k.name()),
             Fixed::Str => "a String".to_string(),
             Fixed::Bool => "a Bool".to_string(),
+            Fixed::Temporal(name) => name.to_string(),
             Fixed::Record => "a record".to_string(),
             Fixed::Array => "an array".to_string(),
             Fixed::Ctor => "a constructor".to_string(),

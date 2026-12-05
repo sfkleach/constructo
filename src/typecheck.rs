@@ -669,6 +669,13 @@ impl Checker<'_, '_> {
                 }
                 _ => self.mismatch(pos, &expected, "String"),
             },
+            // Temporary, until the types of the literals are added.
+            ValueKind::Date { .. }
+            | ValueKind::Time { .. }
+            | ValueKind::DateTime { .. }
+            | ValueKind::OffsetDateTime { .. } => {
+                error(pos, "Date and time literals are not yet supported by the type checker")
+            }
             ValueKind::Array(items) => {
                 let elem = match &expected {
                     Ty::Array(elem) => (**elem).clone(),

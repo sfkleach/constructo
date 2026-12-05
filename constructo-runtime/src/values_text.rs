@@ -77,6 +77,10 @@ impl Flat {
         match &value.kind {
             ValueKind::Nat(text) | ValueKind::Int(text) | ValueKind::Float(text) => self.push(text),
             ValueKind::Str(text) => self.push(&quoted(text)),
+            ValueKind::Date { text, .. } => self.push(&fenced("Date", text)),
+            ValueKind::Time { text, .. } => self.push(&fenced("Time", text)),
+            ValueKind::DateTime { text, .. } => self.push(&fenced("DateTime", text)),
+            ValueKind::OffsetDateTime { text, .. } => self.push(&fenced("OffsetDateTime", text)),
             ValueKind::Array(items) => self.list("[", "]", items, |f, v| f.value(v)),
             ValueKind::Record(members) => self.record("", members),
             ValueKind::Tagged { name, body } => match body {
@@ -119,6 +123,11 @@ impl Flat {
         }
         self.value(&argument.value);
     }
+}
+
+/// A literal that is a string after the name of its type, such as `Date@"2026-12-03"`.
+fn fenced(type_name: &str, text: &str) -> String {
+    format!("{}@{}", type_name, quoted(text))
 }
 
 /// The value on one line, if that is at most `WIDTH` characters wide.
@@ -168,6 +177,10 @@ fn spread(value: &Value, level: usize, out: &mut String) {
         // The literals are never spread, whatever their width.
         ValueKind::Nat(text) | ValueKind::Int(text) | ValueKind::Float(text) => out.push_str(text),
         ValueKind::Str(text) => out.push_str(&quoted(text)),
+        ValueKind::Date { text, .. } => out.push_str(&fenced("Date", text)),
+        ValueKind::Time { text, .. } => out.push_str(&fenced("Time", text)),
+        ValueKind::DateTime { text, .. } => out.push_str(&fenced("DateTime", text)),
+        ValueKind::OffsetDateTime { text, .. } => out.push_str(&fenced("OffsetDateTime", text)),
     }
 }
 

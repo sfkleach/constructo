@@ -140,6 +140,17 @@ pub fn encode_xml(file: &str, value: &Value) -> Result<Element, Diagnostic> {
             }
             Element::leaf("string", "value", text)
         }
+        // Temporary, until this format writes the literals.
+        ValueKind::Date { .. }
+        | ValueKind::Time { .. }
+        | ValueKind::DateTime { .. }
+        | ValueKind::OffsetDateTime { .. } => {
+            return Err(Diagnostic::new(
+                file,
+                value.pos,
+                "Date and time literals cannot be converted yet",
+            ))
+        }
         ValueKind::Array(items) => Element::container("array", encode_all(file, items)?),
         ValueKind::Record(members) => Element::container("record", encode_members(file, members)?),
         ValueKind::Tagged { name, body } => {

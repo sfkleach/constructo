@@ -104,6 +104,13 @@ impl Encoder {
                 Json::Number(number_text(text, matches!(ty, Some(Ty::Float))))
             }
             ValueKind::Str(text) => Json::Str(text.clone()),
+            // Temporary, until `json-typed` writes the literals.
+            ValueKind::Date { .. }
+            | ValueKind::Time { .. }
+            | ValueKind::DateTime { .. }
+            | ValueKind::OffsetDateTime { .. } => {
+                return error(node.pos, "Date and time literals cannot be converted yet")
+            }
             ValueKind::Array(items) => self.array(typed, items, depth)?,
             ValueKind::Record(members) => {
                 // The order is that of the type, which is the declaration for a field that has a declared type and the

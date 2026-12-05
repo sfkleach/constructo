@@ -55,7 +55,14 @@ fn write_names(ctx: &ReadContext, value: &mut Value) {
                 None => {}
             }
         }
-        ValueKind::Nat(_) | ValueKind::Int(_) | ValueKind::Float(_) | ValueKind::Str(_) => {}
+        ValueKind::Nat(_)
+        | ValueKind::Int(_)
+        | ValueKind::Float(_)
+        | ValueKind::Str(_)
+        | ValueKind::Date { .. }
+        | ValueKind::Time { .. }
+        | ValueKind::DateTime { .. }
+        | ValueKind::OffsetDateTime { .. } => {}
     }
 }
 
