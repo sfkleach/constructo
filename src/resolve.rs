@@ -564,7 +564,14 @@ impl<'a> Resolver<'a> {
 
     fn value(&self, context: &mut Context, value: &mut Value) {
         match &mut value.kind {
-            ValueKind::Nat(_) | ValueKind::Int(_) | ValueKind::Float(_) | ValueKind::Str(_) => {}
+            ValueKind::Nat(_)
+            | ValueKind::Int(_)
+            | ValueKind::Float(_)
+            | ValueKind::Str(_)
+            | ValueKind::Date { .. }
+            | ValueKind::Time { .. }
+            | ValueKind::DateTime { .. }
+            | ValueKind::OffsetDateTime { .. } => {}
             ValueKind::Array(items) => items.iter_mut().for_each(|item| self.value(context, item)),
             ValueKind::Record(members) => members.iter_mut().for_each(|m| self.value(context, &mut m.value)),
             ValueKind::Tagged { name, body } => {

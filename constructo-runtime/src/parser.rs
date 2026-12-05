@@ -641,6 +641,7 @@ impl Parser {
             Tok::Int(text) => self.literal(ValueKind::Int(text)),
             Tok::Float(text) => self.literal(ValueKind::Float(text)),
             Tok::Str(text) => self.literal(ValueKind::Str(text)),
+            Tok::Temporal(kind) => self.literal(kind),
             // A lowercase name can only refer to a const, so it takes no body.
             Tok::Name(name) => {
                 self.bump();

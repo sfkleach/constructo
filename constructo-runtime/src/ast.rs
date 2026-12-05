@@ -2,6 +2,7 @@
 
 use crate::codec;
 use crate::diagnostics::Pos;
+use crate::temporal;
 use std::fmt;
 
 /// The declarations of a types file.
@@ -137,6 +138,36 @@ pub enum ValueKind {
     Float(String),
     /// A string literal, with its escapes decoded.
     Str(String),
+    /// A date literal, such as `Date@"2026-12-03"`. The `text` of this and of the other date and time literals is the
+    /// content of the string as written, which may not be canonical. So equality is of the spelling: two
+    /// `OffsetDateTime`s that name one instant in different ways are unequal here, though their `value`s are equal.
+    Date {
+        /// The content of the string.
+        text: String,
+        /// What it says.
+        value: temporal::Date,
+    },
+    /// A time literal, such as `Time@"14:30:00"`.
+    Time {
+        /// The content of the string.
+        text: String,
+        /// What it says.
+        value: temporal::Time,
+    },
+    /// A date-time literal, such as `DateTime@"2026-12-03T14:30:00"`.
+    DateTime {
+        /// The content of the string.
+        text: String,
+        /// What it says.
+        value: temporal::DateTime,
+    },
+    /// An offset date-time literal, such as `OffsetDateTime@"2026-12-03T14:30:00Z"`.
+    OffsetDateTime {
+        /// The content of the string.
+        text: String,
+        /// What it says.
+        value: temporal::OffsetDateTime,
+    },
     /// An array, such as `[1, 2]`.
     Array(Vec<Value>),
     /// A record without a constructor, such as `{ x: 1 }`.
@@ -290,6 +321,38 @@ impl Value {
         }
     }
 
+    /// The date of a date literal.
+    pub fn as_date(&self) -> Result<temporal::Date, codec::Error> {
+        match &self.kind {
+            ValueKind::Date { value, .. } => Ok(*value),
+            _ => Err(codec::expected("Date", self)),
+        }
+    }
+
+    /// The time of a time literal.
+    pub fn as_time(&self) -> Result<temporal::Time, codec::Error> {
+        match &self.kind {
+            ValueKind::Time { value, .. } => Ok(*value),
+            _ => Err(codec::expected("Time", self)),
+        }
+    }
+
+    /// The date-time of a date-time literal.
+    pub fn as_date_time(&self) -> Result<temporal::DateTime, codec::Error> {
+        match &self.kind {
+            ValueKind::DateTime { value, .. } => Ok(*value),
+            _ => Err(codec::expected("DateTime", self)),
+        }
+    }
+
+    /// The offset date-time of an offset date-time literal.
+    pub fn as_offset_date_time(&self) -> Result<temporal::OffsetDateTime, codec::Error> {
+        match &self.kind {
+            ValueKind::OffsetDateTime { value, .. } => Ok(*value),
+            _ => Err(codec::expected("OffsetDateTime", self)),
+        }
+    }
+
     /// The elements of an array, either untagged, as in `[1, 2]`, or after a tag, as in `Users[u1, u2]`.
     pub fn as_array(&self) -> Result<&[Value], codec::Error> {
         match &self.kind {
@@ -393,7 +456,14 @@ impl Value {
                     None => {}
                 }
             }
-            ValueKind::Nat(_) | ValueKind::Int(_) | ValueKind::Float(_) | ValueKind::Str(_) => {}
+            ValueKind::Nat(_)
+            | ValueKind::Int(_)
+            | ValueKind::Float(_)
+            | ValueKind::Str(_)
+            | ValueKind::Date { .. }
+            | ValueKind::Time { .. }
+            | ValueKind::DateTime { .. }
+            | ValueKind::OffsetDateTime { .. } => {}
         }
     }
 }
@@ -401,6 +471,30 @@ impl Value {
 #[cfg(test)]
 mod tests {
     use crate::codec::parse_one;
+
+    #[test]
+    fn each_date_and_time_literal_has_its_accessor() {
+        let read = |text: &str| parse_one(text).unwrap();
+        assert_eq!(
+            read(r#"Date@"2026-12-03""#).as_date().unwrap().to_string(),
+            "2026-12-03"
+        );
+        assert_eq!(read(r#"Time@"14:30""#).as_time().unwrap().to_string(), "14:30:00");
+        let local = read(r#"DateTime@"2026-12-03 14:30""#).as_date_time().unwrap();
+        assert_eq!(local.to_string(), "2026-12-03T14:30:00");
+        let offset = read(r#"OffsetDateTime@"2026-12-03T14:30+01:00""#);
+        assert_eq!(offset.as_offset_date_time().unwrap().offset_minutes(), 60);
+        let error = read(r#""2026-12-03""#).as_date().unwrap_err();
+        assert!(error.to_string().contains("Expected Date but found String"), "{error}");
+    }
+
+    #[test]
+    fn equality_of_literals_is_of_the_spelling() {
+        let one = parse_one(r#"OffsetDateTime@"2026-12-03T14:30+01:00""#).unwrap();
+        let other = parse_one(r#"OffsetDateTime@"2026-12-03T13:30Z""#).unwrap();
+        assert_ne!(one.kind, other.kind);
+        assert_eq!(one.as_offset_date_time().unwrap(), other.as_offset_date_time().unwrap());
+    }
 
     #[test]
     fn a_tag_is_the_name_whatever_follows_it() {

@@ -237,6 +237,8 @@ mod tests {
     }
 
     const TEXTS: &[&str] = &[
+        r#"Date@"2026-12-03"; Time@"14:30"; [OffsetDateTime@"2026-12-03T14:30Z"]"#,
+        r#"Time@"09:00"; Date@"2026-02-30"; 1"#,
         "",
         "  // Only a comment.",
         "// Only a comment.\n",

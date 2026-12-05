@@ -1,6 +1,8 @@
 //! Converts the text of a types file into tokens.
 
+use crate::ast::ValueKind;
 use crate::diagnostics::Pos;
+use crate::temporal;
 
 /// The words that the lexer gives their own tokens, so that they cannot be the name of anything.
 pub const KEYWORDS: [&str; 2] = ["enum", "const"];
@@ -54,6 +56,8 @@ pub enum Tok {
     Float(String),
     /// A string literal, with its escapes decoded.
     Str(String),
+    /// A date or time literal, such as `Date@"2026-12-03"`, as the kind of value that it is.
+    Temporal(ValueKind),
     /// A character that cannot start any token. The parser reports it as a syntax error.
     Invalid(char),
     /// A malformed literal. The token's position is that of the offending character.
@@ -138,12 +142,26 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
             col = col.saturating_add((end - i) as u32);
             i = end;
         } else if c.is_ascii_alphabetic() || c == '_' {
-            let start = i;
+            let (start, start_col) = (i, col);
             while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
                 i += 1;
                 col = col.saturating_add(1);
             }
             let word: String = chars[start..i].iter().collect();
+            if chars.get(i) == Some(&'@') {
+                let (tok, end, error_at) = scan_fenced(&word, &chars, start, i);
+                let pos = match error_at {
+                    Some(index) => Pos {
+                        line,
+                        col: start_col.saturating_add((index - start) as u32),
+                    },
+                    None => pos,
+                };
+                tokens.push(Token { tok, pos });
+                col = start_col.saturating_add((end - start) as u32);
+                i = end;
+                continue;
+            }
             let tok = if word == KEYWORDS[0] {
                 Tok::Enum
             } else if word == KEYWORDS[1] {
@@ -189,6 +207,36 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
         pos: Pos { line, col },
     });
     tokens
+}
+
+/// Scans the rest of a literal such as `Date@"2026-12-03"`, whose name starts at `start` and is followed by the `@` at
+/// `at`. No white space is allowed in it.
+///
+/// Returns the token, the index after the text that was consumed, and for a malformed literal the index of the error.
+/// An error in the string is where it is in the string, and any other is at the name.
+fn scan_fenced(name: &str, chars: &[char], start: usize, at: usize) -> (Tok, usize, Option<usize>) {
+    type Read = fn(String) -> Result<ValueKind, temporal::ParseError>;
+    let read: Read = match name {
+        "Date" => |text| text.parse().map(|value| ValueKind::Date { text, value }),
+        "Time" => |text| text.parse().map(|value| ValueKind::Time { text, value }),
+        "DateTime" => |text| text.parse().map(|value| ValueKind::DateTime { text, value }),
+        "OffsetDateTime" => |text| text.parse().map(|value| ValueKind::OffsetDateTime { text, value }),
+        _ => {
+            let message = format!("Unknown literal type {}", name);
+            return (Tok::Error(message), at + 1, Some(start));
+        }
+    };
+    if chars.get(at + 1) != Some(&'"') {
+        let message = "Expected a string after '@'".to_string();
+        return (Tok::Error(message), at + 1, Some(at + 1));
+    }
+    match scan_string(chars, at + 1) {
+        Ok((text, end)) => match read(text) {
+            Ok(kind) => (Tok::Temporal(kind), end, None),
+            Err(error) => (Tok::Error(error.to_string()), end, Some(start)),
+        },
+        Err((index, message, resume)) => (Tok::Error(message), resume, Some(index)),
+    }
 }
 
 /// Scans a number starting at `start`, which holds a digit or a sign.

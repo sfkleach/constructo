@@ -630,7 +630,14 @@ fn renamed(ty: &TypeRef, order: &[String]) -> TypeRef {
 /// Rewrites the canonical names in a value in full, as `com.example.shapes::Circle`.
 fn write_in_full(value: &mut Value) {
     match &mut value.kind {
-        ValueKind::Nat(_) | ValueKind::Int(_) | ValueKind::Float(_) | ValueKind::Str(_) => {}
+        ValueKind::Nat(_)
+        | ValueKind::Int(_)
+        | ValueKind::Float(_)
+        | ValueKind::Str(_)
+        | ValueKind::Date { .. }
+        | ValueKind::Time { .. }
+        | ValueKind::DateTime { .. }
+        | ValueKind::OffsetDateTime { .. } => {}
         ValueKind::Array(items) => items.iter_mut().for_each(write_in_full),
         ValueKind::Record(members) => members.iter_mut().for_each(|m| write_in_full(&mut m.value)),
         ValueKind::Tagged { name, body } => {
