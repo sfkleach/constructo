@@ -5,8 +5,9 @@
 //! with no space between, so that `-1` is still an `Int` literal. And after a `.` a number is only digits, so that
 //! `v.0.1` is two positions, as in Rust.
 
+use crate::ast::ValueKind;
 use crate::diagnostics::Pos;
-use crate::lexer::scan_string;
+use crate::lexer::{scan_fenced, scan_string};
 
 /// The words that are keywords in a query, which cannot be the name of a variable.
 pub const KEYWORDS: [&str; 10] = [
@@ -29,6 +30,8 @@ pub enum Tok {
     Float(String),
     /// A string literal, with its escapes decoded.
     Str(String),
+    /// A date or time literal, such as `Date@"2026-12-03"`, as the kind of value that it is.
+    Temporal(ValueKind),
     /// Punctuation and operators, such as `(`, `..`, `=>` or `+=`.
     Punct(&'static str),
     /// A character that cannot start any token.
@@ -113,6 +116,28 @@ pub fn lex(text: &str) -> Vec<Token> {
                 i += 1;
             }
             let word: String = chars[start..i].iter().collect();
+            // An `@` after a lower-case name binds a pattern, as in `rest @ ..`, but after an upper-case one it can
+            // only start a literal, which is read as one in a values file is.
+            if c.is_ascii_uppercase() && chars.get(i) == Some(&'@') {
+                let (tok, end, error_at) = scan_fenced(&word, &chars, start, i);
+                let tok = match tok {
+                    crate::lexer::Tok::Temporal(kind) => Tok::Temporal(kind),
+                    crate::lexer::Tok::Error(message) => Tok::Error(message),
+                    _ => unreachable!("a literal is scanned as itself or as an error"),
+                };
+                let at = Pos {
+                    line,
+                    col: col + (error_at.unwrap_or(start) - start) as u32,
+                };
+                col += (end - start) as u32;
+                i = end;
+                tokens.push(Token {
+                    tok,
+                    pos: at,
+                    end: Pos { line, col },
+                });
+                continue;
+            }
             match KEYWORDS.iter().find(|k| **k == word) {
                 Some(keyword) => Tok::Keyword(keyword),
                 None if c.is_ascii_uppercase() => Tok::TypeName(word),

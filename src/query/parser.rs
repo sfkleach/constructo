@@ -124,6 +124,7 @@ impl Parser {
             Tok::Sigil(s) => format!("'#{}'", s),
             Tok::Nat(s) | Tok::Float(s) => format!("'{}'", s),
             Tok::Str(_) => "a string".to_string(),
+            Tok::Temporal(_) => "a date or time".to_string(),
             Tok::Punct(p) => format!("'{}'", p),
         };
         Err(Diagnostic::new(
@@ -449,6 +450,7 @@ impl Parser {
             Tok::Nat(digits) => Lit::Nat(digits),
             Tok::Float(text) => Lit::Float(format!("{}{}", sign, text)),
             Tok::Str(text) => Lit::Str(text),
+            Tok::Temporal(kind) => Lit::Temporal(kind),
             _ => return None,
         };
         self.bump();

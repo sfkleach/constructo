@@ -579,6 +579,48 @@ fn typed_fields_are_checked_up_front() {
 }
 
 #[test]
+fn dates_and_times_are_compared_by_what_they_say() {
+    let input = r#"Date@"2026-12-05"; Date@"2025-01-01";"#;
+    assert_eq!(
+        ok(input, r#"#values.filter(|d| d > Date@"2026-01-01")"#),
+        r#"Date@"2026-12-05";"#
+    );
+    assert_eq!(
+        ok(
+            r#"OffsetDateTime@"2026-12-05T14:30+01:00";"#,
+            r#"#values.map(|t| t == OffsetDateTime@"2026-12-05T13:30Z")"#
+        ),
+        "true;"
+    );
+    assert_eq!(
+        ok(
+            r#"Time@"10:00";"#,
+            r#"#values.map(|t| match t with Time@"10:00:00" => 1, _ => 2 endmatch)"#
+        ),
+        "1;"
+    );
+    let e = err(input, r#"#values.map(|d| d == Time@"10:00")"#);
+    assert!(e.contains("A Date is compared with a Time"), "{}", e);
+    let e = err(input, r#"#values.map(|d| d < "x")"#);
+    assert!(e.contains("compares numbers, strings, dates or times"), "{}", e);
+    let e = err(input, r#"#values.map(|d| Colour@"x")"#);
+    assert!(e.contains("Unknown literal type Colour"), "{}", e);
+}
+
+#[test]
+fn typed_dates_are_refused_before_the_query_runs() {
+    let types = "enum E = E { on: Date };";
+    for text in [
+        r#"#values.map(|e| e.on == Time@"10:00")"#,
+        r#"#values.map(|e| e.on < "x")"#,
+        r#"#values.map(|e| match e.on with Time@"10:00" => 1, _ => 2 endmatch)"#,
+    ] {
+        let e = typed(types, "", text, Some("E")).unwrap_err();
+        assert!(e.starts_with("before any value"), "{}: {}", text, e);
+    }
+}
+
+#[test]
 fn typed_patterns_must_be_of_the_type() {
     let e = typed(SHAPES, "", "#values.filter_match(|Circle { .. }| 1)", Some("T")).unwrap_err();
     assert!(e.contains("never matches a value of T"), "{}", e);

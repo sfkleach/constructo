@@ -212,8 +212,10 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
 /// `at`. No white space is allowed in it.
 ///
 /// Returns the token, the index after the text that was consumed, and for a malformed literal the index of the error.
-/// An error in the string is where it is in the string, and any other is at the name.
-fn scan_fenced(name: &str, chars: &[char], start: usize, at: usize) -> (Tok, usize, Option<usize>) {
+/// An error in the string is where it is in the string, and any other is at the name. The lexer of queries uses it too,
+/// as it does `scan_string`, and it is hidden from the documentation for the same reason.
+#[doc(hidden)]
+pub fn scan_fenced(name: &str, chars: &[char], start: usize, at: usize) -> (Tok, usize, Option<usize>) {
     // The empty text is not a value of any of the types, so this only asks whether the name is one of theirs.
     if ValueKind::literal(name, String::new()).is_none() {
         let message = format!("Unknown literal type {}", name);
