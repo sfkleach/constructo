@@ -9,6 +9,7 @@ use crate::ast::{self, ConstDecl, EnumDecl, TaggedBody, Type, TypeParam, Value, 
 use crate::diagnostics::Pos;
 use crate::parser::Parsed;
 use crate::resolve::{Layout, Resolution, Written};
+use crate::typecheck::TemporalType;
 use crate::typecheck::{gen_name, Scheme, Ty};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -104,6 +105,8 @@ impl fmt::Display for FullName {
 /// A type, as a field, a parameter or a const has it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TypeRef {
+    /// One of the date and time types.
+    Temporal(TemporalType),
     Nat,
     Int,
     Float,
@@ -478,6 +481,10 @@ impl Builder {
                 "Int" => TypeRef::Int,
                 "Float" => TypeRef::Float,
                 "String" => TypeRef::String,
+                "Date" => TypeRef::Temporal(TemporalType::Date),
+                "Time" => TypeRef::Temporal(TemporalType::Time),
+                "DateTime" => TypeRef::Temporal(TemporalType::DateTime),
+                "OffsetDateTime" => TypeRef::Temporal(TemporalType::OffsetDateTime),
                 _ => TypeRef::Enum(
                     FullName::from_canonical(name),
                     args.iter().map(|arg| self.declared(arg, params, project, at)).collect(),
@@ -504,8 +511,7 @@ impl Builder {
             Ty::Int => TypeRef::Int,
             Ty::Float => TypeRef::Float,
             Ty::Str => TypeRef::String,
-            // Temporary: `codegen` refuses the date and time types before the model is built.
-            Ty::Temporal(_) => unreachable!("codegen does not yet take the date and time types"),
+            Ty::Temporal(temporal) => TypeRef::Temporal(*temporal),
             Ty::Array(element) => TypeRef::Array(Box::new(self.inferred(element, project, at))),
             Ty::Enum(name, args) => TypeRef::Enum(
                 FullName::from_canonical(name),
@@ -608,7 +614,7 @@ fn params_of(ty: &TypeRef, order: &mut Vec<String>) {
         }
         TypeRef::Array(element) => params_of(element, order),
         TypeRef::Enum(_, args) | TypeRef::Record(_, args) => args.iter().for_each(|arg| params_of(arg, order)),
-        TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => {}
+        TypeRef::Temporal(_) | TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => {}
     }
 }
 

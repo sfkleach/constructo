@@ -207,9 +207,9 @@ types is an error where it is left out, `Type Date has no default value`, as it
 is for a recursive type. A date that may be absent is written `Date?`, whose
 default is `None`.
 
-The generated code does not implement `DefaultValue` for the four, nor for
-anything whose default would need one. Check during implementation that codegen
-handles a type with no default for a reason other than recursion.
+In the generated code, the four implement `DefaultValue`, and the impl gives the
+error above, as the impl of a recursive type does. They cannot go without one,
+because the codec asks it of every type, such as the `T` of an `Option<T>`.
 
 ### Queries
 

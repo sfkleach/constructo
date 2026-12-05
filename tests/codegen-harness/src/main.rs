@@ -5,7 +5,8 @@
 //! - `scenario`, from the project `syntax/examples/codegen/shapes/shapes`, with the adoptions of
 //!   `syntax/examples/codegen/shapes/adopt.toml`, whose functions are in `adopt`, of the types of `paint` and of the
 //!   crate `foreign`, which stands in for a crate of a third party;
-//! - `names`, from the project `syntax/examples/codegen/names-project/app`.
+//! - `names`, from the project `syntax/examples/codegen/names-project/app`;
+//! - `temporal`, from `syntax/examples/codegen/temporal.types`, for the date and time types.
 //!
 //! It is run as `codegen-harness CONSTRUCTO EXAMPLES OUT`, with the binary of `constructo`, the folder
 //! `syntax/examples`, and a folder for the files that it writes, and it prints a line for each test, `PASS NAME` or
@@ -16,6 +17,7 @@ mod names;
 mod paint;
 mod scenario;
 mod schema;
+mod temporal;
 
 use constructo_runtime::codec::{self, Error, Names};
 use schema::{Cell, Cells, Config, Holder, Image, Job, JoinList, Linked, List, Shape};
@@ -676,6 +678,46 @@ impl Harness {
             || format!("{:?}", refused),
         );
     }
+
+    fn temporal(&self) {
+        let codec = temporal::codec();
+        let text = "Event { on: Date@\"2026-12-05\", at: Time@\"10:00\", local: DateTime@\"2026-12-05 10:00:00.500\", \
+                    instant: OffsetDateTime@\"2026-12-05t10:00+00:00\", cancelled: null, \
+                    history: [Date@\"2024-02-29\"] };";
+        let read = codec.read::<temporal::Event>(text);
+        let written = read.as_ref().ok().map(|event| codec.write(event));
+        let again = match &written {
+            Some(Ok(text)) => codec.read::<temporal::Event>(text).ok(),
+            _ => None,
+        };
+        self.expect(
+            "the date and time types are read, written in the canonical form and read back",
+            read.as_ref().ok() == again.as_ref()
+                && matches!(&written, Some(Ok(text))
+                    if text.contains("Time@\"10:00:00\"")
+                        && text.contains("DateTime@\"2026-12-05T10:00:00.5\"")
+                        && text.contains("OffsetDateTime@\"2026-12-05T10:00:00Z\"")),
+            || format!("{:?} {:?}", read, written),
+        );
+
+        let constant = codec.read::<temporal::Diary>("first");
+        let optional = codec.read::<temporal::Diary>("Diary(launch, note: \"x\")");
+        self.expect(
+            "a const holds a date, and an omitted optional date is None",
+            matches!(&constant, Ok(d) if d.note == "first" && d._0.to_string() == "2026-12-05")
+                && matches!(&optional, Ok(d) if d.until.is_none()),
+            || format!("{:?} {:?}", constant, optional),
+        );
+
+        let omitted = codec.read::<temporal::Due>("Due()");
+        let wrong = codec.read::<temporal::Diary>("Diary(Time@\"10:00\", note: \"x\")");
+        self.expect(
+            "a date cannot be left out, and a time is not a date",
+            matches!(&omitted, Err(e) if e.message() == "Type Date has no default value")
+                && matches!(&wrong, Err(e) if e.message() == "Expected Date but found Time"),
+            || format!("{:?} {:?}", omitted, wrong),
+        );
+    }
 }
 
 fn main() {
@@ -696,4 +738,5 @@ fn main() {
     harness.names();
     harness.limits();
     harness.streams();
+    harness.temporal();
 }

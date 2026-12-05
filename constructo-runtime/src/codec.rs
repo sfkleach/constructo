@@ -9,6 +9,7 @@
 use crate::ast::{Argument, Member, TaggedBody, Value, ValueKind};
 use crate::diagnostics::Pos;
 use crate::parser::parse_values;
+use crate::temporal;
 use crate::values_text::render;
 use std::fmt;
 
@@ -411,6 +412,38 @@ pub fn float(number: f64) -> Result<Value, Error> {
 /// A `String`.
 pub fn string(text: &str) -> Value {
     built(ValueKind::Str(text.to_string()))
+}
+
+/// A literal of `Date`, in the canonical form.
+pub fn date(value: temporal::Date) -> Value {
+    built(ValueKind::Date {
+        text: value.to_string(),
+        value,
+    })
+}
+
+/// A literal of `Time`, in the canonical form.
+pub fn time(value: temporal::Time) -> Value {
+    built(ValueKind::Time {
+        text: value.to_string(),
+        value,
+    })
+}
+
+/// A literal of `DateTime`, in the canonical form.
+pub fn date_time(value: temporal::DateTime) -> Value {
+    built(ValueKind::DateTime {
+        text: value.to_string(),
+        value,
+    })
+}
+
+/// A literal of `OffsetDateTime`, in the canonical form.
+pub fn offset_date_time(value: temporal::OffsetDateTime) -> Value {
+    built(ValueKind::OffsetDateTime {
+        text: value.to_string(),
+        value,
+    })
 }
 
 /// An array.

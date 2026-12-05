@@ -2643,6 +2643,8 @@ if "$CONSTRUCTO" codegen --lang=rust --out-file="$harness_dir/src/schema.rs" \
         --adopt="$CODEGEN/shapes/adopt.toml" --project="$CODEGEN/shapes/shapes" 2>"$harness_dir/err" \
     && "$CONSTRUCTO" codegen --lang=rust --dev --out-file="$harness_dir/src/names.rs" \
         --project="$CODEGEN/names-project/app" 2>"$harness_dir/err" \
+    && "$CONSTRUCTO" codegen --lang=rust --out-file="$harness_dir/src/temporal.rs" \
+        "$CODEGEN/temporal.types" 2>"$harness_dir/err" \
     && (cd "$harness_dir" && cargo build --quiet) >"$harness_dir/cargo" 2>&1; then
     while IFS= read -r line; do
         case "$line" in

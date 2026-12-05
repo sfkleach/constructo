@@ -136,7 +136,7 @@ fn named(ty: &TypeRef, index: &HashMap<FullName, usize>, opaque: &Opaque, found:
             args.iter().for_each(|arg| named(arg, index, opaque, found));
         }
         TypeRef::Array(element) => named(element, index, opaque, found),
-        TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String | TypeRef::Param(_) => {}
+        TypeRef::Temporal(_) | TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String | TypeRef::Param(_) => {}
     }
 }
 
@@ -152,7 +152,7 @@ fn substitute(ty: &TypeRef, params: &[String], args: &[TypeRef]) -> TypeRef {
             TypeRef::Enum(name.clone(), list.iter().map(|t| substitute(t, params, args)).collect())
         }
         TypeRef::Record(at, list) => TypeRef::Record(*at, list.iter().map(|t| substitute(t, params, args)).collect()),
-        TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => ty.clone(),
+        TypeRef::Temporal(_) | TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => ty.clone(),
     }
 }
 

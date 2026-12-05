@@ -197,7 +197,12 @@ impl Held {
             TypeRef::Enum(decl, _) if opaque.enums.contains(decl) => false,
             TypeRef::Enum(decl, args) => through(args, index.get(decl).map(|&at| &self.enums[at])),
             TypeRef::Record(at, args) => through(args, self.records.get(*at)),
-            TypeRef::Array(_) | TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => false,
+            TypeRef::Array(_)
+            | TypeRef::Temporal(_)
+            | TypeRef::Nat
+            | TypeRef::Int
+            | TypeRef::Float
+            | TypeRef::String => false,
         }
     }
 
@@ -220,9 +225,13 @@ impl Held {
                 None => return,
             },
             TypeRef::Record(at, args) => (enums + at, args, &self.records[*at]),
-            TypeRef::Array(_) | TypeRef::Param(_) | TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => {
-                return
-            }
+            TypeRef::Array(_)
+            | TypeRef::Param(_)
+            | TypeRef::Temporal(_)
+            | TypeRef::Nat
+            | TypeRef::Int
+            | TypeRef::Float
+            | TypeRef::String => return,
         };
         if !out.contains(&node) {
             out.push(node);
