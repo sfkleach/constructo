@@ -8,9 +8,15 @@ test: unittest lint fmt-check audit functest
 
 unittest:
     cargo test --workspace
+    # Each feature of the runtime alone, and then all of them together.
+    cargo test -p constructo-runtime --features chrono
+    cargo test -p constructo-runtime --features jiff
+    cargo test -p constructo-runtime --features time
+    cargo test -p constructo-runtime --all-features
 
 lint:
     cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy -p constructo-runtime --all-targets --all-features -- -D warnings
 
 audit:
     @echo "Running security audit..."
