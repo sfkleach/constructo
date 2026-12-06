@@ -2,16 +2,6 @@
 //!
 //! The text of each follows TOML 1.1.0, except that more than 9 digits of a fraction and a leap second are errors.
 //! Each type reads its text with [`FromStr`] and writes it, in the canonical form, with [`Display`](fmt::Display).
-//!
-//! The Cargo features `chrono`, `jiff` and `time` each add conversions to and from the types of that crate. A
-//! conversion that can fail is a [`TryFrom`], whose error is [`ConversionError`].
-//!
-//! | Here             | `chrono`                  | `jiff`            | `time`              |
-//! |------------------|---------------------------|-------------------|---------------------|
-//! | `Date`           | `NaiveDate`               | `civil::Date`     | `Date`              |
-//! | `TimeOfDay`      | `NaiveTime`               | `civil::Time`     | `Time`              |
-//! | `DateTime`       | `NaiveDateTime`           | `civil::DateTime` | `PrimitiveDateTime` |
-//! | `OffsetDateTime` | `DateTime<FixedOffset>`   | `ZonedDateTime`   | `OffsetDateTime`    |
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -31,29 +21,6 @@ impl fmt::Display for ParseError {
 }
 
 impl std::error::Error for ParseError {}
-
-/// A value has no equivalent in the type that it was to be converted to.
-#[cfg(any(feature = "chrono", feature = "jiff", feature = "time"))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConversionError;
-
-#[cfg(any(feature = "chrono", feature = "jiff", feature = "time"))]
-impl fmt::Display for ConversionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("The value is out of the range of the type that it was to be converted to")
-    }
-}
-
-#[cfg(any(feature = "chrono", feature = "jiff", feature = "time"))]
-impl std::error::Error for ConversionError {}
-
-// The modules are not named after their crates, so that `time::` and the others still mean the crates.
-#[cfg(feature = "chrono")]
-mod with_chrono;
-#[cfg(feature = "jiff")]
-mod with_jiff;
-#[cfg(feature = "time")]
-mod with_time;
 
 /// A day of the calendar, in the years 0000 to 9999.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
