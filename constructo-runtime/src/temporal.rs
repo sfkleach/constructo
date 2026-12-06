@@ -53,6 +53,55 @@ impl Date {
         self.day
     }
 
+    /// The date that many months later, or earlier if negative. A day past the end of the month that is reached
+    /// becomes its last day, so a month after January 31 is the end of February. `None` if the year would be outside
+    /// 0000 to 9999.
+    pub fn checked_add_months(self, months: i64) -> Option<Date> {
+        let total = (i64::from(self.year) * 12 + i64::from(self.month) - 1).checked_add(months)?;
+        let year = u16::try_from(total.div_euclid(12)).ok().filter(|year| *year <= 9999)?;
+        // The remainder of a division by 12 is from 0 to 11.
+        let month = total.rem_euclid(12) as u8 + 1;
+        Date::new(year, month, self.day.min(days_in_month(year, month)))
+    }
+
+    /// The date that many days later, or earlier if negative. `None` if the year would be outside 0000 to 9999.
+    pub fn checked_add_days(self, days: i64) -> Option<Date> {
+        Date::from_day_number(self.day_number().checked_add(days)?)
+    }
+
+    /// The number of days from `other` to this date, which is negative if `other` is later.
+    pub fn days_since(self, other: Date) -> i64 {
+        self.day_number() - other.day_number()
+    }
+
+    /// The day with the number, as `day_number` counts them.
+    fn from_day_number(number: i64) -> Option<Date> {
+        let last = Date {
+            year: 9999,
+            month: 12,
+            day: 31,
+        };
+        if !(0..=last.day_number()).contains(&number) {
+            return None;
+        }
+        let first_of = |year: u16| Date { year, month: 1, day: 1 }.day_number();
+        // There are 146097 days in every 400 years, so this is within a year of the right one.
+        let mut year = (number * 400 / 146_097) as u16;
+        while first_of(year) > number {
+            year -= 1;
+        }
+        while year < 9999 && first_of(year + 1) <= number {
+            year += 1;
+        }
+        let mut rest = number - first_of(year);
+        let mut month = 1;
+        while rest >= i64::from(days_in_month(year, month)) {
+            rest -= i64::from(days_in_month(year, month));
+            month += 1;
+        }
+        Date::new(year, month, u8::try_from(rest).ok()? + 1)
+    }
+
     /// The number of this day, counting from 0 for 0000-01-01 in the proleptic Gregorian calendar.
     fn day_number(self) -> i64 {
         let year = i64::from(self.year);
@@ -75,6 +124,9 @@ fn days_in_month(year: u16, month: u8) -> u8 {
         _ => 31,
     }
 }
+
+const NANOSECONDS_PER_SECOND: i128 = 1_000_000_000;
+const NANOSECONDS_PER_DAY: i128 = 86_400 * NANOSECONDS_PER_SECOND;
 
 /// A time of day, to the nanosecond, without a leap second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -117,6 +169,28 @@ impl Time {
     pub fn nanosecond(self) -> u32 {
         self.nanosecond
     }
+
+    /// The time that many nanoseconds later, or earlier if negative, going round midnight as a clock does.
+    pub fn wrapping_add_nanoseconds(self, nanoseconds: i128) -> Time {
+        let total = self.nanosecond_of_day() + nanoseconds.rem_euclid(NANOSECONDS_PER_DAY);
+        Time::from_nanosecond_of_day(total.rem_euclid(NANOSECONDS_PER_DAY))
+    }
+
+    fn nanosecond_of_day(self) -> i128 {
+        let seconds = (i128::from(self.hour) * 60 + i128::from(self.minute)) * 60 + i128::from(self.second);
+        seconds * NANOSECONDS_PER_SECOND + i128::from(self.nanosecond)
+    }
+
+    /// The time that is `of_day` nanoseconds after midnight, which must be less than a day.
+    fn from_nanosecond_of_day(of_day: i128) -> Time {
+        let seconds = of_day / NANOSECONDS_PER_SECOND;
+        Time {
+            hour: (seconds / 3600) as u8,
+            minute: (seconds / 60 % 60) as u8,
+            second: (seconds % 60) as u8,
+            nanosecond: (of_day % NANOSECONDS_PER_SECOND) as u32,
+        }
+    }
 }
 
 /// A date and a time of day in no particular zone, so not an instant.
@@ -140,6 +214,31 @@ impl DateTime {
     /// The time of day.
     pub fn time(self) -> Time {
         self.time
+    }
+
+    /// As `Date::checked_add_months`, at the same time of day.
+    pub fn checked_add_months(self, months: i64) -> Option<DateTime> {
+        Some(DateTime::new(self.date.checked_add_months(months)?, self.time))
+    }
+
+    /// As `Date::checked_add_days`, at the same time of day.
+    pub fn checked_add_days(self, days: i64) -> Option<DateTime> {
+        Some(DateTime::new(self.date.checked_add_days(days)?, self.time))
+    }
+
+    /// The date-time that many nanoseconds later, or earlier if negative, where every day is 24 hours. `None` if the
+    /// year would be outside 0000 to 9999.
+    pub fn checked_add_nanoseconds(self, nanoseconds: i128) -> Option<DateTime> {
+        let total = self.time.nanosecond_of_day().checked_add(nanoseconds)?;
+        let days = i64::try_from(total.div_euclid(NANOSECONDS_PER_DAY)).ok()?;
+        let time = Time::from_nanosecond_of_day(total.rem_euclid(NANOSECONDS_PER_DAY));
+        Some(DateTime::new(self.date.checked_add_days(days)?, time))
+    }
+
+    /// The nanoseconds from `other` to this, where every day is 24 hours.
+    pub fn nanoseconds_since(self, other: DateTime) -> i128 {
+        i128::from(self.date.days_since(other.date)) * NANOSECONDS_PER_DAY + self.time.nanosecond_of_day()
+            - other.time.nanosecond_of_day()
     }
 }
 
@@ -168,6 +267,32 @@ impl OffsetDateTime {
     /// The offset from UTC, in minutes, which is positive to the east.
     pub fn offset_minutes(self) -> i16 {
         self.offset_minutes
+    }
+
+    /// As `DateTime::checked_add_months` on the local date-time, so the months are those of the date as written, and
+    /// the offset is kept.
+    pub fn checked_add_months(self, months: i64) -> Option<OffsetDateTime> {
+        self.with_local(self.local.checked_add_months(months)?)
+    }
+
+    /// As `DateTime::checked_add_days` on the local date-time, keeping the offset.
+    pub fn checked_add_days(self, days: i64) -> Option<OffsetDateTime> {
+        self.with_local(self.local.checked_add_days(days)?)
+    }
+
+    /// As `DateTime::checked_add_nanoseconds` on the local date-time, keeping the offset.
+    pub fn checked_add_nanoseconds(self, nanoseconds: i128) -> Option<OffsetDateTime> {
+        self.with_local(self.local.checked_add_nanoseconds(nanoseconds)?)
+    }
+
+    /// The nanoseconds from the instant of `other` to the instant of this.
+    pub fn nanoseconds_since(self, other: OffsetDateTime) -> i128 {
+        let ((seconds, nanos), (other_seconds, other_nanos)) = (self.instant(), other.instant());
+        i128::from(seconds - other_seconds) * NANOSECONDS_PER_SECOND + i128::from(nanos) - i128::from(other_nanos)
+    }
+
+    fn with_local(self, local: DateTime) -> Option<OffsetDateTime> {
+        OffsetDateTime::new(local, self.offset_minutes)
     }
 
     /// The seconds and nanoseconds in UTC since the start of 0000-01-01. The seconds may be negative, or past the end
@@ -466,12 +591,64 @@ mod tests {
     }
 
     #[test]
+    fn months_clamp_to_the_end_of_the_month() {
+        let date = |text: &str| text.parse::<Date>().unwrap();
+        let added = |text: &str, months| date(text).checked_add_months(months).map(|d| d.to_string());
+        assert_eq!(added("2026-01-31", 1).as_deref(), Some("2026-02-28"));
+        assert_eq!(added("2024-02-29", 12).as_deref(), Some("2025-02-28"));
+        assert_eq!(added("2026-01-15", -1).as_deref(), Some("2025-12-15"));
+        assert_eq!(added("9999-12-01", 1), None);
+        assert_eq!(added("0000-01-01", -1), None);
+        assert_eq!(added("2026-01-01", i64::MAX), None);
+        assert_eq!(date("9999-12-31").checked_add_days(1), None);
+        assert_eq!(date("0000-01-01").checked_add_days(-1), None);
+        assert_eq!(date("2026-03-01").days_since(date("2026-02-01")), 28);
+    }
+
+    #[test]
+    fn times_go_round_midnight_and_date_times_carry() {
+        let hour = 3600 * NANOSECONDS_PER_SECOND;
+        let time = "23:00".parse::<Time>().unwrap();
+        assert_eq!(time.wrapping_add_nanoseconds(2 * hour).to_string(), "01:00:00");
+        assert_eq!(time.wrapping_add_nanoseconds(-24 * hour), time);
+        assert_eq!(
+            time.wrapping_add_nanoseconds(i128::MIN)
+                .wrapping_add_nanoseconds(i128::MAX)
+                .hour(),
+            22
+        );
+        let start = "2026-12-31T23:59:59.999999999".parse::<DateTime>().unwrap();
+        let next = start.checked_add_nanoseconds(1).unwrap();
+        assert_eq!(next.to_string(), "2027-01-01T00:00:00");
+        assert_eq!(next.checked_add_nanoseconds(-1), Some(start));
+        assert_eq!(next.nanoseconds_since(start), 1);
+        assert_eq!(start.nanoseconds_since(next), -1);
+    }
+
+    #[test]
+    fn offset_arithmetic_is_on_the_local_fields() {
+        let at = |text: &str| text.parse::<OffsetDateTime>().unwrap();
+        // The local date is February 1, and the date in UTC is January 31.
+        let start = at("2026-02-01T00:30+01:00");
+        assert_eq!(
+            start.checked_add_months(1).unwrap().to_string(),
+            "2026-03-01T00:30:00+01:00"
+        );
+        assert_eq!(
+            at("2026-02-01T01:00+01:00").nanoseconds_since(at("2026-02-01T00:00Z")),
+            0
+        );
+    }
+
+    #[test]
     fn day_numbers_are_consecutive_over_every_year() {
         let mut next = 0;
         for year in 0..=9999 {
             for month in 1..=12 {
                 for day in 1..=days_in_month(year, month) {
-                    assert_eq!(Date::new(year, month, day).unwrap().day_number(), next);
+                    let date = Date::new(year, month, day).unwrap();
+                    assert_eq!(date.day_number(), next);
+                    assert_eq!(Date::from_day_number(next), Some(date));
                     next += 1;
                 }
             }

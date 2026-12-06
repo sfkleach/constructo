@@ -10,6 +10,7 @@
 use super::eval::canonical;
 use super::parser::QUERY_NAME;
 use super::syntax::*;
+use super::temporal;
 use super::types::{known, Types};
 use crate::ast::VariantBody;
 use crate::diagnostics::{Diagnostic, Pos};
@@ -306,8 +307,37 @@ impl Checker<'_> {
         }
     }
 
+    /// A method of a receiver that the types show to be a date or time.
+    fn temporal_method(&mut self, ty: TemporalType, pos: Pos, name: &str, args: &[Expr]) -> R<TK> {
+        let mut given = None;
+        for arg in args {
+            given = self.value(arg)?;
+        }
+        let Some(method) = temporal::method(name).filter(|_| temporal::has(ty, name)) else {
+            return fail(pos, format!("A value of {} has no method {}", ty.name(), name));
+        };
+        Ok(TK::Val(match method {
+            temporal::Method::Part => Some(Ty::Nat),
+            temporal::Method::Offset => Some(Ty::Int),
+            temporal::Method::Half(half) => Some(Ty::Temporal(half)),
+            temporal::Method::Add => Some(Ty::Temporal(ty)),
+            temporal::Method::Since => {
+                if let Some(given) = given.filter(|given| known(given) && !same(given, &Ty::Temporal(ty))) {
+                    return fail(
+                        pos,
+                        format!("{} takes a {}, and this is a {}", name, ty.name(), ty_text(&given)),
+                    );
+                }
+                Some(Ty::Int)
+            }
+        }))
+    }
+
     fn method(&mut self, receiver: &Expr, name: &str, args: &[Expr]) -> R<TK> {
         let r = self.expr(receiver)?;
+        if let TK::Val(Some(Ty::Temporal(ty))) = &r {
+            return self.temporal_method(*ty, receiver.pos, name, args);
+        }
         let closure = args.first().and_then(|a| match &a.kind {
             ExprKind::Closure(c) => Some(c.clone()),
             _ => None,

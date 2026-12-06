@@ -10,8 +10,10 @@ use super::eval::canonical;
 use super::number::kind_of;
 use super::parser::QUERY_NAME;
 use super::syntax::*;
+use super::temporal;
 use crate::ast::{Value, ValueKind};
 use crate::diagnostics::{Diagnostic, Pos};
+use crate::typecheck::TemporalType;
 
 /// What the expression fixes about a value's type, as far as its kind can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,12 +48,7 @@ impl Fixed {
 
     /// What a date or time literal fixes.
     fn temporal(kind: &ValueKind) -> Fixed {
-        Fixed::Temporal(match kind {
-            ValueKind::Date { .. } => "a Date",
-            ValueKind::Time { .. } => "a Time",
-            ValueKind::DateTime { .. } => "a DateTime",
-            _ => "an OffsetDateTime",
-        })
+        Fixed::Temporal(article(TemporalType::of(kind).expect("the value is a date or time")))
     }
 
     /// Whether a value, a literal or not, has a type in common with what is fixed.
@@ -176,6 +173,23 @@ fn stream_method(name: &str) -> Option<(Arg, K)> {
     })
 }
 
+const TEMPORAL: [TemporalType; 4] = [
+    TemporalType::Date,
+    TemporalType::Time,
+    TemporalType::DateTime,
+    TemporalType::OffsetDateTime,
+];
+
+/// The name of the type as a message gives it.
+fn article(ty: TemporalType) -> &'static str {
+    match ty {
+        TemporalType::Date => "a Date",
+        TemporalType::Time => "a Time",
+        TemporalType::DateTime => "a DateTime",
+        TemporalType::OffsetDateTime => "an OffsetDateTime",
+    }
+}
+
 /// The methods of a value, which the kind of the value decides when it arrives.
 fn value_method(name: &str) -> Option<(Arg, K)> {
     let nat = K::Fixed(Fixed::Num(NumKind::Nat, false));
@@ -193,7 +207,14 @@ fn value_method(name: &str) -> Option<(Arg, K)> {
         "trim" | "to_lowercase" | "to_uppercase" => (Arg::None, string),
         "unwrap_or" => (Arg::Value, K::Any),
         "update" => (Arg::Update, K::Any),
-        _ => return None,
+        _ => match temporal::method(name)? {
+            temporal::Method::Part => (Arg::None, nat),
+            temporal::Method::Offset => (Arg::None, K::Fixed(Fixed::Num(NumKind::Int, false))),
+            temporal::Method::Half(ty) => (Arg::None, K::Fixed(Fixed::Temporal(article(ty)))),
+            // The result has the type of the receiver, which `method` below puts in place of this.
+            temporal::Method::Add => (Arg::Int, K::Any),
+            temporal::Method::Since => (Arg::Value, K::Fixed(Fixed::Num(NumKind::Int, false))),
+        },
     })
 }
 
@@ -207,6 +228,10 @@ fn receiver_has(name: &str, kind: Fixed) -> bool {
         "first" | "last" | "get" | "iter" => matches!(kind, Fixed::Array | Fixed::Ctor),
         "is_some" | "is_none" | "unwrap_or" => kind == Fixed::Ctor,
         "update" => matches!(kind, Fixed::Record | Fixed::Ctor),
+        _ if temporal::method(name).is_some() => {
+            matches!(kind, Fixed::Temporal(shown) if TEMPORAL.iter().any(|&ty| article(ty) == shown
+                && temporal::has(ty, name)))
+        }
         _ => true,
     }
 }
@@ -215,6 +240,7 @@ fn receiver_has(name: &str, kind: Fixed) -> bool {
 enum Arg {
     None,
     Nat,
+    Int,
     Str,
     Value,
     Closure,
@@ -558,6 +584,9 @@ impl Checker {
             Arg::Str => {
                 self.expect(&args[0], Fixed::Str, name)?;
             }
+            Arg::Int => {
+                self.expect(&args[0], Fixed::Num(NumKind::Int, false), name)?;
+            }
             Arg::Value => {
                 self.value(&args[0])?;
             }
@@ -567,6 +596,9 @@ impl Checker {
                 };
                 return self.closure(closure, name, arg, result, r);
             }
+        }
+        if temporal::method(name) == Some(temporal::Method::Add) {
+            return Ok(r);
         }
         Ok(result)
     }
