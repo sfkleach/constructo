@@ -136,14 +136,17 @@ literal never reaches a `Value`.
 
 ### The Rust types
 
-Rust's standard library has no calendar types, and the three common crates,
-chrono, time and jiff, are all before 1.0. So the runtime has four types of its
+Rust's standard library has no calendar types, and there are three common
+crates, chrono, time and jiff, of which only jiff has reached 1.0. So the runtime has four types of its
 own, `Date`, `Time`, `DateTime` and `OffsetDateTime`, which the generated code
 uses. They are written by hand, with no dependency: they parse and write the
 text, check the fields, and order the values, which for an `OffsetDateTime`
 needs only the arithmetic that turns a date into a day number. Conversions to
 and from chrono, time and jiff are behind optional Cargo features, so a user
-who needs date arithmetic gets the library they choose with an `.into()`.
+who needs date arithmetic gets the library they choose with an `.into()`, or a
+`try_into()` where the value may have no equivalent. One such case is an
+`OffsetDateTime` near the end of the year 9999, which is past the last instant
+that jiff has.
 
 The four types are in a module of the runtime called `temporal`.
 
