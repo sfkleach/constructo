@@ -25,7 +25,7 @@ pub(super) fn method(name: &str) -> Option<Method> {
         "year" | "month" | "day" | "hour" | "minute" | "second" | "nanosecond" => Method::Part,
         "offset_minutes" => Method::Offset,
         "date" => Method::Half(TemporalType::Date),
-        "time" => Method::Half(TemporalType::Time),
+        "time" => Method::Half(TemporalType::TimeOfDay),
         "add_years" | "add_months" | "add_weeks" | "add_days" | "add_hours" | "add_minutes" | "add_seconds"
         | "add_nanoseconds" => Method::Add,
         "days_since" | "seconds_since" => Method::Since,
@@ -35,9 +35,9 @@ pub(super) fn method(name: &str) -> Option<Method> {
 
 /// Whether the type has the method.
 pub(super) fn has(ty: TemporalType, name: &str) -> bool {
-    use TemporalType::{Date, DateTime, OffsetDateTime, Time};
+    use TemporalType::{Date, DateTime, OffsetDateTime, TimeOfDay};
     let dated = matches!(ty, Date | DateTime | OffsetDateTime);
-    let timed = matches!(ty, Time | DateTime | OffsetDateTime);
+    let timed = matches!(ty, TimeOfDay | DateTime | OffsetDateTime);
     match name {
         "year" | "month" | "day" | "add_years" | "add_months" | "add_weeks" | "add_days" => dated,
         "hour" | "minute" | "second" | "nanosecond" | "add_hours" | "add_minutes" | "add_seconds"
@@ -58,7 +58,7 @@ fn nat(number: impl Into<u64>) -> ValueKind {
 pub(super) fn part(of: &ValueKind, name: &str) -> Option<ValueKind> {
     let (date, time) = match of {
         ValueKind::Date { value, .. } => (Some(*value), None),
-        ValueKind::Time { value, .. } => (None, Some(*value)),
+        ValueKind::TimeOfDay { value, .. } => (None, Some(*value)),
         ValueKind::DateTime { value, .. } => (Some(value.date()), Some(value.time())),
         ValueKind::OffsetDateTime { value, .. } => (Some(value.local().date()), Some(value.local().time())),
         _ => return None,
@@ -72,7 +72,7 @@ pub(super) fn part(of: &ValueKind, name: &str) -> Option<ValueKind> {
         "second" => nat(time?.second()),
         "nanosecond" => nat(time?.nanosecond()),
         "date" => codec::date(date.filter(|_| time.is_some())?).kind,
-        "time" => codec::time(time.filter(|_| date.is_some())?).kind,
+        "time" => codec::time_of_day(time.filter(|_| date.is_some())?).kind,
         "offset_minutes" => match of {
             ValueKind::OffsetDateTime { value, .. } => codec::int(value.offset_minutes().into()).kind,
             _ => return None,
@@ -123,8 +123,8 @@ pub(super) fn add(of: &ValueKind, name: &str, count: i64) -> Option<ValueKind> {
                 Amount::Days(n) => value.checked_add_days(n)?,
                 Amount::Nanoseconds(_) => return None,
             }),
-            ValueKind::Time { value, .. } => match amount {
-                Amount::Nanoseconds(n) => codec::time(value.wrapping_add_nanoseconds(n)),
+            ValueKind::TimeOfDay { value, .. } => match amount {
+                Amount::Nanoseconds(n) => codec::time_of_day(value.wrapping_add_nanoseconds(n)),
                 _ => return None,
             },
             ValueKind::DateTime { value, .. } => codec::date_time(dated!(value)),

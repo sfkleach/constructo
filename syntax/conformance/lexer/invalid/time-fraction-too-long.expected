@@ -1,1 +1,1 @@
-ERROR: Invalid Time (time-fraction-too-long.values, line 1, col 1)
+ERROR: Invalid TimeOfDay (time-fraction-too-long.values, line 1, col 1)

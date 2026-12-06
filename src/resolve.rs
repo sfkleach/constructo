@@ -569,7 +569,7 @@ impl<'a> Resolver<'a> {
             | ValueKind::Float(_)
             | ValueKind::Str(_)
             | ValueKind::Date { .. }
-            | ValueKind::Time { .. }
+            | ValueKind::TimeOfDay { .. }
             | ValueKind::DateTime { .. }
             | ValueKind::OffsetDateTime { .. } => {}
             ValueKind::Array(items) => items.iter_mut().for_each(|item| self.value(context, item)),

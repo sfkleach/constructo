@@ -641,7 +641,7 @@ pub fn encode_exact(file: &str, value: &Value) -> Result<Json, Diagnostic> {
         ValueKind::Float(text) => object(vec![("float", string(text))]),
         ValueKind::Str(text) => object(vec![("string", string(text))]),
         ValueKind::Date { text, .. } => object(vec![("date", string(text))]),
-        ValueKind::Time { text, .. } => object(vec![("time", string(text))]),
+        ValueKind::TimeOfDay { text, .. } => object(vec![("time_of_day", string(text))]),
         ValueKind::DateTime { text, .. } => object(vec![("date_time", string(text))]),
         ValueKind::OffsetDateTime { text, .. } => object(vec![("offset_date_time", string(text))]),
         ValueKind::Array(items) => object(vec![("array", encode_all(file, items)?)]),

@@ -204,7 +204,7 @@ pub fn describe(value: &Value) -> String {
         ValueKind::Float(_) => "a Float".to_string(),
         ValueKind::Str(_) => "a String".to_string(),
         ValueKind::Date { .. } => "a Date".to_string(),
-        ValueKind::Time { .. } => "a Time".to_string(),
+        ValueKind::TimeOfDay { .. } => "a TimeOfDay".to_string(),
         ValueKind::DateTime { .. } => "a DateTime".to_string(),
         ValueKind::OffsetDateTime { .. } => "an OffsetDateTime".to_string(),
         ValueKind::Array(_) => "an array".to_string(),
@@ -1749,7 +1749,7 @@ fn binary(op: BinOp, left: &Expr, right: &Expr, pos: Pos, env: &Env, values: &mu
 fn temporal_order(a: &ValueKind, b: &ValueKind) -> Option<Ordering> {
     Some(match (a, b) {
         (ValueKind::Date { value: p, .. }, ValueKind::Date { value: q, .. }) => p.cmp(q),
-        (ValueKind::Time { value: p, .. }, ValueKind::Time { value: q, .. }) => p.cmp(q),
+        (ValueKind::TimeOfDay { value: p, .. }, ValueKind::TimeOfDay { value: q, .. }) => p.cmp(q),
         (ValueKind::DateTime { value: p, .. }, ValueKind::DateTime { value: q, .. }) => p.cmp(q),
         (ValueKind::OffsetDateTime { value: p, .. }, ValueKind::OffsetDateTime { value: q, .. }) => p.cmp(q),
         _ => return None,

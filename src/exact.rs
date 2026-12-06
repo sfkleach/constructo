@@ -16,7 +16,7 @@ const KINDS: [&str; 11] = [
     "float",
     "string",
     "date",
-    "time",
+    "time_of_day",
     "date_time",
     "offset_date_time",
     "array",
@@ -77,7 +77,7 @@ impl Reader<'_> {
             "float" => ValueKind::Float(self.number(first, "float")?),
             "string" => ValueKind::Str(self.string(&first.value, "string")?),
             "date" => self.literal(first, "date", "Date")?,
-            "time" => self.literal(first, "time", "Time")?,
+            "time_of_day" => self.literal(first, "time_of_day", "TimeOfDay")?,
             "date_time" => self.literal(first, "date_time", "DateTime")?,
             "offset_date_time" => self.literal(first, "offset_date_time", "OffsetDateTime")?,
             "array" => ValueKind::Array(self.values(&first.value, "array")?),
@@ -343,14 +343,14 @@ mod tests {
     #[test]
     fn date_and_time_literals_keep_their_text() {
         reads_as(r#"{"date": "2026-12-05"}"#, r#"Date@"2026-12-05""#);
-        reads_as(r#"{"time": "10:00"}"#, r#"Time@"10:00""#);
+        reads_as(r#"{"time_of_day": "10:00"}"#, r#"TimeOfDay@"10:00""#);
         reads_as(r#"{"date_time": "2026-12-05 10:00"}"#, r#"DateTime@"2026-12-05 10:00""#);
         reads_as(
             r#"{"offset_date_time": "2026-12-05t10:00z"}"#,
             r#"OffsetDateTime@"2026-12-05t10:00z""#,
         );
         assert!(fails(r#"{"date": "2026-02-30"}"#).contains("Invalid Date (t.json, line 1, col 10)"));
-        assert!(fails(r#"{"time": 10}"#).contains("time"));
+        assert!(fails(r#"{"time_of_day": 10}"#).contains("time_of_day"));
     }
 
     #[test]

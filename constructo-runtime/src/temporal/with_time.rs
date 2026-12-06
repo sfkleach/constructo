@@ -1,6 +1,6 @@
 //! Conversions to and from the types of the time crate.
 
-use super::{ConversionError, Date, DateTime, OffsetDateTime, Time};
+use super::{ConversionError, Date, DateTime, OffsetDateTime, TimeOfDay};
 use time::{Month, PrimitiveDateTime, UtcOffset};
 
 impl From<Date> for time::Date {
@@ -21,17 +21,17 @@ impl TryFrom<time::Date> for Date {
     }
 }
 
-impl From<Time> for time::Time {
-    fn from(at: Time) -> time::Time {
+impl From<TimeOfDay> for time::Time {
+    fn from(at: TimeOfDay) -> time::Time {
         // Every time here is one that time has, so the `expect` is a defensive check.
         time::Time::from_hms_nano(at.hour(), at.minute(), at.second(), at.nanosecond()).expect("a time")
     }
 }
 
-impl From<time::Time> for Time {
-    fn from(at: time::Time) -> Time {
+impl From<time::Time> for TimeOfDay {
+    fn from(at: time::Time) -> TimeOfDay {
         // The parts of a time are in the same ranges there as here, so the `expect` is a defensive check.
-        Time::new(at.hour(), at.minute(), at.second(), at.nanosecond()).expect("a time")
+        TimeOfDay::new(at.hour(), at.minute(), at.second(), at.nanosecond()).expect("a time")
     }
 }
 

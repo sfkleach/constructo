@@ -727,35 +727,35 @@ impl self::DefaultValue<::constructo_runtime::temporal::Date> for self::Codec {
     }
 }
 
-impl self::ReadValue<::constructo_runtime::temporal::Time> for self::Codec {
+impl self::ReadValue<::constructo_runtime::temporal::TimeOfDay> for self::Codec {
     fn read_value(
         &self,
         value: &::constructo_runtime::ast::Value,
         depth: u32,
-    ) -> ::std::result::Result<::constructo_runtime::temporal::Time, ::constructo_runtime::codec::Error> {
-        self.read_with(value, depth, |value, _| value.as_time())
+    ) -> ::std::result::Result<::constructo_runtime::temporal::TimeOfDay, ::constructo_runtime::codec::Error> {
+        self.read_with(value, depth, |value, _| value.as_time_of_day())
     }
 }
 
-impl self::WriteValue<::constructo_runtime::temporal::Time> for self::Codec {
+impl self::WriteValue<::constructo_runtime::temporal::TimeOfDay> for self::Codec {
     fn write_value(
         &self,
-        value: &::constructo_runtime::temporal::Time,
+        value: &::constructo_runtime::temporal::TimeOfDay,
         depth: u32,
     ) -> ::std::result::Result<::constructo_runtime::ast::Value, ::constructo_runtime::codec::Error> {
         self.enter_write(depth)?;
-        ::std::result::Result::Ok(::constructo_runtime::codec::time(*value))
+        ::std::result::Result::Ok(::constructo_runtime::codec::time_of_day(*value))
     }
 }
 
 // No value of the type is a better default than any other. The impl is there because the codec asks for it of every
 // type, such as the `T` of an `Option<T>`.
-impl self::DefaultValue<::constructo_runtime::temporal::Time> for self::Codec {
+impl self::DefaultValue<::constructo_runtime::temporal::TimeOfDay> for self::Codec {
     fn default_value(
         &self,
         _budget: &mut usize,
-    ) -> ::std::result::Result<::constructo_runtime::temporal::Time, ::constructo_runtime::codec::NoDefault> {
-        ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("Time")))
+    ) -> ::std::result::Result<::constructo_runtime::temporal::TimeOfDay, ::constructo_runtime::codec::NoDefault> {
+        ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("TimeOfDay")))
     }
 }
 

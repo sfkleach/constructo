@@ -594,13 +594,13 @@ fn dates_and_times_are_compared_by_what_they_say() {
     );
     assert_eq!(
         ok(
-            r#"Time@"10:00";"#,
-            r#"#values.map(|t| match t with Time@"10:00:00" => 1, _ => 2 endmatch)"#
+            r#"TimeOfDay@"10:00";"#,
+            r#"#values.map(|t| match t with TimeOfDay@"10:00:00" => 1, _ => 2 endmatch)"#
         ),
         "1;"
     );
-    let e = err(input, r#"#values.map(|d| d == Time@"10:00")"#);
-    assert!(e.contains("A Date is compared with a Time"), "{}", e);
+    let e = err(input, r#"#values.map(|d| d == TimeOfDay@"10:00")"#);
+    assert!(e.contains("A Date is compared with a TimeOfDay"), "{}", e);
     let e = err(input, r#"#values.map(|d| d < "x")"#);
     assert!(e.contains("compares numbers, strings, dates or times"), "{}", e);
     let e = err(input, r#"#values.map(|d| Colour@"x")"#);
@@ -619,7 +619,7 @@ fn dates_and_times_have_their_parts() {
     );
     assert_eq!(ok(input, "#values.map(|t| t.offset_minutes())"), "-90;");
     assert_eq!(ok(input, "#values.map(|t| t.date())"), r#"Date@"2026-12-05";"#);
-    assert_eq!(ok(input, "#values.map(|t| t.time())"), r#"Time@"14:30:15.5";"#);
+    assert_eq!(ok(input, "#values.map(|t| t.time())"), r#"TimeOfDay@"14:30:15.5";"#);
 }
 
 #[test]
@@ -629,8 +629,8 @@ fn dates_and_times_have_arithmetic_and_differences() {
     assert_eq!(ok(date, "#values.map(|d| d.add_weeks(-1))"), r#"Date@"2026-01-24";"#);
     assert_eq!(ok(date, r#"#values.map(|d| d.days_since(Date@"2026-02-01"))"#), "-1;");
     assert_eq!(
-        ok(r#"Time@"23:00";"#, "#values.map(|t| t.add_hours(2))"),
-        r#"Time@"01:00:00";"#
+        ok(r#"TimeOfDay@"23:00";"#, "#values.map(|t| t.add_hours(2))"),
+        r#"TimeOfDay@"01:00:00";"#
     );
     let moment = r#"DateTime@"2026-01-01T00:00:00";"#;
     for (other, expected) in [("2026-01-01T00:00:01.5", "-1;"), ("2025-12-31T23:59:58.5", "+1;")] {
@@ -647,7 +647,7 @@ fn dates_and_times_have_arithmetic_and_differences() {
         (date, "#values.map(|d| d.add_days(1.5))", "add_days"),
         (
             date,
-            r#"#values.map(|d| d.days_since(Time@"10:00"))"#,
+            r#"#values.map(|d| d.days_since(TimeOfDay@"10:00"))"#,
             "days_since takes a Date",
         ),
         (r#""x";"#, "#values.map(|s| s.year())", "A String has no method year"),
@@ -663,7 +663,7 @@ fn typed_methods_are_refused_before_the_query_runs() {
     let types = "enum E = E { on: Date, n: Nat };";
     for text in [
         "#values.map(|e| e.on.hour())",
-        r#"#values.map(|e| e.on.days_since(Time@"10:00"))"#,
+        r#"#values.map(|e| e.on.days_since(TimeOfDay@"10:00"))"#,
         "#values.map(|e| e.on.add_days(1).seconds_since(e.on))",
     ] {
         let e = typed(types, "", text, Some("E")).unwrap_err();
@@ -680,9 +680,9 @@ fn typed_methods_are_refused_before_the_query_runs() {
 fn typed_dates_are_refused_before_the_query_runs() {
     let types = "enum E = E { on: Date };";
     for text in [
-        r#"#values.map(|e| e.on == Time@"10:00")"#,
+        r#"#values.map(|e| e.on == TimeOfDay@"10:00")"#,
         r#"#values.map(|e| e.on < "x")"#,
-        r#"#values.map(|e| match e.on with Time@"10:00" => 1, _ => 2 endmatch)"#,
+        r#"#values.map(|e| match e.on with TimeOfDay@"10:00" => 1, _ => 2 endmatch)"#,
     ] {
         let e = typed(types, "", text, Some("E")).unwrap_err();
         assert!(e.starts_with("before any value"), "{}: {}", text, e);

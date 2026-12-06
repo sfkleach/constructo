@@ -2,7 +2,7 @@
 
 ## Scope
 
-Add the four built-in types `Date`, `Time`, `DateTime` and `OffsetDateTime`,
+Add the four built-in types `Date`, `TimeOfDay`, `DateTime` and `OffsetDateTime`,
 and their literals, as decided in
 [date-time-literals.md](date-time-literals.md). That document says what the
 behaviour is. This one says in what order to build it.

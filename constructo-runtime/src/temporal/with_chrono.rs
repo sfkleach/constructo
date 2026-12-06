@@ -1,6 +1,6 @@
 //! Conversions to and from the types of chrono.
 
-use super::{ConversionError, Date, DateTime, OffsetDateTime, Time};
+use super::{ConversionError, Date, DateTime, OffsetDateTime, TimeOfDay};
 use chrono::{Datelike, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
 
 impl From<Date> for NaiveDate {
@@ -21,8 +21,8 @@ impl TryFrom<NaiveDate> for Date {
     }
 }
 
-impl From<Time> for NaiveTime {
-    fn from(time: Time) -> NaiveTime {
+impl From<TimeOfDay> for NaiveTime {
+    fn from(time: TimeOfDay) -> NaiveTime {
         let (hour, minute, second) = (time.hour().into(), time.minute().into(), time.second().into());
         // Every time here is one that chrono has, so the `expect` is a defensive check.
         NaiveTime::from_hms_nano_opt(hour, minute, second, time.nanosecond()).expect("a time")
@@ -30,13 +30,13 @@ impl From<Time> for NaiveTime {
 }
 
 /// Fails for a leap second, which chrono holds as 1,000,000,000 nanoseconds or more.
-impl TryFrom<NaiveTime> for Time {
+impl TryFrom<NaiveTime> for TimeOfDay {
     type Error = ConversionError;
 
-    fn try_from(time: NaiveTime) -> Result<Time, ConversionError> {
+    fn try_from(time: NaiveTime) -> Result<TimeOfDay, ConversionError> {
         // An hour, a minute and a second are all under 60.
         let (hour, minute, second) = (time.hour() as u8, time.minute() as u8, time.second() as u8);
-        Time::new(hour, minute, second, time.nanosecond()).ok_or(ConversionError)
+        TimeOfDay::new(hour, minute, second, time.nanosecond()).ok_or(ConversionError)
     }
 }
 
@@ -105,7 +105,7 @@ mod tests {
         let early = NaiveDate::from_ymd_opt(-1, 1, 1).unwrap();
         assert_eq!(Date::try_from(early), Err(ConversionError));
         let leap = NaiveTime::from_hms_nano_opt(23, 59, 59, 1_000_000_000).unwrap();
-        assert_eq!(Time::try_from(leap), Err(ConversionError));
+        assert_eq!(TimeOfDay::try_from(leap), Err(ConversionError));
         let local: NaiveDateTime = "2026-01-01T00:00:00".parse::<DateTime>().unwrap().into();
         let odd = FixedOffset::east_opt(30).unwrap().from_local_datetime(&local).unwrap();
         assert_eq!(OffsetDateTime::try_from(odd), Err(ConversionError));

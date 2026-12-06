@@ -384,7 +384,7 @@ pub enum Ty {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TemporalType {
     Date,
-    Time,
+    TimeOfDay,
     DateTime,
     OffsetDateTime,
 }
@@ -394,7 +394,7 @@ impl TemporalType {
     pub fn name(self) -> &'static str {
         match self {
             TemporalType::Date => "Date",
-            TemporalType::Time => "Time",
+            TemporalType::TimeOfDay => "TimeOfDay",
             TemporalType::DateTime => "DateTime",
             TemporalType::OffsetDateTime => "OffsetDateTime",
         }
@@ -404,7 +404,7 @@ impl TemporalType {
     pub fn of(kind: &ValueKind) -> Option<TemporalType> {
         match kind {
             ValueKind::Date { .. } => Some(TemporalType::Date),
-            ValueKind::Time { .. } => Some(TemporalType::Time),
+            ValueKind::TimeOfDay { .. } => Some(TemporalType::TimeOfDay),
             ValueKind::DateTime { .. } => Some(TemporalType::DateTime),
             ValueKind::OffsetDateTime { .. } => Some(TemporalType::OffsetDateTime),
             _ => None,
@@ -706,7 +706,7 @@ impl Checker<'_, '_> {
                 _ => self.mismatch(pos, &expected, "String"),
             },
             ValueKind::Date { .. }
-            | ValueKind::Time { .. }
+            | ValueKind::TimeOfDay { .. }
             | ValueKind::DateTime { .. }
             | ValueKind::OffsetDateTime { .. } => {
                 let found = TemporalType::of(&value.kind).expect("the arm is of the date and time literals");
@@ -1239,7 +1239,7 @@ pub(crate) fn instantiate(ty: &Type, params: &[TypeParam], args: &[Ty]) -> Ty {
                 "Float" => Ty::Float,
                 "String" => Ty::Str,
                 "Date" => Ty::Temporal(TemporalType::Date),
-                "Time" => Ty::Temporal(TemporalType::Time),
+                "TimeOfDay" => Ty::Temporal(TemporalType::TimeOfDay),
                 "DateTime" => Ty::Temporal(TemporalType::DateTime),
                 "OffsetDateTime" => Ty::Temporal(TemporalType::OffsetDateTime),
                 _ => Ty::Enum(
@@ -1289,21 +1289,21 @@ mod tests {
 
     #[test]
     fn the_date_and_time_literals_have_their_own_types() {
-        let types = "enum E = E(Date, Time, DateTime, OffsetDateTime); const d = Date@\"2026-12-05\";";
-        let good = r#"E(d, Time@"10:00", DateTime@"2026-12-05T10:00", OffsetDateTime@"2026-12-05T10:00Z")"#;
+        let types = "enum E = E(Date, TimeOfDay, DateTime, OffsetDateTime); const d = Date@\"2026-12-05\";";
+        let good = r#"E(d, TimeOfDay@"10:00", DateTime@"2026-12-05T10:00", OffsetDateTime@"2026-12-05T10:00Z")"#;
         assert_eq!(errors(types, good, true), Vec::<String>::new());
         let cases = [
             (
-                r#"E(Time@"10:00", Time@"10:00", d, d)"#,
-                "1:3 Expected Date but found Time",
+                r#"E(TimeOfDay@"10:00", TimeOfDay@"10:00", d, d)"#,
+                "1:3 Expected Date but found TimeOfDay",
             ),
             (
-                r#"E("2026-12-05", Time@"10:00", d, d)"#,
+                r#"E("2026-12-05", TimeOfDay@"10:00", d, d)"#,
                 "1:3 Expected Date but found String",
             ),
             (
-                r#"[Date@"2026-12-05", Time@"10:00"]"#,
-                "1:21 Expected Date but found Time",
+                r#"[Date@"2026-12-05", TimeOfDay@"10:00"]"#,
+                "1:21 Expected Date but found TimeOfDay",
             ),
         ];
         for (value, expected) in cases {
@@ -1313,7 +1313,7 @@ mod tests {
 
     #[test]
     fn a_date_or_time_type_has_no_default_value() {
-        for name in ["Date", "Time", "DateTime", "OffsetDateTime"] {
+        for name in ["Date", "TimeOfDay", "DateTime", "OffsetDateTime"] {
             let types = format!("enum E = E(x: {name}); enum F = F(x: {name}?);");
             let expected = vec![format!("1:1 Type {name} has no default value")];
             assert_eq!(errors(&types, "E()", true), expected);

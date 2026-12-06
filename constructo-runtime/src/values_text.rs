@@ -78,7 +78,7 @@ impl Flat {
             ValueKind::Nat(text) | ValueKind::Int(text) | ValueKind::Float(text) => self.push(text),
             ValueKind::Str(text) => self.push(&quoted(text)),
             ValueKind::Date { text, .. } => self.push(&fenced("Date", text)),
-            ValueKind::Time { text, .. } => self.push(&fenced("Time", text)),
+            ValueKind::TimeOfDay { text, .. } => self.push(&fenced("TimeOfDay", text)),
             ValueKind::DateTime { text, .. } => self.push(&fenced("DateTime", text)),
             ValueKind::OffsetDateTime { text, .. } => self.push(&fenced("OffsetDateTime", text)),
             ValueKind::Array(items) => self.list("[", "]", items, |f, v| f.value(v)),
@@ -178,7 +178,7 @@ fn spread(value: &Value, level: usize, out: &mut String) {
         ValueKind::Nat(text) | ValueKind::Int(text) | ValueKind::Float(text) => out.push_str(text),
         ValueKind::Str(text) => out.push_str(&quoted(text)),
         ValueKind::Date { text, .. } => out.push_str(&fenced("Date", text)),
-        ValueKind::Time { text, .. } => out.push_str(&fenced("Time", text)),
+        ValueKind::TimeOfDay { text, .. } => out.push_str(&fenced("TimeOfDay", text)),
         ValueKind::DateTime { text, .. } => out.push_str(&fenced("DateTime", text)),
         ValueKind::OffsetDateTime { text, .. } => out.push_str(&fenced("OffsetDateTime", text)),
     }

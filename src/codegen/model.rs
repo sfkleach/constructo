@@ -482,7 +482,7 @@ impl Builder {
                 "Float" => TypeRef::Float,
                 "String" => TypeRef::String,
                 "Date" => TypeRef::Temporal(TemporalType::Date),
-                "Time" => TypeRef::Temporal(TemporalType::Time),
+                "TimeOfDay" => TypeRef::Temporal(TemporalType::TimeOfDay),
                 "DateTime" => TypeRef::Temporal(TemporalType::DateTime),
                 "OffsetDateTime" => TypeRef::Temporal(TemporalType::OffsetDateTime),
                 _ => TypeRef::Enum(
@@ -643,7 +643,7 @@ fn write_in_full(value: &mut Value) {
         | ValueKind::Float(_)
         | ValueKind::Str(_)
         | ValueKind::Date { .. }
-        | ValueKind::Time { .. }
+        | ValueKind::TimeOfDay { .. }
         | ValueKind::DateTime { .. }
         | ValueKind::OffsetDateTime { .. } => {}
         ValueKind::Array(items) => items.iter_mut().for_each(write_in_full),

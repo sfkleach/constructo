@@ -105,7 +105,7 @@ impl Encoder {
             }
             ValueKind::Str(text) => Json::Str(text.clone()),
             ValueKind::Date { value, .. } => Json::Str(value.to_string()),
-            ValueKind::Time { value, .. } => Json::Str(value.to_string()),
+            ValueKind::TimeOfDay { value, .. } => Json::Str(value.to_string()),
             ValueKind::DateTime { value, .. } => Json::Str(value.to_string()),
             ValueKind::OffsetDateTime { value, .. } => Json::Str(value.to_string()),
             ValueKind::Array(items) => self.array(typed, items, depth)?,
