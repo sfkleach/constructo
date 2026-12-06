@@ -60,7 +60,7 @@ fn write_names(ctx: &ReadContext, value: &mut Value) {
         | ValueKind::Float(_)
         | ValueKind::Str(_)
         | ValueKind::Date { .. }
-        | ValueKind::Time { .. }
+        | ValueKind::TimeOfDay { .. }
         | ValueKind::DateTime { .. }
         | ValueKind::OffsetDateTime { .. } => {}
     }
@@ -418,7 +418,7 @@ mod tests {
     fn date_and_time_strings_are_read_by_the_rules_of_the_literals() {
         for (ty, json, expected) in [
             ("Date", "\"2026-12-05\"", "Date@\"2026-12-05\""),
-            ("Time", "\"10:00\"", "Time@\"10:00\""),
+            ("TimeOfDay", "\"10:00\"", "TimeOfDay@\"10:00\""),
             ("DateTime", "\"2026-12-05 10:00\"", "DateTime@\"2026-12-05 10:00\""),
             (
                 "OffsetDateTime",

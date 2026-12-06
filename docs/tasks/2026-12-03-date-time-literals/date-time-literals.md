@@ -1,4 +1,4 @@
-# Task: Implement Time, Date and DateTime Literals
+# Task: Implement TimeOfDay, Date and DateTime Literals
 
 ## Objective
 
@@ -10,7 +10,7 @@ is to utilise some form of extended use of string-syntax.
 In this we borrow the Monogram-project's syntax for "fenced" strings and we
 deliberately support the 4 time/date formats that TOML supports:
 
-- `Time@"14:30:00"` Local time
+- `TimeOfDay@"14:30:00"` Local time
 - `Date@"2026-12-03"` Local date
 - `DateTime@"2026-12-03T14:30:00"` Local date time
 - `OffsetDateTime@"2026-12-03T14:30:00Z"` Offset date time
@@ -30,7 +30,7 @@ without any additional declaration.
 There are four types, one for each form, because each pair of them differs in
 what it means and how it is ordered:
 
-- `Time@"14:30:00"`, a local time.
+- `TimeOfDay@"14:30:00"`, a local time.
 - `Date@"2026-12-03"`, a local date.
 - `DateTime@"2026-12-03T14:30:00"`, a local date-time.
 - `OffsetDateTime@"2026-12-03T14:30:00Z"`, an offset date-time.
@@ -85,11 +85,11 @@ tokenising. It may be an error in parsing instead, if that is simpler to code.
 
 ### The type names
 
-`Time`, `Date`, `DateTime` and `OffsetDateTime` are resolved like the other
+`TimeOfDay`, `Date`, `DateTime` and `OffsetDateTime` are resolved like the other
 basic types, such as `Nat`.
 They are reserved exactly as `Nat` is, since they are another kind of literal
 value: none of them can be the name of a type, a constructor, or a project's
-declared or renamed name. A schema that defines its own `Date` or `Time` has to
+declared or renamed name. A schema that defines its own `Date` or `TimeOfDay` has to
 be changed, which goes in the CHANGELOG as a breaking change.
 
 ### Equality and ordering
@@ -101,7 +101,7 @@ so they are equal, and equality and ordering compare the instant alone. The
 offset is kept, so that each is written back with its own. This is what both
 chrono's `DateTime<FixedOffset>` and time's `OffsetDateTime` do.
 
-`Time`, `Date` and `DateTime` have no offset, so equality and ordering compare
+`TimeOfDay`, `Date` and `DateTime` have no offset, so equality and ordering compare
 their fields.
 
 ### Writing
@@ -138,7 +138,7 @@ literal never reaches a `Value`.
 
 Rust's standard library has no calendar types, and there are three common
 crates, chrono, time and jiff, of which only jiff has reached 1.0. So the runtime has four types of its
-own, `Date`, `Time`, `DateTime` and `OffsetDateTime`, which the generated code
+own, `Date`, `TimeOfDay`, `DateTime` and `OffsetDateTime`, which the generated code
 uses. They are written by hand, with no dependency: they parse and write the
 text, check the fields, and order the values, which for an `OffsetDateTime`
 needs only the arithmetic that turns a date into a day number. Conversions to
@@ -157,8 +157,8 @@ The four types are in a module of the runtime called `temporal`.
 ```rust
 /// A date literal, such as `Date@"2026-12-03"`.
 Date { text: String, value: temporal::Date },
-/// A time literal, such as `Time@"14:30:00"`.
-Time { text: String, value: temporal::Time },
+/// A time literal, such as `TimeOfDay@"14:30:00"`.
+TimeOfDay { text: String, value: temporal::TimeOfDay },
 /// A date-time literal, such as `DateTime@"2026-12-03T14:30:00"`.
 DateTime { text: String, value: temporal::DateTime },
 /// An offset date-time literal, such as `OffsetDateTime@"2026-12-03T14:30:00Z"`.
@@ -168,7 +168,7 @@ OffsetDateTime { text: String, value: temporal::OffsetDateTime },
 - `text` is the decoded content of the string, not the envelope, so
   `Date@"2026-12-03"` keeps `2026-12-03`. Written without types, the value
   is `Date@"` and the text and `"`.
-- There are four accessors, `as_date()`, `as_time()`, `as_date_time()` and
+- There are four accessors, `as_date()`, `as_time_of_day()`, `as_date_time()` and
   `as_offset_date_time()`. They return the value by copy, and their errors read
   "Expected Date but found …", as the other accessors' do.
 - Equality of `Value`s stays about syntax, as it is for numbers: `Float("1.0")`
@@ -234,7 +234,7 @@ because the codec asks it of every type, such as the `T` of an `Option<T>`.
 4. **Arithmetic**, as methods that each take an `Int`, where a negative one
    subtracts: `add_years`, `add_months`, `add_weeks`, `add_days`, `add_hours`,
    `add_minutes`, `add_seconds` and `add_nanoseconds`.
-   - `Date` has years to days, `Time` has hours to nanoseconds, and `DateTime`
+   - `Date` has years to days, `TimeOfDay` has hours to nanoseconds, and `DateTime`
      and `OffsetDateTime` have all of them. On an `OffsetDateTime` a day is
      always 24 hours, since the offset is fixed and there is no daylight saving.
    - Months and years clamp to the end of the month, as chrono and jiff do:
@@ -244,7 +244,7 @@ because the codec asks it of every type, such as the `T` of an `Option<T>`.
    - Arithmetic on an `OffsetDateTime` works on its local fields, the ones that
      are written, and keeps the offset. So `add_months` clamps to the month
      ends of the local date, not of the date in UTC.
-   - A `Time` wraps round midnight: `Time@"23:00:00".add_hours(2)` is
+   - A `TimeOfDay` wraps round midnight: `TimeOfDay@"23:00:00".add_hours(2)` is
      `01:00:00`.
    - A result outside the years 0000 to 9999 is an error at that value.
 5. **Differences.** `days_since(other)`, an `Int`, on a `Date`, and

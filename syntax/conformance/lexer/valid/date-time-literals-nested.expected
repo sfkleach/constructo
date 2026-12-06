@@ -1,2 +1,2 @@
-Event { on: Date@"2026-12-03", at: [Time@"09:00", Time@"17:00"] };
+Event { on: Date@"2026-12-03", at: [TimeOfDay@"09:00", TimeOfDay@"17:00"] };
 Pair(Date@"2026-12-03", b: Date@"2026-12-04");

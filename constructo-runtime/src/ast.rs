@@ -147,12 +147,12 @@ pub enum ValueKind {
         /// What it says.
         value: temporal::Date,
     },
-    /// A time literal, such as `Time@"14:30:00"`.
-    Time {
+    /// A time literal, such as `TimeOfDay@"14:30:00"`.
+    TimeOfDay {
         /// The content of the string.
         text: String,
         /// What it says.
-        value: temporal::Time,
+        value: temporal::TimeOfDay,
     },
     /// A date-time literal, such as `DateTime@"2026-12-03T14:30:00"`.
     DateTime {
@@ -190,7 +190,7 @@ impl ValueKind {
     pub fn literal(type_name: &str, text: String) -> Option<Result<ValueKind, temporal::ParseError>> {
         Some(match type_name {
             "Date" => text.parse().map(|value| ValueKind::Date { text, value }),
-            "Time" => text.parse().map(|value| ValueKind::Time { text, value }),
+            "TimeOfDay" => text.parse().map(|value| ValueKind::TimeOfDay { text, value }),
             "DateTime" => text.parse().map(|value| ValueKind::DateTime { text, value }),
             "OffsetDateTime" => text.parse().map(|value| ValueKind::OffsetDateTime { text, value }),
             _ => return None,
@@ -344,10 +344,10 @@ impl Value {
     }
 
     /// The time of a time literal.
-    pub fn as_time(&self) -> Result<temporal::Time, codec::Error> {
+    pub fn as_time_of_day(&self) -> Result<temporal::TimeOfDay, codec::Error> {
         match &self.kind {
-            ValueKind::Time { value, .. } => Ok(*value),
-            _ => Err(codec::expected("Time", self)),
+            ValueKind::TimeOfDay { value, .. } => Ok(*value),
+            _ => Err(codec::expected("TimeOfDay", self)),
         }
     }
 
@@ -475,7 +475,7 @@ impl Value {
             | ValueKind::Float(_)
             | ValueKind::Str(_)
             | ValueKind::Date { .. }
-            | ValueKind::Time { .. }
+            | ValueKind::TimeOfDay { .. }
             | ValueKind::DateTime { .. }
             | ValueKind::OffsetDateTime { .. } => {}
         }
@@ -493,7 +493,10 @@ mod tests {
             read(r#"Date@"2026-12-03""#).as_date().unwrap().to_string(),
             "2026-12-03"
         );
-        assert_eq!(read(r#"Time@"14:30""#).as_time().unwrap().to_string(), "14:30:00");
+        assert_eq!(
+            read(r#"TimeOfDay@"14:30""#).as_time_of_day().unwrap().to_string(),
+            "14:30:00"
+        );
         let local = read(r#"DateTime@"2026-12-03 14:30""#).as_date_time().unwrap();
         assert_eq!(local.to_string(), "2026-12-03T14:30:00");
         let offset = read(r#"OffsetDateTime@"2026-12-03T14:30+01:00""#);

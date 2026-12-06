@@ -36,7 +36,7 @@ impl Fixed {
             ValueKind::Nat(t) | ValueKind::Int(t) | ValueKind::Float(t) => Fixed::Num(kind_of(t), false),
             ValueKind::Str(_) => Fixed::Str,
             ValueKind::Date { .. }
-            | ValueKind::Time { .. }
+            | ValueKind::TimeOfDay { .. }
             | ValueKind::DateTime { .. }
             | ValueKind::OffsetDateTime { .. } => Fixed::temporal(&value.kind),
             ValueKind::Array(_) => Fixed::Array,
@@ -175,7 +175,7 @@ fn stream_method(name: &str) -> Option<(Arg, K)> {
 
 const TEMPORAL: [TemporalType; 4] = [
     TemporalType::Date,
-    TemporalType::Time,
+    TemporalType::TimeOfDay,
     TemporalType::DateTime,
     TemporalType::OffsetDateTime,
 ];
@@ -184,7 +184,7 @@ const TEMPORAL: [TemporalType; 4] = [
 fn article(ty: TemporalType) -> &'static str {
     match ty {
         TemporalType::Date => "a Date",
-        TemporalType::Time => "a Time",
+        TemporalType::TimeOfDay => "a TimeOfDay",
         TemporalType::DateTime => "a DateTime",
         TemporalType::OffsetDateTime => "an OffsetDateTime",
     }

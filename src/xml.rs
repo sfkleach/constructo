@@ -141,7 +141,7 @@ pub fn encode_xml(file: &str, value: &Value) -> Result<Element, Diagnostic> {
             Element::leaf("string", "value", text)
         }
         ValueKind::Date { text, .. } => Element::leaf("date", "value", text),
-        ValueKind::Time { text, .. } => Element::leaf("time", "value", text),
+        ValueKind::TimeOfDay { text, .. } => Element::leaf("time-of-day", "value", text),
         ValueKind::DateTime { text, .. } => Element::leaf("date-time", "value", text),
         ValueKind::OffsetDateTime { text, .. } => Element::leaf("offset-date-time", "value", text),
         ValueKind::Array(items) => Element::container("array", encode_all(file, items)?),

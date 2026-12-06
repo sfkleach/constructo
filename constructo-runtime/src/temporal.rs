@@ -1,4 +1,4 @@
-//! The values of the date and time literals: [`Date`], [`Time`], [`DateTime`] and [`OffsetDateTime`].
+//! The values of the date and time literals: [`Date`], [`TimeOfDay`], [`DateTime`] and [`OffsetDateTime`].
 //!
 //! The text of each follows TOML 1.1.0, except that more than 9 digits of a fraction and a leap second are errors.
 //! Each type reads its text with [`FromStr`] and writes it, in the canonical form, with [`Display`](fmt::Display).
@@ -9,7 +9,7 @@
 //! | Here             | `chrono`                  | `jiff`            | `time`              |
 //! |------------------|---------------------------|-------------------|---------------------|
 //! | `Date`           | `NaiveDate`               | `civil::Date`     | `Date`              |
-//! | `Time`           | `NaiveTime`               | `civil::Time`     | `Time`              |
+//! | `TimeOfDay`      | `NaiveTime`               | `civil::Time`     | `Time`              |
 //! | `DateTime`       | `NaiveDateTime`           | `civil::DateTime` | `PrimitiveDateTime` |
 //! | `OffsetDateTime` | `DateTime<FixedOffset>`   | `ZonedDateTime`   | `OffsetDateTime`    |
 
@@ -163,7 +163,7 @@ const NANOSECONDS_PER_DAY: i128 = 86_400 * NANOSECONDS_PER_SECOND;
 
 /// A time of day, to the nanosecond, without a leap second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Time {
+pub struct TimeOfDay {
     // The order of the fields is the order of the values.
     hour: u8,
     minute: u8,
@@ -171,11 +171,11 @@ pub struct Time {
     nanosecond: u32,
 }
 
-impl Time {
+impl TimeOfDay {
     /// The time, or `None` if a part is out of range.
-    pub fn new(hour: u8, minute: u8, second: u8, nanosecond: u32) -> Option<Time> {
+    pub fn new(hour: u8, minute: u8, second: u8, nanosecond: u32) -> Option<TimeOfDay> {
         let valid = hour < 24 && minute < 60 && second < 60 && nanosecond < 1_000_000_000;
-        valid.then_some(Time {
+        valid.then_some(TimeOfDay {
             hour,
             minute,
             second,
@@ -204,9 +204,9 @@ impl Time {
     }
 
     /// The time that many nanoseconds later, or earlier if negative, going round midnight as a clock does.
-    pub fn wrapping_add_nanoseconds(self, nanoseconds: i128) -> Time {
+    pub fn wrapping_add_nanoseconds(self, nanoseconds: i128) -> TimeOfDay {
         let total = self.nanosecond_of_day() + nanoseconds.rem_euclid(NANOSECONDS_PER_DAY);
-        Time::from_nanosecond_of_day(total.rem_euclid(NANOSECONDS_PER_DAY))
+        TimeOfDay::from_nanosecond_of_day(total.rem_euclid(NANOSECONDS_PER_DAY))
     }
 
     fn nanosecond_of_day(self) -> i128 {
@@ -215,9 +215,9 @@ impl Time {
     }
 
     /// The time that is `of_day` nanoseconds after midnight, which must be less than a day.
-    fn from_nanosecond_of_day(of_day: i128) -> Time {
+    fn from_nanosecond_of_day(of_day: i128) -> TimeOfDay {
         let seconds = of_day / NANOSECONDS_PER_SECOND;
-        Time {
+        TimeOfDay {
             hour: (seconds / 3600) as u8,
             minute: (seconds / 60 % 60) as u8,
             second: (seconds % 60) as u8,
@@ -230,12 +230,12 @@ impl Time {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DateTime {
     date: Date,
-    time: Time,
+    time: TimeOfDay,
 }
 
 impl DateTime {
     /// The time on the date.
-    pub fn new(date: Date, time: Time) -> DateTime {
+    pub fn new(date: Date, time: TimeOfDay) -> DateTime {
         DateTime { date, time }
     }
 
@@ -245,7 +245,7 @@ impl DateTime {
     }
 
     /// The time of day.
-    pub fn time(self) -> Time {
+    pub fn time(self) -> TimeOfDay {
         self.time
     }
 
@@ -264,7 +264,7 @@ impl DateTime {
     pub fn checked_add_nanoseconds(self, nanoseconds: i128) -> Option<DateTime> {
         let total = self.time.nanosecond_of_day().checked_add(nanoseconds)?;
         let days = i64::try_from(total.div_euclid(NANOSECONDS_PER_DAY)).ok()?;
-        let time = Time::from_nanosecond_of_day(total.rem_euclid(NANOSECONDS_PER_DAY));
+        let time = TimeOfDay::from_nanosecond_of_day(total.rem_euclid(NANOSECONDS_PER_DAY));
         Some(DateTime::new(self.date.checked_add_days(days)?, time))
     }
 
@@ -396,7 +396,7 @@ fn date(text: &mut &[u8]) -> Option<Date> {
     Date::new(year.try_into().ok()?, month.try_into().ok()?, day.try_into().ok()?)
 }
 
-fn time(text: &mut &[u8]) -> Option<Time> {
+fn time(text: &mut &[u8]) -> Option<TimeOfDay> {
     let hour = digits(text, 2)?;
     one_of(text, b":")?;
     let minute = digits(text, 2)?;
@@ -411,7 +411,7 @@ fn time(text: &mut &[u8]) -> Option<Time> {
             nanosecond = digits(text, count)? * 10u32.pow(9 - count as u32);
         }
     }
-    Time::new(
+    TimeOfDay::new(
         hour.try_into().ok()?,
         minute.try_into().ok()?,
         second.try_into().ok()?,
@@ -460,11 +460,11 @@ impl FromStr for Date {
     }
 }
 
-impl FromStr for Time {
+impl FromStr for TimeOfDay {
     type Err = ParseError;
 
-    fn from_str(text: &str) -> Result<Time, ParseError> {
-        whole(text, "Time", time)
+    fn from_str(text: &str) -> Result<TimeOfDay, ParseError> {
+        whole(text, "TimeOfDay", time)
     }
 }
 
@@ -490,7 +490,7 @@ impl fmt::Display for Date {
     }
 }
 
-impl fmt::Display for Time {
+impl fmt::Display for TimeOfDay {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:02}:{:02}:{:02}", self.hour, self.minute, self.second)?;
         if self.nanosecond != 0 {
@@ -568,7 +568,7 @@ mod tests {
             ("00:00:00.500", "00:00:00.5"),
             ("00:00:00.000000001", "00:00:00.000000001"),
         ] {
-            assert_eq!(canonical::<Time>(text).as_deref(), Some(written));
+            assert_eq!(canonical::<TimeOfDay>(text).as_deref(), Some(written));
         }
         for bad in [
             "24:00",
@@ -580,7 +580,7 @@ mod tests {
             "1:00",
             "00:00Z",
         ] {
-            assert_eq!(canonical::<Time>(bad), None, "{bad:?}");
+            assert_eq!(canonical::<TimeOfDay>(bad), None, "{bad:?}");
         }
     }
 
@@ -641,7 +641,7 @@ mod tests {
     #[test]
     fn times_go_round_midnight_and_date_times_carry() {
         let hour = 3600 * NANOSECONDS_PER_SECOND;
-        let time = "23:00".parse::<Time>().unwrap();
+        let time = "23:00".parse::<TimeOfDay>().unwrap();
         assert_eq!(time.wrapping_add_nanoseconds(2 * hour).to_string(), "01:00:00");
         assert_eq!(time.wrapping_add_nanoseconds(-24 * hour), time);
         assert_eq!(

@@ -198,7 +198,7 @@ pub fn found(value: &Value) -> String {
         ValueKind::Float(_) => "Float".to_string(),
         ValueKind::Str(_) => "String".to_string(),
         ValueKind::Date { .. } => "Date".to_string(),
-        ValueKind::Time { .. } => "Time".to_string(),
+        ValueKind::TimeOfDay { .. } => "TimeOfDay".to_string(),
         ValueKind::DateTime { .. } => "DateTime".to_string(),
         ValueKind::OffsetDateTime { .. } => "OffsetDateTime".to_string(),
         ValueKind::Array(_) => "an array".to_string(),
@@ -422,9 +422,9 @@ pub fn date(value: temporal::Date) -> Value {
     })
 }
 
-/// A literal of `Time`, in the canonical form.
-pub fn time(value: temporal::Time) -> Value {
-    built(ValueKind::Time {
+/// A literal of `TimeOfDay`, in the canonical form.
+pub fn time_of_day(value: temporal::TimeOfDay) -> Value {
+    built(ValueKind::TimeOfDay {
         text: value.to_string(),
         value,
     })

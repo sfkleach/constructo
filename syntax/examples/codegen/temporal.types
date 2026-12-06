@@ -2,7 +2,7 @@
 // be left out unless it is optional.
 enum Event = Event {
     on: Date,
-    at: Time,
+    at: TimeOfDay,
     local: DateTime,
     instant: OffsetDateTime,
     cancelled: Date?,

@@ -13,7 +13,7 @@ pub const BASIC_TYPES: [&str; 8] = [
     "Float",
     "String",
     "Date",
-    "Time",
+    "TimeOfDay",
     "DateTime",
     "OffsetDateTime",
 ];

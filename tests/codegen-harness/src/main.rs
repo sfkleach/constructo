@@ -681,7 +681,7 @@ impl Harness {
 
     fn temporal(&self) {
         let codec = temporal::codec();
-        let text = "Event { on: Date@\"2026-12-05\", at: Time@\"10:00\", local: DateTime@\"2026-12-05 10:00:00.500\", \
+        let text = "Event { on: Date@\"2026-12-05\", at: TimeOfDay@\"10:00\", local: DateTime@\"2026-12-05 10:00:00.500\", \
                     instant: OffsetDateTime@\"2026-12-05t10:00+00:00\", cancelled: null, \
                     history: [Date@\"2024-02-29\"] };";
         let read = codec.read::<temporal::Event>(text);
@@ -694,7 +694,7 @@ impl Harness {
             "the date and time types are read, written in the canonical form and read back",
             read.as_ref().ok() == again.as_ref()
                 && matches!(&written, Some(Ok(text))
-                    if text.contains("Time@\"10:00:00\"")
+                    if text.contains("TimeOfDay@\"10:00:00\"")
                         && text.contains("DateTime@\"2026-12-05T10:00:00.5\"")
                         && text.contains("OffsetDateTime@\"2026-12-05T10:00:00Z\"")),
             || format!("{:?} {:?}", read, written),
@@ -710,11 +710,11 @@ impl Harness {
         );
 
         let omitted = codec.read::<temporal::Due>("Due()");
-        let wrong = codec.read::<temporal::Diary>("Diary(Time@\"10:00\", note: \"x\")");
+        let wrong = codec.read::<temporal::Diary>("Diary(TimeOfDay@\"10:00\", note: \"x\")");
         self.expect(
             "a date cannot be left out, and a time is not a date",
             matches!(&omitted, Err(e) if e.message() == "Type Date has no default value")
-                && matches!(&wrong, Err(e) if e.message() == "Expected Date but found Time"),
+                && matches!(&wrong, Err(e) if e.message() == "Expected Date but found TimeOfDay"),
             || format!("{:?} {:?}", omitted, wrong),
         );
     }

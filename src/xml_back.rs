@@ -125,12 +125,12 @@ impl Reader<'_> {
                 self.no_content(element)?;
                 ValueKind::Str(text.to_string())
             }
-            "date" | "time" | "date-time" | "offset-date-time" => {
+            "date" | "time-of-day" | "date-time" | "offset-date-time" => {
                 let (text, text_pos) = self.attribute(element, "value")?;
                 self.no_content(element)?;
                 let type_name = match element.name.as_str() {
                     "date" => "Date",
-                    "time" => "Time",
+                    "time-of-day" => "TimeOfDay",
                     "date-time" => "DateTime",
                     _ => "OffsetDateTime",
                 };
@@ -322,7 +322,7 @@ fn is_value_element(name: &str) -> bool {
             | "float"
             | "string"
             | "date"
-            | "time"
+            | "time-of-day"
             | "date-time"
             | "offset-date-time"
             | "array"
@@ -344,8 +344,7 @@ mod tests {
 
     #[test]
     fn date_and_time_literals_come_back_as_they_were_written() {
-        let source =
-            r#"[Date@"2026-12-05", Time@"10:00", DateTime@"2026-12-05 10:00", OffsetDateTime@"2026-12-05t10:00z"]"#;
+        let source = r#"[Date@"2026-12-05", TimeOfDay@"10:00", DateTime@"2026-12-05 10:00", OffsetDateTime@"2026-12-05t10:00z"]"#;
         let value = crate::parser::parse_values(source).unwrap().remove(0);
         let element = encode_xml("t", &value).unwrap();
         let document = write_document(std::slice::from_ref(&element), true);

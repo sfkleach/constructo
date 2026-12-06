@@ -3,7 +3,7 @@
 //! An `OffsetDateTime` becomes a `ZonedDateTime` whose time zone is its fixed offset. That can fail, because the instants of
 //! jiff stop short of the ends of the years -9999 and 9999 so that every offset can be applied to them.
 
-use super::{ConversionError, Date, DateTime, OffsetDateTime, Time};
+use super::{ConversionError, Date, DateTime, OffsetDateTime, TimeOfDay};
 use jiff::tz::{Offset, TimeZone};
 use jiff::{civil, ZonedDateTime};
 
@@ -26,19 +26,19 @@ impl TryFrom<civil::Date> for Date {
     }
 }
 
-impl From<Time> for civil::Time {
-    fn from(time: Time) -> civil::Time {
+impl From<TimeOfDay> for civil::Time {
+    fn from(time: TimeOfDay) -> civil::Time {
         let (hour, minute, second) = (time.hour() as i8, time.minute() as i8, time.second() as i8);
         // Every time here is one that jiff has, so the `expect` is a defensive check.
         civil::Time::new(hour, minute, second, time.nanosecond() as i32).expect("a time")
     }
 }
 
-impl From<civil::Time> for Time {
-    fn from(at: civil::Time) -> Time {
+impl From<civil::Time> for TimeOfDay {
+    fn from(at: civil::Time) -> TimeOfDay {
         let (hour, minute, second) = (at.hour() as u8, at.minute() as u8, at.second() as u8);
         // The parts of a time are in the same ranges there as here, so the `expect` is a defensive check.
-        Time::new(hour, minute, second, at.subsec_nanosecond() as u32).expect("a time")
+        TimeOfDay::new(hour, minute, second, at.subsec_nanosecond() as u32).expect("a time")
     }
 }
 
