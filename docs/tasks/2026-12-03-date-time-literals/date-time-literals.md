@@ -137,16 +137,14 @@ literal never reaches a `Value`.
 ### The Rust types
 
 Rust's standard library has no calendar types, and there are three common
-crates, chrono, time and jiff, of which only jiff has reached 1.0. So the runtime has four types of its
-own, `Date`, `TimeOfDay`, `DateTime` and `OffsetDateTime`, which the generated code
-uses. They are written by hand, with no dependency: they parse and write the
-text, check the fields, and order the values, which for an `OffsetDateTime`
-needs only the arithmetic that turns a date into a day number. Conversions to
-and from chrono, time and jiff are behind optional Cargo features, so a user
-who needs date arithmetic gets the library they choose with an `.into()`, or a
-`try_into()` where the value may have no equivalent. One such case is an
-`OffsetDateTime` near the end of the year 9999, which is past the last instant
-that jiff has.
+crates, chrono, time and jiff, of which only jiff has reached 1.0. So the
+runtime has four types of its own, `Date`, `TimeOfDay`, `DateTime` and
+`OffsetDateTime`, which the generated code uses. They are written by hand, with
+no dependency: they parse and write the text, check the fields, and order the
+values, which for an `OffsetDateTime` needs only the arithmetic that turns a
+date into a day number. So the runtime depends on none of those crates, or on
+any one notation for dates. A program that wants one of them converts the
+fields, which are public accessors.
 
 The four types are in a module of the runtime called `temporal`.
 
@@ -191,8 +189,8 @@ Each format of `constructo convert` follows its own rules:
 - `json-exact` and `xml` keep the text as written, as they do for numbers,
   since they exist to be read back as the same `Value`. Writing the canonical
   form in them would lose what the literal had. The keys of `json-exact` are
-  `date`, `time`, `date_time` and `offset_date_time`, and the elements of `xml`
-  are `date`, `time`, `date-time` and `offset-date-time`.
+  `date`, `time_of_day`, `date_time` and `offset_date_time`, and the elements of
+  `xml` are `date`, `time-of-day`, `date-time` and `offset-date-time`.
 - `json-typed` writes a JSON string in the canonical form of "Writing", which is
   the RFC 3339 string that serde gives for the types of chrono, time and jiff.
 - Read back from `json-exact` or `xml`, the text must be valid for its kind, or

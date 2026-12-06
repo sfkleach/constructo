@@ -36,13 +36,11 @@ belongs to a later step, the arm reports an error rather than panicking.
 6. **Query.** Literals, patterns and comparison first, then the parts, then the
    arithmetic and the differences. The query language has its own lexer and
    parser, so the literals have to be added there too.
-7. **Cargo features** for conversion to and from chrono, time and jiff. Test
-   each feature alone and all together, and run `just audit`.
-8. **Documentation.** The three grammar sources in `syntax/` (then
+7. **Documentation.** The three grammar sources in `syntax/` (then
    `just grammar-md`), the specs for checking, converting, querying and code
    generation, decision records, and `CHANGELOG.md` with the two breaking
    changes under their own heading.
-9. **Release.** Set 0.2.0 in both `Cargo.toml` files, including the pin on the
+8. **Release.** Set 0.2.0 in both `Cargo.toml` files, including the pin on the
    runtime.
 
 ## After the release
