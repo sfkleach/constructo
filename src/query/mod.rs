@@ -8,6 +8,7 @@ pub mod lexer;
 pub mod number;
 pub mod parser;
 pub mod syntax;
+mod temporal;
 pub mod typed_check;
 pub mod types;
 

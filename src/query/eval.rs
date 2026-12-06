@@ -8,6 +8,7 @@ use super::check::Fixed;
 use super::number::{self, kind_of};
 use super::parser::QUERY_NAME;
 use super::syntax::*;
+use super::temporal;
 use super::types::{known, Types};
 use crate::ast::{Argument, Member, TaggedBody, Value, ValueKind};
 use crate::diagnostics::{Diagnostic, Pos};
@@ -1184,6 +1185,9 @@ fn value_method(of: Item, name: &str, args: &[Expr], pos: Pos, env: &Env, values
         return one(update(c, env, of)?);
     }
     let of = deref(&of)?;
+    if let Some(ty) = TemporalType::of(&of.value.kind) {
+        return temporal_method(ty, &of, name, args, pos, env, values).map(Val::One);
+    }
     if let Some(text) = string(&of) {
         let text = text.to_string();
         return match name {
@@ -1269,6 +1273,71 @@ fn value_method(of: Item, name: &str, args: &[Expr], pos: Pos, env: &Env, values
         &of,
         format!("{} has no method {}", capitalised(&describe(&of.value)), name),
     )
+}
+
+/// A method of a date or time.
+fn temporal_method(
+    ty: TemporalType,
+    of: &Item,
+    name: &str,
+    args: &[Expr],
+    pos: Pos,
+    env: &Env,
+    values: &mut Option<Stream>,
+) -> R<Item> {
+    let built = |kind| made(kind, pos, &query_src(), false);
+    let Some(method) = temporal::method(name).filter(|_| temporal::has(ty, name)) else {
+        return at_item(
+            of,
+            format!("{} has no method {}", capitalised(&describe(&of.value)), name),
+        );
+    };
+    // The checks before the query runs have counted the arguments, so these are defensive checks.
+    let mut argument = || match args.first() {
+        Some(arg) => deref(&item(arg, env, values)?),
+        None => at_query(pos, format!("{} takes a value", name)),
+    };
+    // A value that does not have a part, or a sum, is left to the errors below, although `has` has ruled it out.
+    let missing = || format!("{} has no method {}", capitalised(&describe(&of.value)), name);
+    match method {
+        temporal::Method::Part | temporal::Method::Offset | temporal::Method::Half(_) => {
+            match temporal::part(&of.value.kind, name) {
+                Some(kind) => Ok(built(kind)),
+                None => at_item(of, missing()),
+            }
+        }
+        temporal::Method::Add => {
+            let count = argument()?;
+            let number = match &count.value.kind {
+                ValueKind::Nat(text) | ValueKind::Int(text) => text.parse::<i64>().ok(),
+                _ => {
+                    return at_item(
+                        &count,
+                        format!("{} takes an Int, and this is {}", name, describe(&count.value)),
+                    )
+                }
+            };
+            match number.and_then(|number| temporal::add(&of.value.kind, name, number)) {
+                Some(kind) => Ok(built(kind)),
+                None => at_item(of, format!("The result of {} is outside the years 0000 to 9999", name)),
+            }
+        }
+        temporal::Method::Since => {
+            let other = argument()?;
+            match temporal::since(&of.value.kind, &other.value.kind) {
+                Some(difference) => Ok(built(constructo_runtime::codec::int(difference).kind)),
+                None => at_item(
+                    &other,
+                    format!(
+                        "{} takes {}, and this is {}",
+                        name,
+                        describe(&of.value),
+                        describe(&other.value)
+                    ),
+                ),
+            }
+        }
+    }
 }
 
 /// One step of the path that an assignment changes.
