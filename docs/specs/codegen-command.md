@@ -38,7 +38,7 @@ codec reads and writes the names and consts of the run and no others.
 | `--lang=LANG`                     | The language to write. It is required, and `rust` is the only one.             |
 | `--out-file=FILE_PATH`            | The file to write, for a language that writes one file.                        |
 | `--out-dir=FOLDER`                | The folder to write, for a language that writes a folder. Rust does not.       |
-| `--adopt=FILE_PATH`               | The file of adoptions: the program's own types for some constructors or enums. |
+| `--adopt=FILE_PATH`               | The file of adoptions: the program's own types in place of some.               |
 | `--stdin`                         | Also read the standard input, as one more file, after the others.              |
 | `--project=FOLDER`                | The project whose types files come first.                                      |
 | `--prelude`, `--no-prelude`       | Whether the prelude is loaded.                                                 |
@@ -371,10 +371,12 @@ something in place of what it cannot write.
 ## Adoption
 
 **A program can have its own types hold the values of some constructors and enums,** in place of the generated ones, by
-naming them in a file that `--adopt=FILE_PATH` names, with a function from the arguments to the type and one back. The
+naming them in a file that `--adopt=FILE_PATH` names, with a function from the arguments to the type and one back. It
+can do the same for a basic type, such as `Date`, whose functions meet the codec at a `Literal` of the runtime. The
 closed set of constructors is kept, since the generated reader still decides each value. The file, what is generated
 for it, and its errors are in [the file of adoptions](adopt-file-format.md). See
-[decision 55](../decisions/0055-how-a-type-is-adopted-and-why-not-in-the-project-file.md).
+[decision 55](../decisions/0055-how-a-type-is-adopted-and-why-not-in-the-project-file.md) and
+[decision 62](../decisions/0062-a-basic-type-is-adopted-through-a-literal.md).
 
 ## What is not supported
 
