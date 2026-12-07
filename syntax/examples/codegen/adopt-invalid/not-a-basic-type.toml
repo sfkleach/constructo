@@ -1,0 +1,5 @@
+# expect: Bool is not a basic type, which is one of Nat, Int, Float, String, Date, TimeOfDay, DateTime and OffsetDateTime
+[rust.basic.Bool]
+type = "crate::Flag"
+from = "crate::adopt::flag_from"
+to = "crate::adopt::flag_to"

@@ -1,0 +1,10 @@
+# expect: com.example.shapes::Colour and Date are both adopted as crate::Same
+[rust.enum."com.example.shapes::Colour"]
+type = "crate::Same"
+from = "crate::adopt::colour_from_generated"
+to = "crate::adopt::colour_to_generated"
+
+[rust.basic.Date]
+type = "crate::Same"
+from = "crate::adopt::date_from"
+to = "crate::adopt::date_to"
