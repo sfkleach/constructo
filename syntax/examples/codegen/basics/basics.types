@@ -1,0 +1,14 @@
+// The types of the harness's test of adopting the basic types, whose adoptions are in adopt.toml. Nat, Float, Date
+// and TimeOfDay are adopted; Int and String are not.
+enum Order = Order(id: Nat, price: Float, placed: Date, at: TimeOfDay, count: Int, note: String);
+
+// A date has no default, adopted or not.
+enum Deadline = Deadline(when: Date);
+
+// A constructor that is adopted sees the adopted types in its arguments.
+enum Slot = Slot(day: Date, at: TimeOfDay);
+
+// The value of a const is not checked against a u64 when Nat is adopted, since the adopted type may hold it. This one
+// is refused by the function of the adoption when it is read.
+enum Big = Big(Nat);
+const huge = Big(99999999999999999999999);

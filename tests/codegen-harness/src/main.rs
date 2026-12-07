@@ -1,18 +1,22 @@
 //! The harness of the codegen functests, which runs code that `constructo codegen --lang=rust` generated and holds it
-//! to `constructo check` and `constructo convert`. The functests generate its three modules:
+//! to `constructo check` and `constructo convert`. The functests generate its modules:
 //!
 //! - `schema`, from `syntax/examples/values/typed/schema.types`, for the corpus of typed values;
 //! - `scenario`, from the project `syntax/examples/codegen/shapes/shapes`, with the adoptions of
 //!   `syntax/examples/codegen/shapes/adopt.toml`, whose functions are in `adopt`, of the types of `paint` and of the
 //!   crate `foreign`, which stands in for a crate of a third party;
 //! - `names`, from the project `syntax/examples/codegen/names-project/app`;
-//! - `temporal`, from `syntax/examples/codegen/temporal.types`, for the date and time types.
+//! - `temporal`, from `syntax/examples/codegen/temporal.types`, for the date and time types;
+//! - `basics`, from `syntax/examples/codegen/basics/basics.types`, with the adoptions of the basic types in
+//!   `syntax/examples/codegen/basics/adopt.toml`, whose functions and types are in `basic_adopt`.
 //!
 //! It is run as `codegen-harness CONSTRUCTO EXAMPLES OUT`, with the binary of `constructo`, the folder
 //! `syntax/examples`, and a folder for the files that it writes, and it prints a line for each test, `PASS NAME` or
 //! `FAIL NAME: WHY`, which the functests count.
 
 mod adopt;
+mod basic_adopt;
+mod basics;
 mod names;
 mod paint;
 mod scenario;
@@ -725,6 +729,96 @@ impl Harness {
             || format!("{:?}", midnight),
         );
     }
+
+    fn basics(&self) {
+        use basic_adopt::{Clock, Day, Decimal, Slot};
+        let codec = basics::codec();
+
+        let text = "Order(id: 7, price: 1.50, placed: Date@\"2026-12-07\", count: 3, note: \"n\")";
+        let read = codec.read::<basics::Order>(text);
+        let written = read.as_ref().ok().map(|order| codec.write(order));
+        let again = match &written {
+            Some(Ok(text)) => codec.read::<basics::Order>(text).ok(),
+            _ => None,
+        };
+        self.expect(
+            "an adopted basic type is read and written through its functions, and read back",
+            matches!(&read, Ok(o) if o.id == 7
+                && o.price == Decimal("1.50".to_string())
+                && o.placed == Day { year: 2026, month: 12, day: 7 }
+                && o.count == 3)
+                && read.as_ref().ok() == again.as_ref()
+                && matches!(&written, Some(Ok(text))
+                    if text.contains("price: 1.50") && text.contains("placed: Date@\"2026-12-07\"")),
+            || format!("{:?} {:?}", read, written),
+        );
+        self.expect(
+            "an adopted TimeOfDay that is left out is made by its function from midnight, and written canonically",
+            matches!(&read, Ok(o) if o.at == Clock { hour: 0, minute: 0 })
+                && matches!(&written, Some(Ok(text)) if text.contains("at: TimeOfDay@\"00:00:00\"")),
+            || format!("{:?} {:?}", read, written),
+        );
+
+        let widened = codec.read::<basics::Order>("Order(id: 1, price: 2, placed: Date@\"2026-12-07\")");
+        let written = widened.as_ref().ok().map(|order| codec.write(order));
+        self.expect(
+            "a Nat read as an adopted Float keeps its text, and is written as a Float",
+            matches!(&widened, Ok(o) if o.price == Decimal("2".to_string()))
+                && matches!(&written, Some(Ok(text)) if text.contains("price: 2.0")),
+            || format!("{:?} {:?}", widened, written),
+        );
+
+        let too_big = codec.read::<basics::Order>("Order(id: 5000000000, price: 1.0, placed: Date@\"2026-12-07\")");
+        let too_early = codec.read::<basics::Order>("Order(id: 1, price: 1.0, placed: Date@\"1999-12-31\")");
+        self.expect(
+            "a refusal of the function from is an error of reading at the value",
+            matches!(&too_big, Err(e) if e.to_string() == "id: 5000000000 does not fit a u32 (line 1, col 11)")
+                && matches!(&too_early, Err(e)
+                    if e.to_string() == "placed: The day 1999-12-31 is before 2000 (line 1, col 34)"),
+            || format!("{:?} {:?}", too_big, too_early),
+        );
+
+        let order = basics::Order {
+            id: 1,
+            price: Decimal("1.0".to_string()),
+            placed: Day { year: 2026, month: 2, day: 30 },
+            at: Clock { hour: 9, minute: 0 },
+            count: 0,
+            note: String::new(),
+        };
+        let refused = codec.write(&order);
+        self.expect(
+            "a refusal of the function to is an error of writing, with the path of the value",
+            matches!(&refused, Err(e) if e.to_string() == "placed: 2026-2-30 is not a date"),
+            || format!("{:?}", refused),
+        );
+
+        let deadline = codec.read::<basics::Deadline>("Deadline()");
+        self.expect(
+            "an adopted Date that is left out has no default",
+            matches!(&deadline, Err(e) if e.message() == "Type Date has no default value"),
+            || format!("{:?}", deadline),
+        );
+
+        let slot = codec.read::<Slot>("Slot(Date@\"2026-12-07\", TimeOfDay@\"09:30\")");
+        let written = slot.as_ref().ok().map(|slot| codec.write(slot));
+        self.expect(
+            "an adopted constructor is given the adopted types of its arguments",
+            matches!(&slot, Ok(s) if s.day == Day { year: 2026, month: 12, day: 7 }
+                && s.at == Clock { hour: 9, minute: 30 })
+                && matches!(&written, Some(Ok(text))
+                    if text.contains("Date@\"2026-12-07\"") && text.contains("TimeOfDay@\"09:30:00\"")),
+            || format!("{:?} {:?}", slot, written),
+        );
+
+        let huge = codec.read::<basics::Big>("huge");
+        self.expect(
+            "a const that a u64 cannot hold is generated, and refused by the function of an adopted Nat",
+            matches!(&huge, Err(e) if e.to_string().contains("in the value of const huge")
+                && e.to_string().contains("99999999999999999999999 does not fit a u32")),
+            || format!("{:?}", huge),
+        );
+    }
 }
 
 fn main() {
@@ -746,4 +840,5 @@ fn main() {
     harness.limits();
     harness.streams();
     harness.temporal();
+    harness.basics();
 }
