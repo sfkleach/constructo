@@ -30,8 +30,10 @@ to = "crate::adopt::date_to"
 ```
 
 ```rust
-pub fn date_from(date: constructo_runtime::temporal::Date) -> Result<jiff::civil::Date, String> { ... }
-pub fn date_to(date: &jiff::civil::Date) -> Result<constructo_runtime::temporal::Date, String> { ... }
+use constructo_runtime::literal::{kind, Literal};
+
+pub fn date_from(date: &Literal<kind::Date>) -> Result<jiff::civil::Date, String> { ... }
+pub fn date_to(date: &jiff::civil::Date) -> Result<Literal<'static, kind::Date>, String> { ... }
 ```
 
 ## What has been agreed
@@ -40,40 +42,45 @@ pub fn date_to(date: &jiff::civil::Date) -> Result<constructo_runtime::temporal:
    of the run, is the adopted type. A program that wants only some uses
    adopted gives them a name in the declarations, as `enum Id = Id(Nat)`, and
    adopts that constructor, which is already possible.
-2. **By default, the value goes through the type that would be generated.**
-   The codec reads it as it does now, with widening, the range checks and the
-   checks of a literal, and gives it to `from`: a `u64` for `Nat`, an `i64`
-   for `Int`, an `f64` for `Float`, a `String` for `String`, and the types of
-   the runtime's `temporal` module for the dates and times. `to` gives the same
-   back. This is how a whole enum is adopted, through the generated enum.
-3. **An optional key, `via = "text"`,** makes `from` take the text of the
-   literal as it was written, after its escapes have been applied, and `to`
-   give text back, which is then checked as a literal of the type. It is there
-   for adoptions that the type in between would spoil: a `Float` as an exact
-   decimal, such as `rust_decimal::Decimal`, which needs the scale of `1.50`
-   and which an `f64` would round, or a `Nat` as a big integer, which a `u64`
-   could not hold. It applies to the dates and times as well as the numbers.
-   - `from` also gets the value read as the type in between, as an `Option`,
-     so `(String, Option<constructo_runtime::temporal::Date>)` for a `Date`.
-     `None` says that the value could not be converted to that type, as a
-     `Nat` too big for a `u64`. It is an `Option` for every basic type, even
-     those whose literals always convert, so that the rule is the same for
-     all. A program never has to read Constructo's syntax for a date, such as
-     TOML's lower-case `t` or the space, to get at its parts.
-   - The escapes are applied because a program must never redo the codec's
-     reading of the syntax. Code that did would be coupled to ours in a way
-     that nothing could check. This matters for the dates and times too, whose
-     text is an ordinary string and may hold escapes.
-   - `via = "text"` is allowed on a `String`. Its text, with the escapes
-     applied, is the value itself, so it adds nothing, but it takes nothing
-     away, and every basic type then has the same keys.
+2. **The functions meet the codec at a `Literal<K>`,** of the runtime's
+   module `literal`, where `K` is the marker of the basic type, as
+   `kind::Date`. A literal holds the whole of the value, as its text, and not
+   only what fits a Rust type: a `Nat` of any size, and a `Float` with its
+   exact digits, such as the scale of `1.50` that `rust_decimal::Decimal`
+   needs. An earlier design gave the functions the narrow Rust type, a `u64`
+   or an `f64`. That was a mistake, since it made `to` write into a
+   representation narrower than Constructo's values, and a decimal or a big
+   integer could not have been written at all.
+   - **`from` takes `&Literal<K>`,** which has two accessors: `text()`, the
+     text as it was written, with the escapes of a string applied, and
+     `value()`, the value in the narrow Rust type as an `Option`, which is
+     `None` where it does not fit, as a `Nat` too big for a `u64`. A program
+     never has to read Constructo's syntax, such as TOML's lower-case `t` in
+     a date, to get at the parts of a value: the value is there already. The
+     escapes are applied because a program must never redo the codec's
+     reading of the syntax, which would couple its code to ours in a way
+     that nothing could check.
+   - **`to` returns a `Literal<'static, K>`,** which it builds either from the
+     narrow Rust value, as `Literal::<kind::Nat>::new(5)`, which cannot be
+     invalid, or from text, as `Literal::<kind::Float>::from_text("1.50")`,
+     which is checked by the rules of the reader. Since `K` is in the type,
+     Rust checks that `to` gives a literal of the right type.
+   - A literal that is read borrows its text from the value, so reading one
+     copies nothing, and `value()` parses only when it is called.
+   - There is no key `via`, which an earlier design had for choosing between
+     the narrow type and the text. Every function gets both.
+3. **Widening is the codec's.** A `Nat` read where an `Int` is expected is a
+   `Literal<kind::Int>`, whose text is still `5`, and is written as `+5`. A
+   program widens a literal that it makes with `.into()`, as
+   `Literal<kind::Nat>` into `Literal<kind::Int>`, which gives the text of the
+   wider type with the same value.
 4. **Refusals are those of the other adoptions:** a refusal of `from` is an
    error of reading at the value, and a refusal of `to` is an error of writing,
    with the path of the value.
-5. **A default is made by `from` from the default of the basic type,** as
-   `from(0)` for a `Nat`, and its refusal is reported where the argument is
-   left out. The dates and times have no default, which the work on defaults
-   may change.
+5. **A default is made by `from` from the literal of the basic type's
+   default,** as the literal `0` for a `Nat`, and its refusal is reported
+   where the argument is left out. The dates and times have no default,
+   which the work on defaults may change.
 6. **A constructor sees the adopted type.** An adopted constructor that has a
    `Date` field gets the adopted type in its arguments, since a field has the
    Rust type that it would have in the generated `struct`.
@@ -91,13 +98,60 @@ pub fn date_to(date: &jiff::civil::Date) -> Result<constructo_runtime::temporal:
 - **A name that is not a basic type is an error,** with a message that lists
   them. `Bool` and `Option` remain Rust's own, and are not basic types.
 
+## Why `Literal` has a marker type
+
+`Literal<K>` is one generic type, and `K` is one of eight marker types in
+`literal::kind`, one for each basic type, as `kind::Nat` and `kind::Date`. A
+marker has no values: it is an enum with no variants, used only as a type
+argument. The marker's trait, `Kind`, gives what differs between the types:
+the name, how the text is checked, and the narrow Rust type that `value()`
+gives, which is a `u64` for `kind::Nat` and a `temporal::Date` for
+`kind::Date`. So the code is written once, and the eight types are still
+distinct.
+
+- **Rust checks the type when the program is compiled.** A `to` that is
+  declared to give a `Literal<kind::Float>` cannot give a
+  `Literal<kind::String>`. This is what the spec already expects of the
+  functions of an adoption, whose types Rust checks.
+- **The markers are in a module of their own,** so that `kind::Date` and
+  `kind::String` do not clash with `temporal::Date` or Rust's `String`.
+
+The other options were these.
+
+- **One `Literal`, without a marker,** whose type is checked when the program
+  runs. A `to` that gave a literal of the wrong type would compile, and fail
+  only when it wrote a value.
+- **A struct for each basic type,** as `NatLiteral` and `FloatLiteral`. The
+  types are as distinct, but the eight would each repeat the same methods.
+
+## Marker types in Constructo itself
+
+Constructo needs no marker types of its own. It has phantom type parameters
+already
+([decision 3](../../decisions/0003-underscore-prefixed-type-parameters-may-be-unused/)),
+as `enum Id<_Of> = Id(Nat)`, and the argument can be any type, such as
+`Id<Order>`, so no empty type is needed to stand for one. But a phantom
+distinguishes nothing in the data: `Id(5)` fits `Id<Order>` and
+`Id<Customer>` alike, since the parameter leaves no trace in the value. The
+generated Rust drops the parameter too
+([decision 49](../../decisions/0049-how-the-modules-and-names-in-rust-are-chosen.md)),
+so both are the same `Id`.
+
+The way to keep two kinds of identifier apart is two constructors, as
+`enum OrderId = OrderId(Nat)` and `enum CustomerId = CustomerId(Nat)`. The tag
+is in the data, so the checker finds a mix-up in the data itself, and the
+difference survives into every language and into JSON. If a program is ever
+found to want `Id<Order>` as a distinct Rust type, the place to change is
+decision 49, which could keep the parameter as a `PhantomData` for a type of
+one constructor, where it costs little.
+
 ## Open questions
 
-- **Whether `to` gives text alone under `via = "text"`,** or may give the
-  value of the type in between instead, which would spare a program writing
-  Constructo's syntax.
-- **How strict the text from `to` is.** An `Int` is written with a sign, as
-  `+5`. Whether `to` must give the sign, or the codec adds it, needs deciding.
+- **How strict `Literal::from_text` is.** As written, it takes the text of a
+  literal of exactly its type, so `from_text("5")` is refused for an `Int`,
+  which is written `+5`, and a program widens a `Nat` with `.into()`. It could
+  instead accept any text that the reader would accept where the type is
+  expected, and write it in the type's own form.
 - **What the generated code does with the impls of the type that is replaced,**
   such as those for `u64` when `Nat` is adopted: keep them, since they are
   harmless and may be used directly, or leave them out.
