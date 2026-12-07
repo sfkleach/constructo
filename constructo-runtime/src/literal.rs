@@ -4,7 +4,8 @@
 //! A literal holds the whole of the value, as its text, and not only what fits a Rust type: a `Nat` of any size, and a
 //! `Float` with its exact decimal digits. So a program that holds a value in a type of its own, such as an exact
 //! decimal or a big integer, can be given the text, and can give one back, without anything being lost on the way.
-//! The narrow Rust value is there too, as [`Literal::value`], where it fits.
+//! The narrow Rust value is there too, as [`Literal::value`], where it fits. A date or a time is written in its
+//! canonical form, since its value is the whole of it, as the codec writes the type when it is not adopted.
 //!
 //! A literal can only be made valid. Those that are read are checked by the reader, and those that a program makes are
 //! checked by [`Literal::from_text`], by the same rules, or made from a Rust value that is always valid, as by
@@ -39,10 +40,20 @@ pub mod kind {
         fn value(kind: &ValueKind) -> Option<Self::Value<'_>>;
         #[doc(hidden)]
         fn parse(text: &str) -> Option<ValueKind>;
+        /// The default of the type, as an argument that is left out has it, or `None` if it has none.
+        #[doc(hidden)]
+        fn default() -> Option<ValueKind>;
         /// A literal of a narrower type, which was read where this type is expected, rewritten as a literal of this
         /// type with the same value, so that it reads back as this type.
         #[doc(hidden)]
         fn widen(kind: ValueKind) -> ValueKind {
+            kind
+        }
+        /// The literal as it is written: as it is, for a number or a string, whose text may hold more than its narrow
+        /// value, such as the scale of `1.50`, or in the canonical form for a date or a time, whose value is the whole
+        /// of it, as the codec writes the type when it is not adopted.
+        #[doc(hidden)]
+        fn written(kind: ValueKind) -> ValueKind {
             kind
         }
     }
@@ -132,6 +143,10 @@ pub mod kind {
         fn parse(text: &str) -> Option<ValueKind> {
             widening_number::<Self>(text)
         }
+
+        fn default() -> Option<ValueKind> {
+            Some(ValueKind::Nat("0".to_string()))
+        }
     }
 
     impl Kind for Int {
@@ -152,6 +167,10 @@ pub mod kind {
 
         fn parse(text: &str) -> Option<ValueKind> {
             widening_number::<Self>(text)
+        }
+
+        fn default() -> Option<ValueKind> {
+            Some(ValueKind::Int("+0".to_string()))
         }
 
         fn widen(kind: ValueKind) -> ValueKind {
@@ -185,6 +204,10 @@ pub mod kind {
             widening_number::<Self>(text)
         }
 
+        fn default() -> Option<ValueKind> {
+            Some(ValueKind::Float("0.0".to_string()))
+        }
+
         fn widen(kind: ValueKind) -> ValueKind {
             match kind {
                 ValueKind::Nat(text) | ValueKind::Int(text) => ValueKind::Float(format!("{}.0", text)),
@@ -212,10 +235,14 @@ pub mod kind {
         fn parse(text: &str) -> Option<ValueKind> {
             Some(ValueKind::Str(text.to_string()))
         }
+
+        fn default() -> Option<ValueKind> {
+            Some(ValueKind::Str(std::string::String::new()))
+        }
     }
 
     macro_rules! temporal_kind {
-        ($name:ident) => {
+        ($name:ident, $default:expr) => {
             impl Kind for $name {
                 const NAME: &'static str = stringify!($name);
                 type Value<'v> = temporal::$name;
@@ -234,14 +261,33 @@ pub mod kind {
                 fn parse(text: &str) -> Option<ValueKind> {
                     ValueKind::literal(Self::NAME, text.to_string())?.ok()
                 }
+
+                fn written(kind: ValueKind) -> ValueKind {
+                    match kind {
+                        ValueKind::$name { value, .. } => ValueKind::$name {
+                            text: value.to_string(),
+                            value,
+                        },
+                        kind => kind,
+                    }
+                }
+
+                fn default() -> Option<ValueKind> {
+                    let value: Option<temporal::$name> = $default;
+                    value.map(|value| ValueKind::$name {
+                        text: value.to_string(),
+                        value,
+                    })
+                }
             }
         };
     }
 
-    temporal_kind!(Date);
-    temporal_kind!(TimeOfDay);
-    temporal_kind!(DateTime);
-    temporal_kind!(OffsetDateTime);
+    // A time of day has midnight as its default. No date is a better default than any other.
+    temporal_kind!(Date, None);
+    temporal_kind!(TimeOfDay, Some(temporal::TimeOfDay::MIDNIGHT));
+    temporal_kind!(DateTime, None);
+    temporal_kind!(OffsetDateTime, None);
 }
 
 use kind::Kind;
@@ -340,15 +386,24 @@ impl<'a, K: Kind> Literal<'a, K> {
         K::value(&self.kind)
     }
 
+    /// The literal of the default of the type, which an argument that is left out has: `0` for a `Nat`, `+0` for an
+    /// `Int`, `0.0` for a `Float`, the empty string, and midnight for a `TimeOfDay`. `None` for `Date`, `DateTime` and
+    /// `OffsetDateTime`, which have no default.
+    pub fn default_value() -> Option<Literal<'static, K>> {
+        K::default().map(|kind| Literal::of(Cow::Owned(kind)))
+    }
+
     /// The literal with its own copy of the text, which no longer borrows from what was read.
     pub fn into_owned(self) -> Literal<'static, K> {
         Literal::of(Cow::Owned(self.kind.into_owned()))
     }
 
     /// The value to write. A number read where a wider type is expected is written as a literal of the wider type, as
-    /// `+5` for an `Int`, so that it reads back as that type.
+    /// `+5` for an `Int`, so that it reads back as that type. A number or a string is written with its text, which may
+    /// hold more than its narrow value, and a date or a time in its canonical form, as `2026-12-03T14:30:00Z`, as the
+    /// codec writes it when it is not adopted.
     pub fn into_value(self) -> Value {
-        let kind = K::widen(self.kind.into_owned());
+        let kind = K::written(K::widen(self.kind.into_owned()));
         Value {
             pos: crate::diagnostics::Pos { line: 1, col: 1 },
             kind,
@@ -477,12 +532,16 @@ mod tests {
     }
 
     #[test]
-    fn dates_keep_their_text_and_give_their_value() {
+    fn dates_keep_their_text_give_their_value_and_are_written_canonically() {
         let date = Literal::<kind::Date>::from_text("2026-12-03").unwrap();
         assert_eq!(date.value().map(|d| d.day()), Some(3));
         let at = Literal::<kind::OffsetDateTime>::from_text("2026-12-03t14:30z").unwrap();
         assert_eq!(at.text(), "2026-12-03t14:30z");
-        assert_eq!(written(at), r#"OffsetDateTime@"2026-12-03t14:30z""#);
+        assert_eq!(written(at), r#"OffsetDateTime@"2026-12-03T14:30:00Z""#);
+        assert_eq!(
+            written(Literal::<kind::TimeOfDay>::from_text("07:00").unwrap()),
+            r#"TimeOfDay@"07:00:00""#
+        );
         let made = Literal::<kind::TimeOfDay>::new("14:30".parse().unwrap());
         assert_eq!(written(made), r#"TimeOfDay@"14:30:00""#);
     }
@@ -518,6 +577,19 @@ mod tests {
         let float = Literal::<kind::Float>::read(&values[1], true).unwrap();
         let again = Literal::<kind::Float>::from_text(float.text()).unwrap();
         assert_eq!(written(again), "-5.0");
+    }
+
+    #[test]
+    fn the_default_literals_are_those_of_an_omitted_argument() {
+        assert_eq!(written(Literal::<kind::Nat>::default_value().unwrap()), "0");
+        assert_eq!(written(Literal::<kind::Int>::default_value().unwrap()), "+0");
+        assert_eq!(written(Literal::<kind::Float>::default_value().unwrap()), "0.0");
+        assert_eq!(written(Literal::<kind::String>::default_value().unwrap()), r#""""#);
+        let midnight = Literal::<kind::TimeOfDay>::default_value().unwrap();
+        assert_eq!(midnight.value(), Some(temporal::TimeOfDay::MIDNIGHT));
+        assert!(Literal::<kind::Date>::default_value().is_none());
+        assert!(Literal::<kind::DateTime>::default_value().is_none());
+        assert!(Literal::<kind::OffsetDateTime>::default_value().is_none());
     }
 
     #[test]

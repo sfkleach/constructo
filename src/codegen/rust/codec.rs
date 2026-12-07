@@ -11,7 +11,7 @@
 //! the bound of the impl, which is `ReadValue<T>`, where the part is something else, such as a `Vec<T>`.
 
 use super::super::model::{Body, Const, Enum, FullName, Model, TypeRef};
-use super::adopt::Adoption;
+use super::adopt::{Adoption, BASIC_TYPES};
 use super::names::{is_rusts_own, Fields};
 use super::{generic_list, Writer};
 use crate::ast::{TaggedBody, Value, ValueKind};
@@ -25,6 +25,7 @@ const ERROR: &str = "::constructo_runtime::codec::Error";
 const NO_DEFAULT: &str = "::constructo_runtime::codec::NoDefault";
 const RESULT: &str = "::std::result::Result";
 const OPTION: &str = "::std::option::Option";
+const LITERAL: &str = "::constructo_runtime::literal::Literal";
 
 /// The part of the codec that is the same in every file.
 const FIXED: &str = include_str!("codec.rs.in");
@@ -148,12 +149,18 @@ impl Target {
 
 /// The errors for the consts whose values Rust cannot hold, such as a `Nat` that does not fit a `u64`, which are at
 /// their declarations. They are found when the code is generated, so that they are not left to fail on the first read.
-pub(super) fn const_errors(model: &Model, index: &HashMap<FullName, usize>) -> Vec<Diagnostic> {
+/// A number of a basic type that is adopted is not checked: the adopted type may hold it, and its function decides.
+pub(super) fn const_errors(
+    model: &Model,
+    index: &HashMap<FullName, usize>,
+    adopted: &HashMap<String, &Adoption>,
+) -> Vec<Diagnostic> {
+    let fits = Fits { model, index, adopted };
     model
         .consts
         .iter()
         .filter_map(|constant| {
-            let why = fits(model, index, &constant.value, &constant.ty).err()?;
+            let why = fits.fits(&constant.value, &constant.ty).err()?;
             let message = format!("Rust cannot hold the value of the const {}: {}", constant.name, why);
             Some(Diagnostic::new(
                 &model.files[constant.at.file],
@@ -164,77 +171,88 @@ pub(super) fn const_errors(model: &Model, index: &HashMap<FullName, usize>) -> V
         .collect()
 }
 
-/// Whether the value, which `check` has accepted as the type, has numbers that Rust can hold. A reference to a const
-/// is not followed, since that const is checked itself, and a part whose type is a parameter is not known here.
-fn fits(model: &Model, index: &HashMap<FullName, usize>, value: &Value, ty: &TypeRef) -> Result<(), String> {
-    let number = |text: &str, what: &str, ok: bool| {
-        if ok {
-            Ok(())
-        } else {
-            Err(format!("The number {} does not fit {}", text, what))
-        }
-    };
-    match (ty, &value.kind) {
-        (TypeRef::Nat, ValueKind::Nat(text)) => number(text, "Nat", text.parse::<u64>().is_ok()),
-        (TypeRef::Int, ValueKind::Nat(text) | ValueKind::Int(text)) => number(text, "Int", text.parse::<i64>().is_ok()),
-        (TypeRef::Float, ValueKind::Nat(text) | ValueKind::Int(text) | ValueKind::Float(text)) => {
-            number(text, "Float", text.parse::<f64>().is_ok_and(f64::is_finite))
-        }
-        (TypeRef::Array(element), ValueKind::Array(items)) => {
-            items.iter().try_for_each(|item| fits(model, index, item, element))
-        }
-        (TypeRef::Record(at, args), ValueKind::Record(members)) => {
-            let record = &model.records[*at];
-            members
-                .iter()
-                .try_for_each(|member| match record.fields.iter().find(|f| f.name == member.name) {
-                    Some(field) => fits(
-                        model,
-                        index,
-                        &member.value,
-                        &substitute(&field.ty, &record.params, args),
-                    ),
-                    None => Ok(()),
-                })
-        }
-        (TypeRef::Enum(name, args), ValueKind::Tagged { name: written, body }) => {
-            let Some(&at) = index.get(name) else {
-                return Ok(());
-            };
-            let decl = &model.enums[at];
-            let Some(constructor) = decl.constructors.iter().find(|c| c.name.to_string() == *written) else {
-                return Ok(());
-            };
-            let params: Vec<String> = decl.params.iter().map(|p| p.name.clone()).collect();
-            let ty = |t: &TypeRef| substitute(t, &params, args);
-            match (&constructor.body, body) {
-                (Body::Record(fields), Some(TaggedBody::Record(members))) => {
-                    members
-                        .iter()
-                        .try_for_each(|member| match fields.iter().find(|f| f.name == member.name) {
-                            Some(field) => fits(model, index, &member.value, &ty(&field.ty)),
-                            None => Ok(()),
-                        })
-                }
-                (Body::Tuple(parameters), Some(TaggedBody::Tuple(arguments))) => {
-                    arguments.iter().enumerate().try_for_each(|(position, argument)| {
-                        let parameter = match &argument.name {
-                            Some(name) => parameters.iter().find(|p| p.name.as_deref() == Some(name)),
-                            None => parameters.get(position),
-                        };
-                        match parameter {
-                            Some(parameter) => fits(model, index, &argument.value, &ty(&parameter.ty)),
-                            None => Ok(()),
-                        }
-                    })
-                }
-                (Body::Array(element), Some(TaggedBody::Array(items))) => {
-                    items.iter().try_for_each(|item| fits(model, index, item, &ty(element)))
-                }
-                _ => Ok(()),
+struct Fits<'a> {
+    model: &'a Model,
+    index: &'a HashMap<FullName, usize>,
+    /// The basic types that are adopted, by their names.
+    adopted: &'a HashMap<String, &'a Adoption>,
+}
+
+impl Fits<'_> {
+    /// Whether the value, which `check` has accepted as the type, has numbers that Rust can hold. A reference to a const
+    /// is not followed, since that const is checked itself, and a part whose type is a parameter is not known here.
+    fn fits(&self, value: &Value, ty: &TypeRef) -> Result<(), String> {
+        let (model, index) = (self.model, self.index);
+        let adopted = |name: &str| self.adopted.contains_key(name);
+        let number = |text: &str, what: &str, ok: bool| {
+            if ok {
+                Ok(())
+            } else {
+                Err(format!("The number {} does not fit {}", text, what))
             }
+        };
+        match (ty, &value.kind) {
+            (TypeRef::Nat | TypeRef::Int | TypeRef::Float, _) if adopted(super::basic_name(ty).unwrap_or_default()) => {
+                Ok(())
+            }
+            (TypeRef::Nat, ValueKind::Nat(text)) => number(text, "Nat", text.parse::<u64>().is_ok()),
+            (TypeRef::Int, ValueKind::Nat(text) | ValueKind::Int(text)) => {
+                number(text, "Int", text.parse::<i64>().is_ok())
+            }
+            (TypeRef::Float, ValueKind::Nat(text) | ValueKind::Int(text) | ValueKind::Float(text)) => {
+                number(text, "Float", text.parse::<f64>().is_ok_and(f64::is_finite))
+            }
+            (TypeRef::Array(element), ValueKind::Array(items)) => {
+                items.iter().try_for_each(|item| self.fits(item, element))
+            }
+            (TypeRef::Record(at, args), ValueKind::Record(members)) => {
+                let record = &model.records[*at];
+                members
+                    .iter()
+                    .try_for_each(|member| match record.fields.iter().find(|f| f.name == member.name) {
+                        Some(field) => self.fits(&member.value, &substitute(&field.ty, &record.params, args)),
+                        None => Ok(()),
+                    })
+            }
+            (TypeRef::Enum(name, args), ValueKind::Tagged { name: written, body }) => {
+                let Some(&at) = index.get(name) else {
+                    return Ok(());
+                };
+                let decl = &model.enums[at];
+                let Some(constructor) = decl.constructors.iter().find(|c| c.name.to_string() == *written) else {
+                    return Ok(());
+                };
+                let params: Vec<String> = decl.params.iter().map(|p| p.name.clone()).collect();
+                let ty = |t: &TypeRef| substitute(t, &params, args);
+                match (&constructor.body, body) {
+                    (Body::Record(fields), Some(TaggedBody::Record(members))) => {
+                        members
+                            .iter()
+                            .try_for_each(|member| match fields.iter().find(|f| f.name == member.name) {
+                                Some(field) => self.fits(&member.value, &ty(&field.ty)),
+                                None => Ok(()),
+                            })
+                    }
+                    (Body::Tuple(parameters), Some(TaggedBody::Tuple(arguments))) => {
+                        arguments.iter().enumerate().try_for_each(|(position, argument)| {
+                            let parameter = match &argument.name {
+                                Some(name) => parameters.iter().find(|p| p.name.as_deref() == Some(name)),
+                                None => parameters.get(position),
+                            };
+                            match parameter {
+                                Some(parameter) => self.fits(&argument.value, &ty(&parameter.ty)),
+                                None => Ok(()),
+                            }
+                        })
+                    }
+                    (Body::Array(element), Some(TaggedBody::Array(items))) => {
+                        items.iter().try_for_each(|item| self.fits(item, &ty(element)))
+                    }
+                    _ => Ok(()),
+                }
+            }
+            _ => Ok(()),
         }
-        _ => Ok(()),
     }
 }
 
@@ -290,7 +308,78 @@ impl<'w> Writer<'w> {
                 self.enum_impls(at, decl, &mut lines);
             }
         }
+        // In the order of the basic types, so that the file does not depend on the order of the file of adoptions.
+        for (name, _) in BASIC_TYPES {
+            if let Some(adoption) = self.adopted_basics.get(name) {
+                self.basic_impls(name, adoption, &mut lines);
+            }
+        }
         lines
+    }
+
+    /// The impls for a type that adopts a basic type, whose functions meet the codec at a `Literal` of the basic type.
+    /// The literal that is read borrows from the value, and the default is made by the function from the literal of the
+    /// basic type's default, so that its refusal is reported where the argument is left out.
+    fn basic_impls(&self, name: &str, adoption: &Adoption, lines: &mut Vec<String>) {
+        let ty = &adoption.ty.path;
+        let (from, to) = (&adoption.from.path, &adoption.to.path);
+        let literal = format!("{}<::constructo_runtime::literal::kind::{}>", LITERAL, name);
+        lines.push(String::new());
+        lines.push(format!("impl self::ReadValue<{}> for self::Codec {{", ty));
+        lines.push(format!(
+            "    fn read_value(&self, value: &{}, depth: u32) -> {}<{}, {}> {{",
+            VALUE, RESULT, ty, ERROR
+        ));
+        lines.push("        self.read_with(value, depth, |value, _| {".to_string());
+        lines.push(format!(
+            "            let literal = {}::read(value, self.widening)?;",
+            literal.replacen('<', "::<", 1)
+        ));
+        lines.push(format!("            self.adopted(value, {}(&literal))", from));
+        lines.push("        })".to_string());
+        lines.push("    }".to_string());
+        lines.push("}".to_string());
+        lines.push(String::new());
+        lines.push(format!("impl self::WriteValue<{}> for self::Codec {{", ty));
+        lines.push(format!(
+            "    fn write_value(&self, value: &{}, depth: u32) -> {}<{}, {}> {{",
+            ty, RESULT, VALUE, ERROR
+        ));
+        lines.push("        self.enter_write(depth)?;".to_string());
+        lines.push(format!(
+            "        let literal: {} = {}(value).map_err({}::new)?;",
+            literal.replacen('<', "<'static, ", 1),
+            to,
+            ERROR
+        ));
+        lines.push(format!("        {}::Ok(literal.into_value())", RESULT));
+        lines.push("    }".to_string());
+        lines.push("}".to_string());
+        lines.push(String::new());
+        lines.push(format!("impl self::DefaultValue<{}> for self::Codec {{", ty));
+        lines.push(format!(
+            "    fn default_value(&self, budget: &mut usize) -> {}<{}, {}> {{",
+            RESULT, ty, NO_DEFAULT
+        ));
+        lines.push(format!("        {}::spend(budget)?;", RT));
+        lines.push(format!(
+            "        match {}::default_value() {{",
+            literal.replacen('<', "::<", 1)
+        ));
+        lines.push(format!(
+            "            {}::Some(literal) => {}(&literal).map_err({}::Refused),",
+            OPTION, from, NO_DEFAULT
+        ));
+        lines.push(format!(
+            "            {}::None => {}::Err({}::None(::std::string::String::from({}))),",
+            OPTION,
+            RESULT,
+            NO_DEFAULT,
+            quoted(name)
+        ));
+        lines.push("        }".to_string());
+        lines.push("    }".to_string());
+        lines.push("}".to_string());
     }
 
     /// The impls for the types of a project, in its module: its enums, and the records that it uses.

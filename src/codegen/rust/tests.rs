@@ -1002,3 +1002,100 @@ fn an_adopted_generic_constructor_keeps_the_parameters_of_its_struct_and_its_wri
     // The constructor that would be renamed for its enum has no `struct`, so it is no warning.
     assert_eq!(warnings(&generated), Vec::<String>::new());
 }
+
+/// A table of the file of adoptions, for a basic type, whose Rust type is given.
+fn adopt_basic(name: &str, ty: &str) -> String {
+    format!("[rust.basic.{name}]\ntype = \"{ty}\"\nfrom = \"crate::{name}_from\"\nto = \"crate::{name}_to\"\n")
+}
+
+#[test]
+fn an_adopted_basic_type_is_its_adopted_type_in_every_use() {
+    let generated = adopted(
+        "enum Task = Task(count: Nat, due: Date, maybe: Date?, all: [Date], size: Float);",
+        &[adopt_basic("Nat", "u32"), adopt_basic("Date", "jiff::civil::Date")].concat(),
+    )
+    .unwrap();
+    assert_lines(
+        &generated,
+        &[
+            "pub struct Task {",
+            "    pub count: ::std::primitive::u32,",
+            "    pub due: ::jiff::civil::Date,",
+            "    pub maybe: ::std::option::Option<::jiff::civil::Date>,",
+            "    pub all: ::std::vec::Vec<::jiff::civil::Date>,",
+            "    pub size: ::std::primitive::f64,",
+        ],
+    );
+}
+
+#[test]
+fn an_adopted_basic_type_is_read_written_and_defaulted_through_a_literal() {
+    let generated = adopted(
+        "enum Task = Task(due: Date);",
+        &adopt_basic("Date", "jiff::civil::Date"),
+    )
+    .unwrap();
+    assert_lines(
+        &generated,
+        &[
+            "impl self::ReadValue<::jiff::civil::Date> for self::Codec {",
+            "        self.read_with(value, depth, |value, _| {",
+            concat!(
+                "            let literal = ::constructo_runtime::literal::Literal::<",
+                "::constructo_runtime::literal::kind::Date>::read(value, self.widening)?;"
+            ),
+            "            self.adopted(value, crate::Date_from(&literal))",
+            "impl self::WriteValue<::jiff::civil::Date> for self::Codec {",
+            concat!(
+                "        let literal: ::constructo_runtime::literal::Literal<'static, ",
+                "::constructo_runtime::literal::kind::Date> = ",
+                "crate::Date_to(value).map_err(::constructo_runtime::codec::Error::new)?;"
+            ),
+            "        ::std::result::Result::Ok(literal.into_value())",
+            "impl self::DefaultValue<::jiff::civil::Date> for self::Codec {",
+            concat!(
+                "        match ::constructo_runtime::literal::Literal::<",
+                "::constructo_runtime::literal::kind::Date>::default_value() {"
+            ),
+            concat!(
+                "            ::std::option::Option::Some(literal) => ",
+                "crate::Date_from(&literal).map_err(::constructo_runtime::codec::NoDefault::Refused),"
+            ),
+            concat!(
+                "            ::std::option::Option::None => ::std::result::Result::Err(",
+                "::constructo_runtime::codec::NoDefault::None(::std::string::String::from(\"Date\"))),"
+            ),
+        ],
+    );
+    // The impls of the type that is replaced are kept: they are fixed text, and unused.
+    assert!(generated
+        .text
+        .contains("impl self::ReadValue<::constructo_runtime::temporal::Date> for self::Codec {"));
+}
+
+#[test]
+fn the_impls_of_adopted_basic_types_are_in_the_order_of_the_basic_types() {
+    let file = [adopt_basic("Date", "crate::D"), adopt_basic("Nat", "u32")].concat();
+    let text = adopted("enum T = T(Nat, Date);", &file).unwrap().text;
+    let nat = text.find("impl self::ReadValue<::std::primitive::u32>").unwrap();
+    let date = text.find("impl self::ReadValue<crate::D>").unwrap();
+    assert!(nat < date);
+}
+
+#[test]
+fn a_const_of_an_adopted_basic_type_is_not_checked_against_the_narrow_type() {
+    let types = "enum Big = Big(Nat, Int); const huge = Big(99999999999999999999999, 99999999999999999999999);";
+    let errors = adopted(types, &adopt_basic("Nat", "crate::BigNat")).unwrap_err();
+    assert_eq!(
+        errors,
+        [
+            "ERROR: Rust cannot hold the value of the const huge: The number 99999999999999999999999 does not fit Int \
+          (app.types, line 1, col 33)"
+        ]
+    );
+    assert!(adopted(
+        types,
+        &[adopt_basic("Nat", "crate::BigNat"), adopt_basic("Int", "crate::BigInt")].concat()
+    )
+    .is_ok());
+}
