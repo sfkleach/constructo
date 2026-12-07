@@ -680,14 +680,13 @@ impl self::WriteValue<::constructo_runtime::temporal::TimeOfDay> for self::Codec
     }
 }
 
-// No value of the type is a better default than any other. The impl is there because the codec asks for it of every
-// type, such as the `T` of an `Option<T>`.
 impl self::DefaultValue<::constructo_runtime::temporal::TimeOfDay> for self::Codec {
     fn default_value(
         &self,
-        _budget: &mut usize,
+        budget: &mut usize,
     ) -> ::std::result::Result<::constructo_runtime::temporal::TimeOfDay, ::constructo_runtime::codec::NoDefault> {
-        ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("TimeOfDay")))
+        ::constructo_runtime::codec::spend(budget)?;
+        ::std::result::Result::Ok(::constructo_runtime::temporal::TimeOfDay::MIDNIGHT)
     }
 }
 

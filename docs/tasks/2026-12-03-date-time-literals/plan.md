@@ -28,11 +28,13 @@ belongs to a later step, the arm reports an error rather than panicking.
    string, so the framer should need no change.
 3. **Types.** Make the four names basic types, reserved as `Nat` is
    (`validate`, `resolve`, `project`), check values and consts against them,
-   and report `Type Date has no default value`.
+   and report `Type Date has no default value`. A `TimeOfDay` has midnight as
+   its default.
 4. **Convert.** `json-exact`, `xml` and `json-typed`, in both directions, with
    round-trip tests.
-5. **Codegen.** Read and write the four types, whose `DefaultValue` impls only
-   give an error. Add cases to `tests/codegen-harness/`.
+5. **Codegen.** Read and write the four types. The `DefaultValue` impl of
+   `TimeOfDay` gives midnight, and those of the other three only give an
+   error. Add cases to `tests/codegen-harness/`.
 6. **Query.** Literals, patterns and comparison first, then the parts, then the
    arithmetic and the differences. The query language has its own lexer and
    parser, so the literals have to be added there too.

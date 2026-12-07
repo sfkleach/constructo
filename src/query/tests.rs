@@ -504,6 +504,15 @@ fn typed_defaults_consts_and_positions() {
 }
 
 #[test]
+fn typed_an_omitted_time_of_day_is_midnight() {
+    let types = "enum Alarm = Alarm(label: String, at: TimeOfDay);";
+    assert_eq!(
+        typed_ok(types, "Alarm(\"wake\");", "#values.map(|a| a.at)"),
+        "TimeOfDay@\"00:00:00\";"
+    );
+}
+
+#[test]
 fn typed_names_are_resolved() {
     let input = "T(a: 1, b: Dot); T(a: 2, b: Circle { r: 1.0 });";
     assert_eq!(typed_ok(SHAPES, input, "#values.filter(|t| t.b == Dot).count()"), "1;");

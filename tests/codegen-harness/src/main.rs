@@ -717,6 +717,13 @@ impl Harness {
                 && matches!(&wrong, Err(e) if e.message() == "Expected Date but found TimeOfDay"),
             || format!("{:?} {:?}", omitted, wrong),
         );
+
+        let midnight = codec.read::<temporal::Alarm>("Alarm(label: \"wake\")");
+        self.expect(
+            "a time of day that is left out is midnight",
+            matches!(&midnight, Ok(a) if a.at == constructo_runtime::temporal::TimeOfDay::MIDNIGHT),
+            || format!("{:?}", midnight),
+        );
     }
 }
 

@@ -1068,7 +1068,8 @@ impl Checker<'_, '_> {
             *remaining -= 1;
             // The parts are pushed in reverse, so that they are taken in order.
             match &ty {
-                // No date or time is a better default than any other.
+                // A time of day has midnight as its default. No date is a better default than any other.
+                Ty::Temporal(TemporalType::TimeOfDay) => {}
                 Ty::Temporal(_) => return Err(NoDefault::Recursive(ty.clone())),
                 Ty::Record(fields) => {
                     stack.extend(fields.iter().rev().map(|(_, field)| Step::Visit(field.clone())));
@@ -1122,7 +1123,7 @@ fn is_deeper_than(ty: &Ty, levels: u32) -> bool {
 
 /// Why a type has no default value that can be used.
 enum NoDefault {
-    /// The type has no default: it is a date or time type, an enum without constructors, or it was met again while
+    /// The type has no default: it is a date type, an enum without constructors, or it was met again while
     /// working out its own default, so the expansion would never end.
     Recursive(Ty),
     /// The expansion has more nodes than the limit.
@@ -1312,13 +1313,19 @@ mod tests {
     }
 
     #[test]
-    fn a_date_or_time_type_has_no_default_value() {
-        for name in ["Date", "TimeOfDay", "DateTime", "OffsetDateTime"] {
+    fn a_date_type_has_no_default_value() {
+        for name in ["Date", "DateTime", "OffsetDateTime"] {
             let types = format!("enum E = E(x: {name}); enum F = F(x: {name}?);");
             let expected = vec![format!("1:1 Type {name} has no default value")];
             assert_eq!(errors(&types, "E()", true), expected);
             assert_eq!(errors(&types, "F()", true), Vec::<String>::new());
         }
+    }
+
+    #[test]
+    fn a_time_of_day_has_midnight_as_its_default_value() {
+        let types = "enum E = E(x: TimeOfDay);";
+        assert_eq!(errors(types, "E()", true), Vec::<String>::new());
     }
 
     #[test]
