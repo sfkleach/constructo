@@ -35,7 +35,8 @@ pub fn generate(model: &Model, defaults: &Defaults, adoptions: &Adoptions) -> Re
     let model = &model;
     let names = Names::new(model, &opaque);
     let mut errors = regular::irregular(model, &names.index, &opaque);
-    errors.extend(codec::const_errors(model, &names.index));
+    let adopted_basics: HashMap<String, &Adoption> = adoptions.basics.iter().map(|a| (a.name.clone(), a)).collect();
+    errors.extend(codec::const_errors(model, &names.index, &adopted_basics));
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -44,6 +45,7 @@ pub fn generate(model: &Model, defaults: &Defaults, adoptions: &Adoptions) -> Re
         names: &names,
         adopted_enums: adoptions.enums.iter().map(|a| (a.name.clone(), a)).collect(),
         adopted_constructors: adoptions.constructors.iter().map(|a| (a.name.clone(), a)).collect(),
+        adopted_basics,
     };
     let mut text = String::new();
     let root = &model.projects[model.root];
@@ -92,6 +94,18 @@ pub fn generate(model: &Model, defaults: &Defaults, adoptions: &Adoptions) -> Re
 /// version. It follows the version of `constructo`, so it changes with every release.
 const RUNTIME_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The name of a basic type, as the file of adoptions names it, or `None` for any other type.
+fn basic_name(ty: &TypeRef) -> Option<&'static str> {
+    match ty {
+        TypeRef::Nat => Some("Nat"),
+        TypeRef::Int => Some("Int"),
+        TypeRef::Float => Some("Float"),
+        TypeRef::String => Some("String"),
+        TypeRef::Temporal(temporal) => Some(temporal.name()),
+        _ => None,
+    }
+}
+
 /// Adds a line at the level of indentation, leaving an empty line empty.
 fn push_line(text: &mut String, line: &str, level: usize) {
     if !line.is_empty() {
@@ -107,6 +121,8 @@ struct Writer<'m> {
     /// The adoptions of enums and of constructors, by their full names.
     adopted_enums: HashMap<String, &'m Adoption>,
     adopted_constructors: HashMap<String, &'m Adoption>,
+    /// The adoptions of basic types, by their names, such as `Date`.
+    adopted_basics: HashMap<String, &'m Adoption>,
 }
 
 impl<'m> Writer<'m> {
@@ -336,6 +352,10 @@ impl<'m> Writer<'m> {
                     .map(|(arg, _)| self.ty(arg, from, rename)),
             )
         };
+        // An adopted basic type is the adopted type in every use, in every project of the run.
+        if let Some(adoption) = basic_name(ty).and_then(|name| self.adopted_basics.get(name)) {
+            return adoption.ty.path.clone();
+        }
         match ty {
             TypeRef::Temporal(temporal) => format!("::constructo_runtime::temporal::{}", temporal.name()),
             TypeRef::Nat => "::std::primitive::u64".to_string(),

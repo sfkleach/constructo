@@ -67,6 +67,13 @@ pub fn date_to(date: &jiff::civil::Date) -> Result<Literal<'static, kind::Date>,
      Rust checks that `to` gives a literal of the right type.
    - A literal that is read borrows its text from the value, so reading one
      copies nothing, and `value()` parses only when it is called.
+   - **A number or a string is written with its text, and a date or a time in
+     its canonical form.** The text of a number may hold more than its narrow
+     value, such as the scale of `1.50`, but the value of a date or a time is
+     the whole of it, so its canonical form loses nothing, and adopting a date
+     type does not change how files are written: `to` may give
+     `from_text("07:00")`, and it is written `07:00:00`, as the codec writes
+     a `TimeOfDay` that is not adopted.
    - There is no key `via`, which an earlier design had for choosing between
      the narrow type and the text. Every function gets both.
 3. **Widening is the codec's.** A `Nat` read where an `Int` is expected is a
