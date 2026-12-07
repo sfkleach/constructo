@@ -142,7 +142,7 @@ ERROR: The run has no constructor com.example.ids::Uid (adopt.toml, line 2, col 
 - a file that cannot be read: `ERROR: Cannot read FILE_PATH: REASON`;
 - a file that is not valid TOML, or a table or key that is not known, or one that is missing or not a string, in the
   words of the TOML reader, as for the configuration file: ``unclosed table, expected `]` ``,
-  ``unknown field `python`, expected `rust` ``, ``unknown field `type`, expected `constructor` or `enum` ``,
+  ``unknown field `python`, expected `rust` ``, ``unknown field `type`, expected one of `constructor`, `enum`, `basic` ``,
   ``unknown field `into`, expected one of `type`, `from`, `to` ``, ``missing field `to` ``, and
   ``invalid type: integer `1`, expected a string``;
 - a path that is not one: `The type of com.example.ids::Uuid is "foreign::Uuid<T>", which is not a Rust path, such as

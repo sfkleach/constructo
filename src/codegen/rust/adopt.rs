@@ -1,10 +1,11 @@
-//! The file of adoptions, which `--adopt` names: for each constructor or enum that a program adopts, the Rust type that
-//! holds its values in place of the one that would be generated, and the two functions that convert to and from it.
+//! The file of adoptions, which `--adopt` names: for each constructor, enum or basic type that a program adopts, the
+//! Rust type that holds its values in place of the one that would be generated, and the two functions that convert to
+//! and from it.
 //!
-//! The file is TOML. Its top-level table is the language, and `rust` is the only one. Under it, `constructor` and
-//! `enum` each have a table for each adopted name, which is the full name of a constructor or an enum of the run, with
-//! the keys `type`, `from` and `to`. Every problem with the file is an error, as in the settings file, so that a
-//! misspelt name is never taken for an adoption.
+//! The file is TOML. Its top-level table is the language, and `rust` is the only one. Under it, `constructor`, `enum`
+//! and `basic` each have a table for each adopted name, which is the full name of a constructor or an enum of the run,
+//! or the name of a basic type, such as `Date`, with the keys `type`, `from` and `to`. Every problem with the file is
+//! an error, as in the settings file, so that a misspelt name is never taken for an adoption.
 
 use super::super::model::{Body, FullName, Model};
 use super::super::recursion::Opaque;
@@ -21,9 +22,39 @@ pub struct Adoptions {
     pub file: String,
     pub constructors: Vec<Adoption>,
     pub enums: Vec<Adoption>,
+    /// The basic types that are adopted, each for every use of it in the run.
+    pub basics: Vec<Adoption>,
 }
 
-/// The adoption of one constructor or enum.
+/// The basic types, which are the types of the literals, with the Rust type that the codec holds each in, and so has
+/// the impls of, when it is not adopted.
+pub const BASIC_TYPES: [(&str, &str); 8] = [
+    ("Nat", "::std::primitive::u64"),
+    ("Int", "::std::primitive::i64"),
+    ("Float", "::std::primitive::f64"),
+    ("String", "::std::string::String"),
+    ("Date", "::constructo_runtime::temporal::Date"),
+    ("TimeOfDay", "::constructo_runtime::temporal::TimeOfDay"),
+    ("DateTime", "::constructo_runtime::temporal::DateTime"),
+    ("OffsetDateTime", "::constructo_runtime::temporal::OffsetDateTime"),
+];
+
+/// The other Rust types that the codec has the impls of, whatever is adopted, with what each holds. The generic ones
+/// are named without their arguments, as an adopted type is.
+const OTHER_TYPES_WITH_IMPLS: [(&str, &str); 4] = [
+    ("::std::primitive::bool", "Bool"),
+    ("::std::option::Option", "Option"),
+    ("::std::vec::Vec", "arrays"),
+    ("::std::boxed::Box", "the boxes of recursive types"),
+];
+
+/// The primitive types of Rust, which an adopted type may name bare, as `u32`.
+const PRIMITIVES: [&str; 17] = [
+    "bool", "char", "str", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128",
+    "usize",
+];
+
+/// The adoption of one constructor, enum or basic type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Adoption {
     /// The full name of the constructor or enum, as the file writes it.
@@ -62,6 +93,8 @@ struct Language {
     constructor: BTreeMap<String, Spanned<Entry>>,
     #[serde(default, rename = "enum")]
     enums: BTreeMap<String, Spanned<Entry>>,
+    #[serde(default)]
+    basic: BTreeMap<String, Spanned<Entry>>,
 }
 
 #[derive(Deserialize)]
@@ -99,8 +132,14 @@ impl Adoptions {
                         .map(|path| RustPath { path, at: pos })
                         .map_err(|why| Diagnostic::new(name, pos, format!("The {} of {} {}", what, adopted, why)))
                 };
+                let ty = {
+                    let pos = at(entry.ty.span().start);
+                    rust_type(entry.ty.get_ref())
+                        .map(|path| RustPath { path, at: pos })
+                        .map_err(|why| Diagnostic::new(name, pos, format!("The type of {} {}", adopted, why)))?
+                };
                 let adoption = Adoption {
-                    ty: path("type", entry.ty)?,
+                    ty,
                     from: path("function from", entry.from)?,
                     to: path("function to", entry.to)?,
                     name: adopted,
@@ -116,17 +155,19 @@ impl Adoptions {
             file: name.to_string(),
             constructors: adoptions(rust.constructor)?,
             enums: adoptions(rust.enums)?,
+            basics: adoptions(rust.basic)?,
         })
     }
 
     /// Whether the file adopts nothing.
     pub fn is_empty(&self) -> bool {
-        self.constructors.is_empty() && self.enums.is_empty()
+        self.constructors.is_empty() && self.enums.is_empty() && self.basics.is_empty()
     }
 
-    /// The errors of the adoptions against the run: a name that it does not have, a constructor with no arguments
-    /// adopted on its own, an enum and one of its constructors both adopted, the prelude's `Bool` and `Option`, which
-    /// are Rust's own, and two adoptions that would give one Rust type two impls.
+    /// The errors of the adoptions against the run: a name that it does not have, a basic type that is not one, a
+    /// constructor with no arguments adopted on its own, an enum and one of its constructors both adopted, the
+    /// prelude's `Bool` and `Option`, which are Rust's own, and an adoption that would give a Rust type a second impl
+    /// of the codec: two adoptions as one type, or one as a type that the codec has the impls of already.
     pub fn check(&self, model: &Model) -> Vec<Diagnostic> {
         let mut errors = Vec::new();
         let error = |at: Pos, message: String| Diagnostic::new(&self.file, at, message);
@@ -149,7 +190,7 @@ impl Adoptions {
             .collect();
         let rusts_own = |name: &FullName| name.project == PRELUDE_PROJECT && ["Bool", "Option"].contains(&&*name.local);
         // The adoptions that give a Rust type the impls of the codec, by their type.
-        let mut impls: HashMap<&str, &Adoption> = HashMap::new();
+        let mut impls: HashMap<String, &Adoption> = HashMap::new();
         let mut give_impls: Vec<&Adoption> = Vec::new();
         for adoption in &self.enums {
             let Some(&at) = enums.get(&adoption.name) else {
@@ -225,10 +266,47 @@ impl Adoptions {
                 give_impls.push(adoption);
             }
         }
+        for adoption in &self.basics {
+            if !BASIC_TYPES.iter().any(|(basic, _)| *basic == adoption.name) {
+                let names: Vec<&str> = BASIC_TYPES.iter().map(|(basic, _)| *basic).collect();
+                errors.push(error(
+                    adoption.at,
+                    format!(
+                        "{} is not a basic type, which is one of {} and {}",
+                        adoption.name,
+                        names[..names.len() - 1].join(", "),
+                        names[names.len() - 1]
+                    ),
+                ));
+                continue;
+            }
+            give_impls.push(adoption);
+        }
         // The later of two in the file is the error, as for a duplicate anywhere else.
         give_impls.sort_by_key(|adoption| adoption.at);
         for adoption in give_impls {
-            match impls.get(adoption.ty.path.as_str()) {
+            // The type of a basic type that is adopted keeps its impls, which are fixed text in the generated code, so
+            // whether a type has them does not depend on what else is adopted.
+            let own = BASIC_TYPES
+                .iter()
+                .map(|(basic, rust)| (*rust, format!("the type of {}", basic)))
+                .chain(
+                    OTHER_TYPES_WITH_IMPLS
+                        .iter()
+                        .map(|(rust, what)| (*rust, format!("the type of {}", what))),
+                )
+                .find(|(rust, _)| *rust == same_type(&adoption.ty.path));
+            if let Some((_, what)) = own {
+                errors.push(error(
+                    adoption.ty.at,
+                    format!(
+                        "{} is adopted as {}, which has the impls of the codec already, as {}",
+                        adoption.name, adoption.ty.path, what
+                    ),
+                ));
+                continue;
+            }
+            match impls.get(same_type(&adoption.ty.path).as_str()) {
                 Some(first) => errors.push(error(
                     adoption.ty.at,
                     format!(
@@ -237,7 +315,7 @@ impl Adoptions {
                     ),
                 )),
                 None => {
-                    impls.insert(&adoption.ty.path, adoption);
+                    impls.insert(same_type(&adoption.ty.path), adoption);
                 }
             }
         }
@@ -268,6 +346,27 @@ impl Adoptions {
         }
         opaque
     }
+}
+
+/// The adopted type as it is written into the generated code, as for `rust_path`, except that a primitive type of Rust
+/// may be named bare, as `u32`, and is written in full, as `::std::primitive::u32`, which no crate can shadow.
+fn rust_type(text: &str) -> Result<String, String> {
+    if PRIMITIVES.contains(&text) {
+        Ok(format!("::std::primitive::{}", text))
+    } else {
+        rust_path(text)
+    }
+}
+
+/// The path of a type of the standard library, written through `std`, so that its paths through `core` and `alloc`,
+/// which `std` re-exports, compare as the same type.
+fn same_type(path: &str) -> String {
+    for prefix in ["::core::", "::alloc::"] {
+        if let Some(rest) = path.strip_prefix(prefix) {
+            return format!("::std::{}", rest);
+        }
+    }
+    path.to_string()
 }
 
 /// The path as it is written into the generated code, or why it is not a path that can be: it starts with `self::` or
@@ -536,5 +635,119 @@ to = "crate::y_to"
             assert!(error.contains("which is not a Rust path"), "{}: {}", bad, error);
             assert!(error.contains("(adopt.toml, line 3, col 8)"), "{}", error);
         }
+    }
+
+    #[test]
+    fn a_basic_type_is_adopted_by_its_name_and_a_primitive_may_be_named_bare() {
+        let file = [
+            table("basic", "Date", "jiff::civil::Date"),
+            table("basic", "Nat", "u32"),
+            table("basic", "Float", "rust_decimal::Decimal"),
+        ]
+        .concat();
+        let adoptions = parse(&file).unwrap();
+        assert!(!adoptions.is_empty());
+        let types: Vec<(&str, &str)> = adoptions
+            .basics
+            .iter()
+            .map(|a| (a.name.as_str(), a.ty.path.as_str()))
+            .collect();
+        assert_eq!(
+            types,
+            [
+                ("Date", "::jiff::civil::Date"),
+                ("Nat", "::std::primitive::u32"),
+                ("Float", "::rust_decimal::Decimal")
+            ]
+        );
+        assert_eq!(errors(TYPES, &file), Vec::<String>::new());
+        // A primitive is a type, and never a function.
+        let bare = parse(&UUID.replace("crate::adopt::uuid_from_string", "u32")).unwrap();
+        assert_eq!(bare.constructors[0].from.path, "::u32");
+    }
+
+    #[test]
+    fn a_name_that_is_not_a_basic_type_is_an_error() {
+        for name in ["Bool", "constructo.prelude::Option", "Shape", "nat"] {
+            assert_eq!(
+                errors(TYPES, &table("basic", name, "crate::X")),
+                [format!(
+                    "ERROR: {} is not a basic type, which is one of Nat, Int, Float, String, Date, TimeOfDay, \
+                     DateTime and OffsetDateTime (adopt.toml, line 1, col 1)",
+                    name
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn an_adoption_as_a_type_that_has_the_impls_of_the_codec_already_is_an_error() {
+        let one = |kind: &str, name: &str, ty: &str| errors(TYPES, &table(kind, name, ty));
+        assert_eq!(
+            one("basic", "Int", "u64"),
+            ["ERROR: Int is adopted as ::std::primitive::u64, which has the impls of the codec already, as the type \
+              of Nat (adopt.toml, line 2, col 8)"]
+        );
+        // Even the type of the basic type itself, and even when it is written through core.
+        assert_eq!(
+            one("basic", "Nat", "core::primitive::u64"),
+            ["ERROR: Nat is adopted as ::core::primitive::u64, which has the impls of the codec already, as the type \
+              of Nat (adopt.toml, line 2, col 8)"]
+        );
+        assert_eq!(
+            one("basic", "Date", "constructo_runtime::temporal::TimeOfDay"),
+            ["ERROR: Date is adopted as ::constructo_runtime::temporal::TimeOfDay, which has the impls of the codec \
+              already, as the type of TimeOfDay (adopt.toml, line 2, col 8)"]
+        );
+        // The rule is the same for an enum or a constructor that gives its type the impls.
+        assert_eq!(
+            one("enum", "Unit", "bool"),
+            ["ERROR: Unit is adopted as ::std::primitive::bool, which has the impls of the codec already, as the type \
+              of Bool (adopt.toml, line 2, col 8)"]
+        );
+        assert_eq!(
+            one("constructor", "Uuid", "alloc::string::String"),
+            [
+                "ERROR: Uuid is adopted as ::alloc::string::String, which has the impls of the codec already, as the \
+              type of String (adopt.toml, line 2, col 8)"
+            ]
+        );
+        assert_eq!(
+            one("enum", "Point", "std::vec::Vec"),
+            [
+                "ERROR: Point is adopted as ::std::vec::Vec, which has the impls of the codec already, as the type of \
+              arrays (adopt.toml, line 2, col 8)"
+            ]
+        );
+        // A constructor of an enum of several constructors gives no impls, so it may share a type with anything.
+        assert_eq!(one("constructor", "Circle", "u64"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_basic_type_and_another_adoption_as_one_type_are_an_error() {
+        let file = [
+            table("enum", "Unit", "crate::Same"),
+            table("basic", "Date", "crate::Same"),
+        ]
+        .concat();
+        assert_eq!(
+            errors(TYPES, &file),
+            [
+                "ERROR: Unit and Date are both adopted as crate::Same, which would give it two impls of the codec \
+              (adopt.toml, line 6, col 8)"
+            ]
+        );
+        let file = [
+            table("basic", "Nat", "u32"),
+            table("basic", "Int", "std::primitive::u32"),
+        ]
+        .concat();
+        assert_eq!(
+            errors(TYPES, &file),
+            [
+                "ERROR: Nat and Int are both adopted as ::std::primitive::u32, which would give it two impls of the \
+              codec (adopt.toml, line 6, col 8)"
+            ]
+        );
     }
 }
