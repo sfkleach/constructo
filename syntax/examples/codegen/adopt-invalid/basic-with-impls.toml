@@ -1,4 +1,4 @@
-# expect: Int is adopted as ::std::primitive::u64, which has the impls of the codec already, as the type of Nat
+# expect: Int is adopted as u64, which has the impls of the codec already, as the type of Nat
 [rust.basic.Int]
 type = "u64"
 from = "crate::adopt::int_from"

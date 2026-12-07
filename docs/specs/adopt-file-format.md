@@ -233,12 +233,15 @@ reported, in the order of the file:
   basic types, with the same `type`, at the later of the two: `com.example.ids::Uuid and com.example.shapes::Colour are
   both adopted as crate::Same, which would give it two impls of the codec`. The paths are compared as they are written,
   except that a bare primitive is the same as its path, as `u32` and `::std::primitive::u32`, and `::core::` and
-  `::alloc::` are the same as `::std::`. Two other paths to one type are left to Rust's error;
+  `::alloc::` are the same as `::std::`. Two paths that are written differently are both quoted: `Nat is adopted as u32
+  and Int as std::primitive::u32, which are one type, and would give it two impls of the codec`. Two other paths to
+  one type are left to Rust's error;
 - an adoption as a type that has the codec's impls already, which are the Rust types of the basic types, `bool`,
-  `Option`, `Vec` and `Box`: `Int is adopted as ::std::primitive::u64, which has the impls of the codec already, as the
-  type of Nat`. Those of a basic type are kept when it is adopted, so this does not depend on what else is adopted.
+  `Option`, `Vec` and `Box`: `Int is adopted as u64, which has the impls of the codec already, as the type of Nat`.
+  Those of a basic type are kept when it is adopted, so this does not depend on what else is adopted.
 
-The functests have a file for each of these, in `syntax/examples/codegen/adopt-invalid/`.
+The errors quote each path as the file writes it. The functests have a file for each of these, in
+`syntax/examples/codegen/adopt-invalid/`.
 
 ## Related
 

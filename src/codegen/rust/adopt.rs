@@ -75,6 +75,8 @@ pub struct Adoption {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RustPath {
     pub path: String,
+    /// The path as the file writes it, which the errors quote, so that the user sees what they wrote.
+    pub text: String,
     /// Where the path is in the file.
     pub at: Pos,
 }
@@ -129,13 +131,21 @@ impl Adoptions {
                 let path = |what: &str, value: Spanned<String>| {
                     let pos = at(value.span().start);
                     rust_path(value.get_ref())
-                        .map(|path| RustPath { path, at: pos })
+                        .map(|path| RustPath {
+                            path,
+                            text: value.get_ref().clone(),
+                            at: pos,
+                        })
                         .map_err(|why| Diagnostic::new(name, pos, format!("The {} of {} {}", what, adopted, why)))
                 };
                 let ty = {
                     let pos = at(entry.ty.span().start);
                     rust_type(entry.ty.get_ref())
-                        .map(|path| RustPath { path, at: pos })
+                        .map(|path| RustPath {
+                            path,
+                            text: entry.ty.get_ref().clone(),
+                            at: pos,
+                        })
                         .map_err(|why| Diagnostic::new(name, pos, format!("The type of {} {}", adopted, why)))?
                 };
                 let adoption = Adoption {
@@ -301,17 +311,26 @@ impl Adoptions {
                     adoption.ty.at,
                     format!(
                         "{} is adopted as {}, which has the impls of the codec already, as {}",
-                        adoption.name, adoption.ty.path, what
+                        adoption.name, adoption.ty.text, what
                     ),
                 ));
                 continue;
             }
             match impls.get(same_type(&adoption.ty.path).as_str()) {
+                // Two paths that are written differently are named both, since neither is what the other wrote.
+                Some(first) if first.ty.text != adoption.ty.text => errors.push(error(
+                    adoption.ty.at,
+                    format!(
+                        "{} is adopted as {} and {} as {}, which are one type, and would give it two impls of the \
+                         codec",
+                        first.name, first.ty.text, adoption.name, adoption.ty.text
+                    ),
+                )),
                 Some(first) => errors.push(error(
                     adoption.ty.at,
                     format!(
                         "{} and {} are both adopted as {}, which would give it two impls of the codec",
-                        first.name, adoption.name, adoption.ty.path
+                        first.name, adoption.name, adoption.ty.text
                     ),
                 )),
                 None => {
@@ -685,37 +704,45 @@ to = "crate::y_to"
         let one = |kind: &str, name: &str, ty: &str| errors(TYPES, &table(kind, name, ty));
         assert_eq!(
             one("basic", "Int", "u64"),
-            ["ERROR: Int is adopted as ::std::primitive::u64, which has the impls of the codec already, as the type \
-              of Nat (adopt.toml, line 2, col 8)"]
+            [
+                "ERROR: Int is adopted as u64, which has the impls of the codec already, as the type \
+              of Nat (adopt.toml, line 2, col 8)"
+            ]
         );
         // Even the type of the basic type itself, and even when it is written through core.
         assert_eq!(
             one("basic", "Nat", "core::primitive::u64"),
-            ["ERROR: Nat is adopted as ::core::primitive::u64, which has the impls of the codec already, as the type \
-              of Nat (adopt.toml, line 2, col 8)"]
+            [
+                "ERROR: Nat is adopted as core::primitive::u64, which has the impls of the codec already, as the type \
+              of Nat (adopt.toml, line 2, col 8)"
+            ]
         );
         assert_eq!(
             one("basic", "Date", "constructo_runtime::temporal::TimeOfDay"),
-            ["ERROR: Date is adopted as ::constructo_runtime::temporal::TimeOfDay, which has the impls of the codec \
-              already, as the type of TimeOfDay (adopt.toml, line 2, col 8)"]
+            [
+                "ERROR: Date is adopted as constructo_runtime::temporal::TimeOfDay, which has the impls of the codec \
+              already, as the type of TimeOfDay (adopt.toml, line 2, col 8)"
+            ]
         );
         // The rule is the same for an enum or a constructor that gives its type the impls.
         assert_eq!(
             one("enum", "Unit", "bool"),
-            ["ERROR: Unit is adopted as ::std::primitive::bool, which has the impls of the codec already, as the type \
-              of Bool (adopt.toml, line 2, col 8)"]
+            [
+                "ERROR: Unit is adopted as bool, which has the impls of the codec already, as the type \
+              of Bool (adopt.toml, line 2, col 8)"
+            ]
         );
         assert_eq!(
             one("constructor", "Uuid", "alloc::string::String"),
             [
-                "ERROR: Uuid is adopted as ::alloc::string::String, which has the impls of the codec already, as the \
+                "ERROR: Uuid is adopted as alloc::string::String, which has the impls of the codec already, as the \
               type of String (adopt.toml, line 2, col 8)"
             ]
         );
         assert_eq!(
             one("enum", "Point", "std::vec::Vec"),
             [
-                "ERROR: Point is adopted as ::std::vec::Vec, which has the impls of the codec already, as the type of \
+                "ERROR: Point is adopted as std::vec::Vec, which has the impls of the codec already, as the type of \
               arrays (adopt.toml, line 2, col 8)"
             ]
         );
@@ -745,8 +772,8 @@ to = "crate::y_to"
         assert_eq!(
             errors(TYPES, &file),
             [
-                "ERROR: Nat and Int are both adopted as ::std::primitive::u32, which would give it two impls of the \
-              codec (adopt.toml, line 6, col 8)"
+                "ERROR: Nat is adopted as u32 and Int as std::primitive::u32, which are one type, and would give it \
+              two impls of the codec (adopt.toml, line 6, col 8)"
             ]
         );
     }
