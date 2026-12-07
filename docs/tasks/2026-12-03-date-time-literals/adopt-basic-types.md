@@ -74,13 +74,21 @@ pub fn date_to(date: &jiff::civil::Date) -> Result<Literal<'static, kind::Date>,
    program widens a literal that it makes with `.into()`, as
    `Literal<kind::Nat>` into `Literal<kind::Int>`, which gives the text of the
    wider type with the same value.
+   - **`Literal::from_text` widens too.** It accepts any text that the reader
+     accepts where the type is expected, with widening, so
+     `Literal::<kind::Int>::from_text("5")` is an `Int` that is written as
+     `+5`. Otherwise the text of a literal that the codec widened, such as
+     the `5` of a `Literal<kind::Int>`, would be refused when it was given
+     back. It always widens, whatever the codec's setting, since it makes a
+     value and does not read a document.
 4. **Refusals are those of the other adoptions:** a refusal of `from` is an
    error of reading at the value, and a refusal of `to` is an error of writing,
    with the path of the value.
 5. **A default is made by `from` from the literal of the basic type's
    default,** as the literal `0` for a `Nat`, and its refusal is reported
-   where the argument is left out. The dates and times have no default,
-   which the work on defaults may change.
+   where the argument is left out. A `TimeOfDay`'s default is the literal
+   `00:00:00`; `Date`, `DateTime` and `OffsetDateTime` have no default, which
+   the work on defaults may change.
 6. **A constructor sees the adopted type.** An adopted constructor that has a
    `Date` field gets the adopted type in its arguments, since a field has the
    Rust type that it would have in the generated `struct`.
@@ -95,6 +103,12 @@ pub fn date_to(date: &jiff::civil::Date) -> Result<Literal<'static, kind::Date>,
   adopted as one type, or a basic type and an enum adopted as one type, are
   errors, as two enums are today. Bare primitives and their full paths must
   compare as the same.
+- **The impls of the type that is replaced are kept,** such as those for `u64`
+  when `Nat` is adopted. They are fixed text in the template, so leaving them
+  out would make it conditional, and they are harmless: unused, and no warning,
+  since Rust does not report an unused impl. Keeping them makes the rule above
+  static: whether a basic type can be adopted as `u64` does not depend on what
+  else the run adopts.
 - **A name that is not a basic type is an error,** with a message that lists
   them. `Bool` and `Option` remain Rust's own, and are not basic types.
 
@@ -147,13 +161,5 @@ one constructor, where it costs little.
 
 ## Open questions
 
-- **How strict `Literal::from_text` is.** As written, it takes the text of a
-  literal of exactly its type, so `from_text("5")` is refused for an `Int`,
-  which is written `+5`, and a program widens a `Nat` with `.into()`. It could
-  instead accept any text that the reader would accept where the type is
-  expected, and write it in the type's own form.
-- **What the generated code does with the impls of the type that is replaced,**
-  such as those for `u64` when `Nat` is adopted: keep them, since they are
-  harmless and may be used directly, or leave them out.
 - **The interaction with the work on defaults,** in particular whether the file
   of adoptions can give a default for a type that has none.
