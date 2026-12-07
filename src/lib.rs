@@ -13,6 +13,7 @@ pub mod fetch;
 pub mod json;
 pub use constructo_runtime::lexer;
 pub mod limits;
+pub use constructo_runtime::literal;
 pub mod lock;
 pub use constructo_runtime::parser;
 pub mod project;

@@ -11,6 +11,7 @@ pub mod codec;
 pub mod diagnostics;
 pub mod lexer;
 pub mod limits;
+pub mod literal;
 pub mod parser;
 mod reader;
 pub mod temporal;
