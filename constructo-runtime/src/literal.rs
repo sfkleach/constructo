@@ -102,6 +102,18 @@ pub mod kind {
         (whole && ended).then_some(token)
     }
 
+    /// The number of a text, of the type `K` or of a narrower one that widens to it, as the reader accepts it where a
+    /// `K` is expected with widening. It keeps the text as it is, as one that is read does.
+    fn widening_number<K: Kind>(text: &str) -> Option<ValueKind> {
+        let kind = match number(text)? {
+            Tok::Nat(text) => ValueKind::Nat(text),
+            Tok::Int(text) => ValueKind::Int(text),
+            Tok::Float(text) => ValueKind::Float(text),
+            _ => return None,
+        };
+        K::accepts(&kind, true).then_some(kind)
+    }
+
     impl Kind for Nat {
         const NAME: &'static str = "Nat";
         type Value<'v> = u64;
@@ -118,10 +130,7 @@ pub mod kind {
         }
 
         fn parse(text: &str) -> Option<ValueKind> {
-            match number(text)? {
-                Tok::Nat(text) => Some(ValueKind::Nat(text)),
-                _ => None,
-            }
+            widening_number::<Self>(text)
         }
     }
 
@@ -142,10 +151,7 @@ pub mod kind {
         }
 
         fn parse(text: &str) -> Option<ValueKind> {
-            match number(text)? {
-                Tok::Int(text) => Some(ValueKind::Int(text)),
-                _ => None,
-            }
+            widening_number::<Self>(text)
         }
 
         fn widen(kind: ValueKind) -> ValueKind {
@@ -176,10 +182,7 @@ pub mod kind {
         }
 
         fn parse(text: &str) -> Option<ValueKind> {
-            match number(text)? {
-                Tok::Float(text) => Some(ValueKind::Float(text)),
-                _ => None,
-            }
+            widening_number::<Self>(text)
         }
 
         fn widen(kind: ValueKind) -> ValueKind {
@@ -300,9 +303,12 @@ impl<'a, K: Kind> Literal<'a, K> {
 
     /// The literal whose text this is, checked by the rules of the reader: `"1.50"` for a `Float`, `"+5"` for an
     /// `Int`, or `"2026-12-03"` for a `Date`. The text is that of the value, without the `Date@` and the quotes of a
-    /// date, and with no escapes, so any text is a `String`. A number has no space around it and a sign only if it is
-    /// an `Int`, and an `Int` must have one, as it is written: `"5"` is a `Nat`, which is turned into an `Int` with
-    /// `.into()`.
+    /// date, and with no escapes, so any text is a `String`. A number has no space around it.
+    ///
+    /// A number is accepted where the reader accepts it with widening, whatever the codec's setting, since this makes
+    /// a value and does not read a document: `"5"` is an `Int`, and `"5"` or `"-5"` a `Float`. It keeps its text, as
+    /// one that is read does, so that the text of any literal is accepted back, and it is written as the wider type,
+    /// as `+5` for an `Int`.
     pub fn from_text(text: &str) -> Result<Literal<'static, K>, InvalidLiteral> {
         match K::parse(text) {
             Some(kind) => Ok(Literal::of(Cow::Owned(kind))),
@@ -458,12 +464,12 @@ mod tests {
             assert!(Literal::<kind::Nat>::from_text(bad).is_err(), "{bad:?}");
         }
         assert!(Literal::<kind::Nat>::from_text("+5").is_err());
-        assert!(Literal::<kind::Int>::from_text("5").is_err());
-        assert!(Literal::<kind::Float>::from_text("5").is_err());
+        assert!(Literal::<kind::Nat>::from_text("5.0").is_err());
+        assert!(Literal::<kind::Int>::from_text("5.0").is_err());
         assert_eq!(Literal::<kind::Int>::from_text("-5").unwrap().value(), Some(-5));
         assert!(Literal::<kind::Date>::from_text("2026-02-30").is_err());
-        let error: std::string::String = Literal::<kind::Int>::from_text("5").unwrap_err().into();
-        assert_eq!(error, "\"5\" is not a literal of Int");
+        let error: std::string::String = Literal::<kind::Int>::from_text("5.0").unwrap_err().into();
+        assert_eq!(error, "\"5.0\" is not a literal of Int");
         // The text of a string is the string itself, which needs no escapes.
         let quoted = Literal::<kind::String>::from_text("say \"hi\"\n").unwrap();
         assert_eq!(quoted.value(), Some("say \"hi\"\n"));
@@ -490,6 +496,28 @@ mod tests {
         assert_eq!(written(float), "5.0");
         let negative: Literal<'_, kind::Float> = Literal::<kind::Int>::new(-5).into();
         assert_eq!(written(negative), "-5.0");
+    }
+
+    #[test]
+    fn text_is_widened_as_the_reader_widens_it_and_keeps_its_text() {
+        let int = Literal::<kind::Int>::from_text("5").unwrap();
+        assert_eq!((int.text(), int.value()), ("5", Some(5)));
+        assert_eq!(written(int), "+5");
+        let float = Literal::<kind::Float>::from_text("-5").unwrap();
+        assert_eq!((float.text(), float.value()), ("-5", Some(-5.0)));
+        assert_eq!(written(float), "-5.0");
+        assert_eq!(written(Literal::<kind::Float>::from_text("5").unwrap()), "5.0");
+    }
+
+    #[test]
+    fn the_text_of_a_literal_that_was_read_is_accepted_back() {
+        let values = codec::parse("5; -5;").unwrap();
+        let int = Literal::<kind::Int>::read(&values[0], true).unwrap();
+        let again = Literal::<kind::Int>::from_text(int.text()).unwrap();
+        assert_eq!((again.text(), again.value()), ("5", Some(5)));
+        let float = Literal::<kind::Float>::read(&values[1], true).unwrap();
+        let again = Literal::<kind::Float>::from_text(float.text()).unwrap();
+        assert_eq!(written(again), "-5.0");
     }
 
     #[test]
