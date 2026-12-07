@@ -139,6 +139,15 @@ pub struct TimeOfDay {
 }
 
 impl TimeOfDay {
+    /// Midnight, `00:00:00`, which is the default of a `TimeOfDay`: the start of the day, which leaves the most room
+    /// for the time to be advanced without crossing into the next day.
+    pub const MIDNIGHT: TimeOfDay = TimeOfDay {
+        hour: 0,
+        minute: 0,
+        second: 0,
+        nanosecond: 0,
+    };
+
     /// The time, or `None` if a part is out of range.
     pub fn new(hour: u8, minute: u8, second: u8, nanosecond: u32) -> Option<TimeOfDay> {
         let valid = hour < 24 && minute < 60 && second < 60 && nanosecond < 1_000_000_000;

@@ -198,17 +198,27 @@ Each format of `constructo convert` follows its own rules:
   slot of one of the four types is read with the rules of the literal, so every
   spelling that the literal accepts is accepted.
 
-### No defaults
+### Defaults
 
-None of the four types has a default value. Every candidate is a guess:
-`0000-01-01` is a real date that nobody means, `1970-01-01` is the Unix epoch
-and means nothing to a calendar, and even midnight is a real time that cannot be
-told from one given on purpose. So leaving out an argument of one of these
-types is an error where it is left out, `Type Date has no default value`, as it
-is for a recursive type. A date that may be absent is written `Date?`, whose
-default is `None`.
+That a default cannot be told from the same value given on purpose is the whole
+point of a default, so it is no reason to refuse one. What matters is that an
+argument is left out by mistake as easily as on purpose, so a default should be
+the value that does the least harm when it was not meant: the least change.
+That is why `0`, the additive zero, is the default of a `Nat`.
 
-In the generated code, the four implement `DefaultValue`, and the impl gives the
+- **A `TimeOfDay` has midnight, `00:00:00`, as its default.** It is the start
+  of the day, which leaves the most room for the time to be advanced without
+  crossing into the next day.
+- **A `Date`, a `DateTime` and an `OffsetDateTime` have no default.** No date
+  is a least change: `0000-01-01` is a real date that nobody means, and
+  `1970-01-01` is the Unix epoch, which means nothing to a calendar. Any choice
+  would be a date that a reader could act on. So leaving out an argument of one
+  of these types is an error where it is left out, `Type Date has no default
+  value`, as it is for a recursive type. A date that may be absent is written
+  `Date?`, whose default is `None`.
+
+In the generated code, the four implement `DefaultValue`. The impl for
+`TimeOfDay` gives `TimeOfDay::MIDNIGHT`, and those for the other three give the
 error above, as the impl of a recursive type does. They cannot go without one,
 because the codec asks it of every type, such as the `T` of an `Option<T>`.
 

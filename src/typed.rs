@@ -10,7 +10,10 @@ use crate::convert::Json;
 use crate::diagnostics::Pos;
 use crate::limits::{MAX_TYPED_NESTING, MAX_TYPED_NODES};
 use crate::project::PRELUDE_PROJECT;
-use crate::typecheck::{bind_arguments, check_value_as, instantiate, instantiate_fields, Env, Ty, TypeError, Typed};
+use crate::temporal;
+use crate::typecheck::{
+    bind_arguments, check_value_as, instantiate, instantiate_fields, Env, TemporalType, Ty, TypeError, Typed,
+};
 use std::cell::Cell;
 
 /// The names of the types of the prelude that are written specially, which are told by the project that declares them
@@ -268,6 +271,9 @@ impl Encoder {
                         Ty::Nat | Ty::Int => results.push(Json::Number("0".to_string())),
                         Ty::Float => results.push(Json::Number("0.0".to_string())),
                         Ty::Str => results.push(Json::Str(String::new())),
+                        Ty::Temporal(TemporalType::TimeOfDay) => {
+                            results.push(Json::Str(temporal::TimeOfDay::MIDNIGHT.to_string()))
+                        }
                         // The check of the value has already refused to omit an argument of one of these types.
                         Ty::Temporal(temporal) => {
                             return error(pos, format!("Type {} has no default value", temporal.name()))
@@ -524,6 +530,15 @@ mod tests {
              {\"Pt\":[0,0]}]}"
         );
         assert!(json(types, "P(a: 7, d: \"z\")").starts_with("{\"P\":[7,0,0.0,\"z\",[]"));
+    }
+
+    #[test]
+    fn an_omitted_time_of_day_is_written_as_midnight() {
+        let types = "enum Alarm = Alarm(label: String, at: TimeOfDay);";
+        assert_eq!(
+            json(types, "Alarm(label: \"wake\")"),
+            "{\"Alarm\":[\"wake\",\"00:00:00\"]}"
+        );
     }
 
     #[test]

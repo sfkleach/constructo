@@ -7,7 +7,8 @@ use crate::ast::{Argument, ConstDecl, EnumDecl, Member, TaggedBody, Value, Value
 use crate::diagnostics::Pos;
 use crate::limits::MAX_DEPTH;
 use crate::parser::Parsed;
-use crate::typecheck::{fill, instantiate, instantiate_fields, Env, Ty};
+use crate::temporal;
+use crate::typecheck::{fill, instantiate, instantiate_fields, Env, TemporalType, Ty};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -200,6 +201,10 @@ impl Types {
             Ty::Int => value(ValueKind::Int("+0".to_string())),
             Ty::Float => value(ValueKind::Float("0.0".to_string())),
             Ty::Str => value(ValueKind::Str(String::new())),
+            Ty::Temporal(TemporalType::TimeOfDay) => value(ValueKind::TimeOfDay {
+                text: temporal::TimeOfDay::MIDNIGHT.to_string(),
+                value: temporal::TimeOfDay::MIDNIGHT,
+            }),
             Ty::Temporal(temporal) => Err(format!("Type {} has no default value", temporal.name())),
             Ty::Array(_) => value(ValueKind::Array(Vec::new())),
             Ty::Record(fields) => {
