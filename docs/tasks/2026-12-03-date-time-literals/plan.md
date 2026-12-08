@@ -45,6 +45,14 @@ belongs to a later step, the arm reports an error rather than panicking.
 8. **Release.** Set 0.2.0 in both `Cargo.toml` files, including the pin on the
    runtime.
 
+The release also carries the adoption of the basic types, which grew out of
+step 5 when the conversions to chrono, jiff and time were removed from the
+runtime. Its plan is [adopt-basic-types.md](adopt-basic-types.md), and it is
+decision 62. And it carries the tutorial lessons so far, from the branch
+`add/teach-folder`, whose PR was closed in favour of this one.
+
+All eight steps are done. What remains is the review of the PR.
+
 ## After the release
 
 Rewrite lesson 04 to use the built-in `Date` in place of its own
