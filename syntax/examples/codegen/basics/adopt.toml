@@ -1,5 +1,5 @@
-# The adoptions of the basic types, whose functions are in the harness's module basic_adopt: a Nat as a u32, a Float
-# as a decimal that keeps its digits, a Date and a TimeOfDay as the harness's own types, and a constructor whose
+# The adoptions of all eight basic types, whose functions are in the harness's module basic_adopt: a Nat as a u32, a
+# Float and an Int as types that keep their text, and the others as the harness's own types, with a constructor whose
 # arguments are of the adopted types.
 [rust.basic.Nat]
 type = "u32"
@@ -25,3 +25,23 @@ to = "crate::basic_adopt::clock_to"
 type = "crate::basic_adopt::Slot"
 from = "crate::basic_adopt::slot_from"
 to = "crate::basic_adopt::slot_to"
+
+[rust.basic.Int]
+type = "crate::basic_adopt::Signed"
+from = "crate::basic_adopt::signed_from"
+to = "crate::basic_adopt::signed_to"
+
+[rust.basic.String]
+type = "crate::basic_adopt::Text"
+from = "crate::basic_adopt::text_from"
+to = "crate::basic_adopt::text_to"
+
+[rust.basic.DateTime]
+type = "crate::basic_adopt::Stamp"
+from = "crate::basic_adopt::stamp_from"
+to = "crate::basic_adopt::stamp_to"
+
+[rust.basic.OffsetDateTime]
+type = "crate::basic_adopt::Zoned"
+from = "crate::basic_adopt::zoned_from"
+to = "crate::basic_adopt::zoned_to"

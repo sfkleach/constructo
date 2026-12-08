@@ -92,3 +92,56 @@ pub fn slot_from((day, at): (Day, Clock)) -> Result<Slot, String> {
 pub fn slot_to(slot: &Slot) -> Result<(Day, Clock), String> {
     Ok((slot.day.clone(), slot.at.clone()))
 }
+
+/// An integer that keeps the text that it was read with, so that a `Nat` that was widened to an `Int` shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Signed(pub String);
+
+pub fn signed_from(int: &Literal<kind::Int>) -> Result<Signed, String> {
+    Ok(Signed(int.text().to_string()))
+}
+
+/// Given back as the text that was read, which `from_text` widens, so a `3` is written `+3`.
+pub fn signed_to(signed: &Signed) -> Result<Literal<'static, kind::Int>, String> {
+    Ok(Literal::<kind::Int>::from_text(&signed.0)?)
+}
+
+/// A string of the harness's own, which holds the text with its escapes applied.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Text(pub String);
+
+pub fn text_from(string: &Literal<kind::String>) -> Result<Text, String> {
+    Ok(Text(string.text().to_string()))
+}
+
+pub fn text_to(text: &Text) -> Result<Literal<'static, kind::String>, String> {
+    Ok(Literal::<kind::String>::new(&text.0))
+}
+
+/// A date and time of the harness's own, which holds the runtime's value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stamp(pub temporal::DateTime);
+
+pub fn stamp_from(stamp: &Literal<kind::DateTime>) -> Result<Stamp, String> {
+    // A date and time always fits, so this is a defensive check.
+    Ok(Stamp(stamp.value().ok_or("a date and time has a value")?))
+}
+
+pub fn stamp_to(stamp: &Stamp) -> Result<Literal<'static, kind::DateTime>, String> {
+    Ok(Literal::<kind::DateTime>::new(stamp.0))
+}
+
+/// A date and time with an offset, of the harness's own, which holds the runtime's value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Zoned(pub temporal::OffsetDateTime);
+
+pub fn zoned_from(zoned: &Literal<kind::OffsetDateTime>) -> Result<Zoned, String> {
+    // A date and time with an offset always fits, so this is a defensive check.
+    Ok(Zoned(
+        zoned.value().ok_or("a date and time with an offset has a value")?,
+    ))
+}
+
+pub fn zoned_to(zoned: &Zoned) -> Result<Literal<'static, kind::OffsetDateTime>, String> {
+    Ok(Literal::<kind::OffsetDateTime>::new(zoned.0))
+}

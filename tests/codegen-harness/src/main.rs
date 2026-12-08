@@ -731,10 +731,10 @@ impl Harness {
     }
 
     fn basics(&self) {
-        use basic_adopt::{Clock, Day, Decimal, Slot};
+        use basic_adopt::{Clock, Day, Decimal, Signed, Slot, Stamp, Text, Zoned};
         let codec = basics::codec();
 
-        let text = "Order(id: 7, price: 1.50, placed: Date@\"2026-12-07\", count: 3, note: \"n\")";
+        let text = "Order(id: 7, price: 1.50, placed: Date@\"2026-12-07\", count: -3, note: \"a \\\"quote\\\"\")";
         let read = codec.read::<basics::Order>(text);
         let written = read.as_ref().ok().map(|order| codec.write(order));
         let again = match &written {
@@ -746,7 +746,8 @@ impl Harness {
             matches!(&read, Ok(o) if o.id == 7
                 && o.price == Decimal("1.50".to_string())
                 && o.placed == Day { year: 2026, month: 12, day: 7 }
-                && o.count == 3)
+                && o.count == Signed("-3".to_string())
+                && o.note == Text("a \"quote\"".to_string()))
                 && read.as_ref().ok() == again.as_ref()
                 && matches!(&written, Some(Ok(text))
                     if text.contains("price: 1.50") && text.contains("placed: Date@\"2026-12-07\"")),
@@ -759,12 +760,12 @@ impl Harness {
             || format!("{:?} {:?}", read, written),
         );
 
-        let widened = codec.read::<basics::Order>("Order(id: 1, price: 2, placed: Date@\"2026-12-07\")");
+        let widened = codec.read::<basics::Order>("Order(id: 1, price: 2, placed: Date@\"2026-12-07\", count: 3)");
         let written = widened.as_ref().ok().map(|order| codec.write(order));
         self.expect(
-            "a Nat read as an adopted Float keeps its text, and is written as a Float",
-            matches!(&widened, Ok(o) if o.price == Decimal("2".to_string()))
-                && matches!(&written, Some(Ok(text)) if text.contains("price: 2.0")),
+            "a Nat read as an adopted Float or Int keeps its text, and is written as a Float or an Int",
+            matches!(&widened, Ok(o) if o.price == Decimal("2".to_string()) && o.count == Signed("3".to_string()))
+                && matches!(&written, Some(Ok(text)) if text.contains("price: 2.0") && text.contains("count: +3")),
             || format!("{:?} {:?}", widened, written),
         );
 
@@ -783,8 +784,8 @@ impl Harness {
             price: Decimal("1.0".to_string()),
             placed: Day { year: 2026, month: 2, day: 30 },
             at: Clock { hour: 9, minute: 0 },
-            count: 0,
-            note: String::new(),
+            count: Signed("+0".to_string()),
+            note: Text(String::new()),
         };
         let refused = codec.write(&order);
         self.expect(
@@ -809,6 +810,48 @@ impl Harness {
                 && matches!(&written, Some(Ok(text))
                     if text.contains("Date@\"2026-12-07\"") && text.contains("TimeOfDay@\"09:30:00\"")),
             || format!("{:?} {:?}", slot, written),
+        );
+
+        let event = codec.read::<basics::Event>(
+            "Event(DateTime@\"2026-12-07T09:30:00\", OffsetDateTime@\"2026-12-07T09:30:00+01:00\")",
+        );
+        let written = event.as_ref().ok().map(|event| codec.write(event));
+        let again = match &written {
+            Some(Ok(text)) => codec.read::<basics::Event>(text).ok(),
+            _ => None,
+        };
+        self.expect(
+            "an adopted DateTime and OffsetDateTime are read and written through their functions, and read back",
+            matches!(&event, Ok(basics::Event { local: Stamp(local), instant: Zoned(instant) })
+                if local.to_string() == "2026-12-07T09:30:00" && instant.to_string() == "2026-12-07T09:30:00+01:00")
+                && event.as_ref().ok() == again.as_ref(),
+            || format!("{:?} {:?}", event, written),
+        );
+
+        let text = "Plan(days: [Date@\"2026-12-07\", Date@\"2026-12-08\"], deadline: Some(Date@\"2026-12-24\"), \
+                    held: Held(Date@\"2026-12-25\"))";
+        let plan = codec.read::<basics::Plan>(text);
+        let written = plan.as_ref().ok().map(|plan| codec.write(plan));
+        let again = match &written {
+            Some(Ok(text)) => codec.read::<basics::Plan>(text).ok(),
+            _ => None,
+        };
+        let day = |day| Day { year: 2026, month: 12, day };
+        self.expect(
+            "an adopted type is read and written inside an array, an option and a generic type",
+            matches!(&plan, Ok(p) if p.days == [day(7), day(8)]
+                && p.deadline == Some(day(24))
+                && p.held == basics::Held(day(25)))
+                && plan.as_ref().ok() == again.as_ref(),
+            || format!("{:?} {:?}", plan, written),
+        );
+        let late = codec.read::<basics::Plan>(
+            "Plan(days: [Date@\"2026-12-07\", Date@\"1999-01-01\"], held: Held(Date@\"2026-12-25\"))",
+        );
+        self.expect(
+            "a refusal of the function from inside an array is an error at the element",
+            matches!(&late, Err(e) if e.to_string().starts_with("days[1]: The day 1999-01-01 is before 2000")),
+            || format!("{:?}", late),
         );
 
         let huge = codec.read::<basics::Big>("huge");
