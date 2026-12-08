@@ -25,7 +25,7 @@ To create a project like this yourself, start with:
 ```console
 $ cargo new bookmarks-untyped
 $ cd bookmarks-untyped
-$ cargo add constructo-runtime@0.1.3
+$ cargo add constructo-runtime@0.2.0
 ```
 
 and copy `explorer.prefs` into the project folder.
