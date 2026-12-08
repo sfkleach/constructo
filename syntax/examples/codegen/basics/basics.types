@@ -1,5 +1,4 @@
-// The types of the harness's test of adopting the basic types, whose adoptions are in adopt.toml. Nat, Float, Date
-// and TimeOfDay are adopted; Int and String are not.
+// The types of the harness's test of adopting the basic types, all eight of which are adopted in adopt.toml.
 enum Order = Order(id: Nat, price: Float, placed: Date, at: TimeOfDay, count: Int, note: String);
 
 // A date has no default, adopted or not.
@@ -12,3 +11,10 @@ enum Slot = Slot(day: Date, at: TimeOfDay);
 // is refused by the function of the adoption when it is read.
 enum Big = Big(Nat);
 const huge = Big(99999999999999999999999);
+
+// The date and time types that are not in Order.
+enum Event = Event(local: DateTime, instant: OffsetDateTime);
+
+// An adopted type inside an option, an array and a generic type.
+enum Held<T> = Held(T);
+enum Plan = Plan(days: [Date], deadline: Date?, held: Held<Date>);
