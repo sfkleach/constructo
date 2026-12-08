@@ -141,7 +141,8 @@ The four types are those of
   `OffsetDateTime@"2026-12-03T14:30+01:00" == OffsetDateTime@"2026-12-03T13:30Z"`
   is true. Two kinds are an error, as a `Nat` and a `Float` are: `< is given a
   Date and a DateTime, which have no common type`. Where the types are known, it
-  is refused before the query runs.
+  is refused before the query runs, and so is a comparison of a date or time
+  with any number, such as `e.on == 1`, even one whose kind is left open.
 - **Parts** are methods, since a date is not a record and cannot be `update`d
   part by part: `year()`, `month()` and `day()` on the kinds with a date;
   `hour()`, `minute()`, `second()` and `nanosecond()` on the kinds with a time,

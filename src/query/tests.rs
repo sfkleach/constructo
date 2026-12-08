@@ -722,6 +722,11 @@ fn typed_dates_are_refused_before_the_query_runs() {
     for text in [
         r#"#values.map(|e| e.on == TimeOfDay@"10:00")"#,
         r#"#values.map(|e| e.on < "x")"#,
+        "#values.map(|e| e.on == 1)",
+        "#values.map(|e| 1.5 < e.on)",
+        "#values.map(|e| e.on != -1)",
+        "#values.map(|e| e.on == (1 as Int))",
+        "#values.map(|e| e.on >= 1 + 1)",
         r#"#values.map(|e| match e.on with TimeOfDay@"10:00" => 1, _ => 2 endmatch)"#,
     ] {
         let e = typed(types, "", text, Some("E")).unwrap_err();
