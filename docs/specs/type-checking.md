@@ -16,16 +16,20 @@ one to the next. So the type that a generic parameter takes in one value has no 
 
 ## What a value can be
 
-| Value                 | Example                  | Fits                                                         |
-|-----------------------|--------------------------|--------------------------------------------------------------|
-| Natural number        | `5`                      | `Nat`, and with widening `Int` and `Float`                   |
-| Integer               | `+5`, `-5`               | `Int`, and with widening `Float`                             |
-| Float                 | `5.0`                    | `Float`                                                      |
-| String                | `"text"`                 | `String`                                                     |
-| Array                 | `[1, 2]`                 | `[T]` when every element fits `T`                            |
-| Untagged record       | `{ x: 1, y: 2 }`         | a record type with those fields                              |
-| Tagged value          | `Circle { radius: 1.0 }` | the enum that declares the constructor `Circle`              |
-| Reference to a const  | `limit`, `null`          | the type of the const                                        |
+| Value                | Example                                 | Fits                                            |
+|----------------------|-----------------------------------------|-------------------------------------------------|
+| Natural number       | `5`                                     | `Nat`, and with widening `Int` and `Float`      |
+| Integer              | `+5`, `-5`                              | `Int`, and with widening `Float`                |
+| Float                | `5.0`                                   | `Float`                                         |
+| String               | `"text"`                                | `String`                                        |
+| Date                 | `Date@"2026-12-03"`                     | `Date`                                          |
+| Time of day          | `TimeOfDay@"14:30:00"`                  | `TimeOfDay`                                     |
+| Local date-time      | `DateTime@"2026-12-03T14:30:00"`        | `DateTime`                                      |
+| Offset date-time     | `OffsetDateTime@"2026-12-03T14:30:00Z"` | `OffsetDateTime`                                |
+| Array                | `[1, 2]`                                | `[T]` when every element fits `T`               |
+| Untagged record      | `{ x: 1, y: 2 }`                        | a record type with those fields                 |
+| Tagged value         | `Circle { radius: 1.0 }`                | the enum that declares the constructor `Circle` |
+| Reference to a const | `limit`, `null`                         | the type of the const                           |
 
 The sign decides the type of a number. `+5` is an `Int`, even though it is not negative, so it does not fit a `Nat`:
 the error is `Expected Nat but found Int`. A negative number never fits a `Nat`. A number with a point is a `Float`,
@@ -53,6 +57,14 @@ By default a number fits any type that is at least as wide as its own, where `Na
 narrower than `Float`. So `5` can be given for a `Float`. `--no-widening` makes each number exact: `5` is only a `Nat`.
 Widening applies in the same way to a reference to a const, as below, and to the elements of an array. A program that
 holds a `Float` in a binary type may lose precision for a very large `Nat` or `Int` that is widened to it.
+
+### Dates and times
+
+`Date`, `TimeOfDay`, `DateTime` and `OffsetDateTime` are basic types, as `Nat` is, and a literal fits only its own
+type: there is no widening between them, so a `Date` is not a `DateTime` at midnight, and a `DateTime` is not an
+`OffsetDateTime`. The error is `Expected Date for argument d but found TimeOfDay`. Their text has been checked already,
+since a literal that is not a valid date or time is an error of the syntax. See
+[decision 63](../decisions/0063-there-are-four-date-and-time-types.md).
 
 ### Tagged values
 
@@ -92,14 +104,16 @@ names.
 An argument that is left out takes the default value of the type of its parameter. The default depends on the type
 alone:
 
-| Type            | Default                                                                      |
-|-----------------|------------------------------------------------------------------------------|
-| `Nat`, `Int`    | `0`                                                                          |
-| `Float`         | `0.0`                                                                        |
-| `String`        | `""`                                                                         |
-| an array        | `[]`                                                                         |
-| a record        | the record of the defaults of its fields                                     |
-| an enum         | its first constructor, with the defaults of its fields or parameters         |
+| Type                                 | Default                                                              |
+|--------------------------------------|----------------------------------------------------------------------|
+| `Nat`, `Int`                         | `0`                                                                  |
+| `Float`                              | `0.0`                                                                |
+| `String`                             | `""`                                                                 |
+| `TimeOfDay`                          | `TimeOfDay@"00:00:00"`, midnight                                     |
+| `Date`, `DateTime`, `OffsetDateTime` | none, as below                                                       |
+| an array                             | `[]`                                                                 |
+| a record                             | the record of the defaults of its fields                             |
+| an enum                              | its first constructor, with the defaults of its fields or parameters |
 
 So the order of the constructors of an enum matters: the prelude has `enum Bool = False, True;` so that the default of a
 `Bool` is `false`, and `Option<T>` has `None` first. The checker only checks, and does not write the omitted values out.
@@ -107,7 +121,9 @@ So the order of the constructors of an enum matters: the prelude has `enum Bool 
 A default that cannot be used is an error where the argument is omitted, and not at the declaration, so a type that is
 never defaulted is not affected:
 
-- `Type T has no default value`, if the default contains the type itself.
+- `Type T has no default value`, if the default contains the type itself, or is a `Date`, a `DateTime` or an
+  `OffsetDateTime`, which have none. A date that may be absent is written `Date?`, whose default is `None`. See
+  [decision 66](../decisions/0066-the-defaults-of-the-date-and-time-types.md).
 - `The default value of T has more than N nodes, which is too large; give argument x or raise --default-limit`, if it is
   not recursive but is too big.
 - `The default value of T is nested more than N levels deep, which is too large; give argument x`, if it is nested too
@@ -164,9 +180,9 @@ const names = ["a", "b"];
 ### The type of a const
 
 The type is the one that is written, or if it is left out, the type that is worked out for the value, as for a top-level
-value. So `0` is a `Nat`, `+0` an `Int`, `0.0` a `Float`, a tagged value has the type of its enum, and `[1, 2.5]` is
-`[Float]`. A type that is inferred is never wider than the value: a user who wants `const x` to be an `Int` has to write
-the type.
+value. So `0` is a `Nat`, `+0` an `Int`, `0.0` a `Float`, `Date@"2026-12-03"` a `Date`, a tagged value has the type
+of its enum, and `[1, 2.5]` is `[Float]`. A type that is inferred is never wider than the value: a user who wants
+`const x` to be an `Int` has to write the type.
 
 The parts that the value leaves open are generalised: `const e = [];` has the type `[T]` for any `T`, and
 `const m = null;` is an `Option<T>`. Each reference instantiates them again, so two uses of `null` in a value may have
@@ -219,8 +235,8 @@ ERROR: Expected Nat but found String (bad.values, line 1, col 27)
 - The position is that of the innermost term that is wrong, which is a literal or a constructor. Only that term is
   reported, so one mistake does not cause a series of messages about the terms around it.
 - What is expected is a type as it is written, with `Option<Nat>` for `Nat?`, and `_` for a type that is still
-  unknown. What is found is `Nat`, `Int`, `Float`, `String`, `an array`, `a record`, `NAME of type ENUM` for a
-  constructor, or `const NAME of type TYPE` for a const.
+  unknown. What is found is `Nat`, `Int`, `Float`, `String`, `Date`, `TimeOfDay`, `DateTime`, `OffsetDateTime`,
+  `an array`, `a record`, `NAME of type ENUM` for a constructor, or `const NAME of type TYPE` for a const.
 - An argument of a constructor that has named parameters says which: `Expected Nat for argument width but found String`.
   This is not said for an argument that ends in `?`, which has the same position as its `Some`.
 - An error that would make a type contain itself says `Cannot use X, which would make a type that contains itself`.

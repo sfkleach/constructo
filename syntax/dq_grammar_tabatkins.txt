@@ -224,7 +224,8 @@ Diagram(
                 NonTerminal('Float')
             )
         ),
-        NonTerminal('String')
+        NonTerminal('String'),
+        NonTerminal('Temporal')
     )
 )
 

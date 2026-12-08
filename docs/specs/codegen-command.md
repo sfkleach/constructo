@@ -115,6 +115,8 @@ is the only name that is written bare.
 | `Int`                                 | `i64`                                                                  |
 | `Float`                               | `f64`                                                                  |
 | `String`                              | `String`                                                               |
+| `Date`, `TimeOfDay`                   | `constructo_runtime::temporal::Date`, `...::TimeOfDay`                 |
+| `DateTime`, `OffsetDateTime`          | `constructo_runtime::temporal::DateTime`, `...::OffsetDateTime`        |
 | `[T]`                                 | `Vec<T>`                                                               |
 | `Bool`                                | `bool`                                                                 |
 | `Option<T>`, `T?`                     | `Option<T>`                                                            |
@@ -154,6 +156,20 @@ as [decision 54](../decisions/0054-a-mapping-never-changes-a-value-except-a-floa
   point, as `1.0` and `1.0e300`. A value that is not finite has no text yet, so writing one is an error: `The Float NaN
   cannot be written, since Constructo has no text for it yet`.
 - **An `Int` that is not negative is written with `+`,** as `+5`, so that it reads back as an `Int` without widening.
+
+### Dates and times
+
+The four date and time types are the runtime's own, in its module `temporal`, which has no dependencies, as
+[decision 65](../decisions/0065-the-runtime-has-its-own-date-and-time-types.md) says. Their fields are public
+accessors, as `year()` and `hour()`, and a program that wants the values in chrono, time or jiff adopts the basic type,
+as [the file of adoptions](adopt-file-format.md) says.
+
+- **A value is the whole of what was read,** so nothing is refused when it is read: the literal was checked already.
+- **A date or a time is written in its canonical form,** since a Rust value has no spelling: `T` and `Z` in upper case,
+  the seconds always written, a fraction with the fewest digits that are exact and none if it is zero, and an offset of
+  zero written `Z`. So `TimeOfDay@"07:00"` is read and written back as `TimeOfDay@"07:00:00"`.
+- **Two `OffsetDateTime`s are equal if they are the same instant,** as `2026-12-03T14:30:00+01:00` and
+  `2026-12-03T13:30:00Z`, and each keeps its own offset, which it is written with.
 
 ### Recursion
 
@@ -223,10 +239,10 @@ Each returns a `Result` whose error is `constructo_runtime::codec::Error`. The t
 [`convert --from`](convert-command.md#reading-back-with---from) lays it out.
 
 **The codec reads and writes with three traits** that the file declares, `ReadValue<T>`, `WriteValue<T>` and
-`DefaultValue<T>`, which the codec implements for each type of the run, and for `u64`, `i64`, `f64`, `String`, `bool`,
-`Vec<T>`, `Option<T>` and `Box<T>`. A program calls `read` and `write`, and not the traits, which need `Codec:
-ReadValue<T>` and so on. The traits are the file's own, so a program can implement them for a type of any crate. The
-impls for the types of a project are in its module.
+`DefaultValue<T>`, which the codec implements for each type of the run, and for `u64`, `i64`, `f64`, `String`, the four
+date and time types, `bool`, `Vec<T>`, `Option<T>` and `Box<T>`. A program calls `read` and `write`, and not the
+traits, which need `Codec: ReadValue<T>` and so on. The traits are the file's own, so a program can implement them for
+a type of any crate. The impls for the types of a project are in its module.
 
 ### Reading a stream
 
@@ -301,15 +317,16 @@ code 1, so that it is not left to fail on the first read: `Rust cannot hold the 
 
 **An argument that is left out of a tuple takes the default of its type,** as
 [decision 18](../decisions/0018-an-omitted-named-argument-takes-the-default-of-its-type.md) says, and as `check` and
-`convert` take it: `0` for a `u64` and an `i64`, `0.0` for an `f64`, the empty `String` and `Vec`, `false`, `None`, the
-`struct` of the defaults of its fields, and the first constructor of an enum with the defaults of its own parts. It is
-the codec's `DefaultValue`, and not Rust's `Default`, whose rules differ.
+`convert` take it: `0` for a `u64` and an `i64`, `0.0` for an `f64`, the empty `String` and `Vec`, midnight for a
+`TimeOfDay`, `false`, `None`, the `struct` of the defaults of its fields, and the first constructor of an enum with
+the defaults of its own parts. It is the codec's `DefaultValue`, and not Rust's `Default`, whose rules differ.
 
 **A default that cannot be given is an error where the argument is left out,** with the path of the parameter and the
 position of the constructor, and the messages of `check`:
 
 - a type whose default would expand for ever, as an enum whose first constructor leads back to it:
   `Type List has no default value`;
+- a `Date`, a `DateTime` or an `OffsetDateTime`, which have no default: `Type Date has no default value`;
 - a default with more nodes than the setting `default_limit`: `The default value of argument items has more than 10000
   nodes, which is too large; give argument items`;
 - a default of an adopted type that its function refuses: `The default value of argument id is refused: "" is not a

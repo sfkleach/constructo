@@ -2,6 +2,42 @@
 
 Following the style in https://keepachangelog.com/en/1.0.0/
 
+## v0.2.0 - 2026-12-08
+
+### Breaking changes
+
+- `Date`, `TimeOfDay`, `DateTime` and `OffsetDateTime` are basic types, and their names are reserved, as `Nat` is. A
+  schema that declares a type, a constructor or a type parameter with one of these names must rename it
+  (decision 63).
+- `ValueKind` in `constructo-runtime` has four new variants, `Date`, `TimeOfDay`, `DateTime` and `OffsetDateTime`, so a
+  `match` on it that names every variant must handle them. It is not `#[non_exhaustive]` (decision 65).
+
+### Added
+
+- Date and time literals: `Date@"2026-12-03"`, `TimeOfDay@"14:30:00"`, `DateTime@"2026-12-03T14:30:00"` and
+  `OffsetDateTime@"2026-12-03T14:30:00Z"`, with the text of TOML 1.1.0. A date or time that does not exist, a fraction
+  of more than 9 digits and a leap second are errors of the syntax, and an `@` after any other name is reserved
+  (decisions 63 and 64).
+- `check` checks the four types, with no widening between them. A `TimeOfDay` that is left out is midnight, and a
+  `Date`, a `DateTime` or an `OffsetDateTime` has no default: `Type Date has no default value` (decision 66).
+- `convert` keeps the text of a date or time in `json-exact` and `xml`, and writes the canonical RFC 3339 string in
+  `json-typed`, reading back every spelling that the literal accepts.
+- `query` has the literals in expressions and patterns, comparison by value, where an `OffsetDateTime` compares by
+  its instant, the parts as methods, such as `year()` and `offset_minutes()`, arithmetic such as `add_months(n)`, which
+  clamps to the end of the month, and the differences `days_since` and `seconds_since`.
+- `constructo-runtime` has the module `temporal`, with the four types, which have no dependencies, and `Value` has
+  `as_date()`, `as_time_of_day()`, `as_date_time()` and `as_offset_date_time()` (decision 65).
+- The code that `codegen --lang=rust` generates reads and writes the four types, in their canonical form.
+- The file of adoptions has `[rust.basic.X]`, which adopts a basic type, such as `Date` as a type of jiff or `Float` as
+  an exact decimal, for every use in the run. Its functions meet the codec at a `Literal<K>` of the runtime's new
+  module `literal`, which holds the whole of the value: the text, as `1.50` or a `Nat` too big for a `u64`, and the
+  parsed value. A bare primitive, as `u32`, is written as `::std::primitive::u32` (decision 62).
+
+### Changed
+
+- The errors of the file of adoptions quote a path as the file writes it, and not as it is written into the generated
+  code.
+
 ## v0.1.3 - 2026-12-02
 
 ### Added

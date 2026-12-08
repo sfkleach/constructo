@@ -106,7 +106,8 @@ own. How a query is written is given by the
   comparisons, which do not chain, `+`, `-`, `*`, `/`, `%`, and `as Nat`, `as
   Int` or `as Float`. `&&`, `||` and `!` need Bools: there is no truthiness.
   `==`
-  compares whole values; `<` and the others compare numbers and strings only.
+  compares whole values; `<` and the others compare numbers, strings, and dates
+  and times.
 - **Braces** are never blocks. It is always possible to write a query in which
   braces only denote records.
 
@@ -126,6 +127,53 @@ own. How a query is written is given by the
 - A new `Nat` is plain digits, a new `Int` always has a sign, and a new `Float`
   is the shortest text that reads back as the same `f64`, always with a `.`. A
   value that is not changed keeps its text.
+
+### Dates and times
+
+The four types are those of
+[decision 63](../decisions/0063-there-are-four-date-and-time-types.md).
+
+- **Literals.** `Date@"2026-12-03"` and the others are written in a query and in
+  a pattern with the same rules as in data, so
+  `match d { Date@"2026-12-25" => ..., _ => ... }` works.
+- **Comparison.** `==`, `!=`, `<`, `<=`, `>` and `>=` work between two values of
+  the same kind, by value. An `OffsetDateTime` compares by its instant, so
+  `OffsetDateTime@"2026-12-03T14:30+01:00" == OffsetDateTime@"2026-12-03T13:30Z"`
+  is true. Two kinds are an error, as a `Nat` and a `Float` are: `< is given a
+  Date and a DateTime, which have no common type`. Where the types are known, it
+  is refused before the query runs.
+- **Parts** are methods, since a date is not a record and cannot be `update`d
+  part by part: `year()`, `month()` and `day()` on the kinds with a date;
+  `hour()`, `minute()`, `second()` and `nanosecond()` on the kinds with a time,
+  all `Nat`; `date()` and `time()`, which take a `DateTime` or an
+  `OffsetDateTime` apart; and `offset_minutes()`, an `Int`, on an
+  `OffsetDateTime`. A method that a kind does not have is an error, `A Date has
+  no method hour`.
+- **Arithmetic** is by methods that each take an `Int`, where a negative one
+  subtracts: `add_years`, `add_months`, `add_weeks`, `add_days`, `add_hours`,
+  `add_minutes`, `add_seconds` and `add_nanoseconds`. A `Date` has years to
+  days, a `TimeOfDay` hours to nanoseconds, and a `DateTime` and an
+  `OffsetDateTime` all of them.
+  - Months and years clamp to the end of the month, as chrono and jiff do:
+    `Date@"2026-01-31".add_months(1)` is `Date@"2026-02-28"`, and a year after
+    Feb 29 is Feb 28. So `add_months(1).add_months(-1)` does not always come back
+    to where it started.
+  - Arithmetic on an `OffsetDateTime` works on its local fields, the ones that
+    are written, and keeps the offset, so `add_months` clamps to the month ends
+    of the local date, and a day is always 24 hours.
+  - A `TimeOfDay` wraps round midnight: `TimeOfDay@"23:00".add_hours(2)` is
+    `TimeOfDay@"01:00:00"`.
+  - A result outside the years 0000 to 9999 is an error at that value: `The
+    result of add_days is outside the years 0000 to 9999`.
+- **Differences.** `days_since(other)` on a `Date`, and `seconds_since(other)`
+  on a `DateTime` or an `OffsetDateTime`, are `Int`s, between two values of the
+  same kind. An `OffsetDateTime` uses its instant. A part of a second is
+  truncated toward zero, so `a.seconds_since(b)` is always the negative of
+  `b.seconds_since(a)`.
+- **New values** are written in the canonical form, as the generated code
+  writes them: `T` and `Z` in upper case, the seconds always written, and a
+  fraction with the fewest digits that are exact. A value that is not changed
+  keeps its text, as a number does.
 
 ### Types
 
