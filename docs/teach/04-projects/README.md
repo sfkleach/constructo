@@ -366,3 +366,6 @@ the generated code puts them in a box, which holds the value elsewhere.
   still check? What happens if you change `include` to `["*.types"]`?
 
 The [finished project](quiz/README.md) is in this lesson's folder.
+
+If you would like to play the game, there is a "side-quest" lesson for that:
+[playing the game](../04a-playing-the-game/README.md).
