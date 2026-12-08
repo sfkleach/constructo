@@ -1,7 +1,7 @@
 // Reads the preferences of lesson 01 without any type-definitions, and prints
 // what it finds. Every check on the shape of the data is ours to write.
 
-use constructo_runtime::ast::Value;
+use constructo_runtime::ast::{Value, ValueKind};
 use constructo_runtime::codec::{expected, parse_one, Error};
 use std::process::ExitCode;
 
@@ -62,8 +62,11 @@ fn read_preferences(path: &str) -> Result<(), Error> {
 
 /// A tag that must be one of `choices`, such as `Follow` for the symlinks.
 fn one_of<'a>(value: &'a Value, choices: &[&str]) -> Result<&'a str, Error> {
-    value
-        .tag()
-        .filter(|tag| choices.contains(tag))
-        .ok_or_else(|| expected(&format!("one of {}", choices.join(", ")), value))
+    match &value.kind {
+        ValueKind::Tagged { name, body } if choices.contains(&name.as_str()) => match body {
+            None => Ok(name),
+            Some(_) => Err(Error::at(value.pos, format!("Constructor {name} takes no fields"))),
+        },
+        _ => Err(expected(&format!("one of {}", choices.join(", ")), value)),
+    }
 }

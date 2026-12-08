@@ -110,11 +110,12 @@ _accessors_ for getting at what is inside it. Some are simple lookups that
 return an `Option`, such as `tag()` for the tag of a tagged value. The others
 return a `Result`: they say what we expect to find, and if we are wrong the
 error says what and where. We will need to import the `Value` type itself
-too, along with `expected`, which makes an error that says what we expected
-and what we found instead:
+too, and `ValueKind`, which says what kind of value it is, along with
+`expected`, which makes an error that says what we expected and what we found
+instead:
 
 ```rs
-use constructo_runtime::ast::Value;
+use constructo_runtime::ast::{Value, ValueKind};
 use constructo_runtime::codec::{expected, parse_one, Error};
 ```
 
@@ -166,15 +167,22 @@ The strings and the list of bookmarks work the same way, with `as_str()` and
 The settings that pick from a fixed set of options are different. The runtime
 does not know our types, so it cannot know that `symlinks` must be `Show`,
 `Follow` or `Hide`. We have to check that ourselves, so we write a small helper
-function that accepts a tag from a given list:
+function that accepts a tag from a given list. It cannot simply use `tag()`,
+which gives the name whatever follows it, so `Follow(123)` would get through.
+Instead it looks at the kind of the value, and accepts a tag only when nothing
+follows it, which is what `body: None` says. For anything else it gives the
+same error as `constructo check` would:
 
 ```rs
 /// A tag that must be one of `choices`, such as `Follow` for the symlinks.
 fn one_of<'a>(value: &'a Value, choices: &[&str]) -> Result<&'a str, Error> {
-    value
-        .tag()
-        .filter(|tag| choices.contains(tag))
-        .ok_or_else(|| expected(&format!("one of {}", choices.join(", ")), value))
+    match &value.kind {
+        ValueKind::Tagged { name, body } if choices.contains(&name.as_str()) => match body {
+            None => Ok(name),
+            Some(_) => Err(Error::at(value.pos, format!("Constructor {name} takes no fields"))),
+        },
+        _ => Err(expected(&format!("one of {}", choices.join(", ")), value)),
+    }
 }
 ```
 
