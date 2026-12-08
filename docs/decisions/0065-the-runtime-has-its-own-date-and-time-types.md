@@ -8,8 +8,9 @@ The question was which types the runtime uses, and how a program that uses one o
 crate's types.
 
 This is a **Fork**, recorded after the code. Conversions to and from the three crates, each behind a Cargo feature of
-the runtime, were written (commit 21d54d9) and then removed (commit 31c6c7e), in favour of the adoption of basic types
-of [decision 62](0062-a-basic-type-is-adopted-through-a-literal.md).
+the runtime, were written, in the commit "Convert the date and time types to and from chrono, jiff and time" of the
+0.2.0 branch, and then removed, in favour of the adoption of basic types of
+[decision 62](0062-a-basic-type-is-adopted-through-a-literal.md).
 
 ## Factors
 
