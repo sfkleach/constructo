@@ -255,6 +255,22 @@ impl Checker<'_> {
                 // A date or time is only ever compared with another of its own type, so a mismatch that the types
                 // show is refused before the query runs.
                 if matches!(op, BinOp::Eq | BinOp::Ne) || op.is_ordering() {
+                    // A number whose kind is left open, such as a literal, has no type here, but no number is ever
+                    // compared with a date or time, whatever its kind.
+                    for (ty, other) in [(&left, b), (&right, a)] {
+                        if let Some(ty @ Ty::Temporal(_)) = ty {
+                            if certainly_number(other) {
+                                return fail(
+                                    pos,
+                                    format!(
+                                        "{} compares a {} with a number, and they have no common type",
+                                        op.symbol(),
+                                        ty_text(ty)
+                                    ),
+                                );
+                            }
+                        }
+                    }
                     if let (Some(left), Some(right)) = (&left, &right) {
                         let temporal = matches!(left, Ty::Temporal(_)) || matches!(right, Ty::Temporal(_));
                         if temporal && known(left) && known(right) && !same(left, right) {
@@ -721,6 +737,19 @@ fn covers(pattern: &Pattern, covered: &mut Vec<String>) -> bool {
 }
 
 /// Whether two types are the same, as far as their outermost form tells.
+/// Whether an expression gives a number whatever the data, though it may leave the kind of the number open: a number
+/// literal, a negation, a cast, or arithmetic. A `+` gives a number only when one side is certainly a number, since
+/// two strings give a string.
+fn certainly_number(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Lit(Lit::Nat(_) | Lit::Int(_) | Lit::Float(_)) => true,
+        ExprKind::Unary(UnOp::Neg, _) | ExprKind::Cast(..) => true,
+        ExprKind::Binary(BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem, ..) => true,
+        ExprKind::Binary(BinOp::Add, a, b) => certainly_number(a) || certainly_number(b),
+        _ => false,
+    }
+}
+
 fn same(a: &Ty, b: &Ty) -> bool {
     agree(a, b, false)
 }
