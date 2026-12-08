@@ -2,8 +2,8 @@
 
 The file of adoptions, which `constructo codegen --adopt=FILE_PATH` reads, lets
 a program hold the values of a constructor or an enum in a Rust type of its own
-(see [the spec](../../specs/adopt-file-format.md) and
-[decision 55](../../decisions/0055-how-a-type-is-adopted-and-why-not-in-the-project-file.md)).
+(see [the spec](../../../specs/adopt-file-format.md) and
+[decision 55](../../../decisions/0055-how-a-type-is-adopted-and-why-not-in-the-project-file.md)).
 It cannot name a basic type: the types of the literals, `Nat`, `Int`, `Float`
 and `String`, and now `Date`, `TimeOfDay`, `DateTime` and `OffsetDateTime`.
 
@@ -149,13 +149,13 @@ The other options were these.
 
 Constructo needs no marker types of its own. It has phantom type parameters
 already
-([decision 3](../../decisions/0003-underscore-prefixed-type-parameters-may-be-unused/)),
+([decision 3](../../../decisions/0003-underscore-prefixed-type-parameters-may-be-unused/)),
 as `enum Id<_Of> = Id(Nat)`, and the argument can be any type, such as
 `Id<Order>`, so no empty type is needed to stand for one. But a phantom
 distinguishes nothing in the data: `Id(5)` fits `Id<Order>` and
 `Id<Customer>` alike, since the parameter leaves no trace in the value. The
 generated Rust drops the parameter too
-([decision 49](../../decisions/0049-how-the-modules-and-names-in-rust-are-chosen.md)),
+([decision 49](../../../decisions/0049-how-the-modules-and-names-in-rust-are-chosen.md)),
 so both are the same `Id`.
 
 The way to keep two kinds of identifier apart is two constructors, as
