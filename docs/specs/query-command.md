@@ -149,11 +149,12 @@ The four types are those of
   `OffsetDateTime` apart; and `offset_minutes()`, an `Int`, on an
   `OffsetDateTime`. A method that a kind does not have is an error, `A Date has
   no method hour`.
-- **Arithmetic** is by methods that each take an `Int`, where a negative one
-  subtracts: `add_years`, `add_months`, `add_weeks`, `add_days`, `add_hours`,
-  `add_minutes`, `add_seconds` and `add_nanoseconds`. A `Date` has years to
-  days, a `TimeOfDay` hours to nanoseconds, and a `DateTime` and an
-  `OffsetDateTime` all of them.
+- **Arithmetic** is by methods that each take an `Int` or a `Nat`, where a
+  negative one subtracts: `add_years`, `add_months`, `add_weeks`, `add_days`,
+  `add_hours`, `add_minutes`, `add_seconds` and `add_nanoseconds`. A `Date` has
+  years to days, a `TimeOfDay` hours to nanoseconds, and a `DateTime` and an
+  `OffsetDateTime` all of them. A `Nat` is accepted however it was obtained,
+  such as from `len()`, since it becomes an `Int` without loss.
   - Months and years clamp to the end of the month, as chrono and jiff do:
     `Date@"2026-01-31".add_months(1)` is `Date@"2026-02-28"`, and a year after
     Feb 29 is Feb 28. So `add_months(1).add_months(-1)` does not always come back

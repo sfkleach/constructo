@@ -636,6 +636,22 @@ fn dates_and_times_have_arithmetic_and_differences() {
     let date = r#"Date@"2026-01-31";"#;
     assert_eq!(ok(date, "#values.map(|d| d.add_months(1))"), r#"Date@"2026-02-28";"#);
     assert_eq!(ok(date, "#values.map(|d| d.add_weeks(-1))"), r#"Date@"2026-01-24";"#);
+    // The amount may be a Nat however it is obtained, as well as an Int.
+    assert_eq!(
+        ok(date, r#"#values.map(|d| d.add_days("xy".len()))"#),
+        r#"Date@"2026-02-02";"#
+    );
+    assert_eq!(
+        ok(date, r#"#values.map(|d| d.add_days("xy".len() as Int))"#),
+        r#"Date@"2026-02-02";"#
+    );
+    assert_eq!(
+        ok(
+            r#"E { on: Date@"2026-01-31", n: 2 };"#,
+            "#values.map(|e| e.on.add_days(e.n))"
+        ),
+        r#"Date@"2026-02-02";"#
+    );
     assert_eq!(ok(date, r#"#values.map(|d| d.days_since(Date@"2026-02-01"))"#), "-1;");
     assert_eq!(
         ok(r#"TimeOfDay@"23:00";"#, "#values.map(|t| t.add_hours(2))"),
@@ -653,7 +669,21 @@ fn dates_and_times_have_arithmetic_and_differences() {
             "outside the years 0000 to 9999",
         ),
         (date, "#values.map(|d| d.hour())", "A Date has no method hour"),
-        (date, "#values.map(|d| d.add_days(1.5))", "add_days"),
+        (
+            date,
+            "#values.map(|d| d.add_days(1.5))",
+            "add_days needs an Int or a Nat, and this is a Float",
+        ),
+        (
+            date,
+            r#"#values.map(|d| d.add_days("x"))"#,
+            "add_days needs an Int or a Nat, and this is a String",
+        ),
+        (
+            r#"E { on: Date@"2026-01-31", n: "x" };"#,
+            "#values.map(|e| e.on.add_days(e.n))",
+            "add_days takes an Int or a Nat, and this is a String",
+        ),
         (
             date,
             r#"#values.map(|d| d.days_since(TimeOfDay@"10:00"))"#,
@@ -669,16 +699,17 @@ fn dates_and_times_have_arithmetic_and_differences() {
 
 #[test]
 fn typed_methods_are_refused_before_the_query_runs() {
-    let types = "enum E = E { on: Date, n: Nat };";
+    let types = "enum E = E { on: Date, n: Nat, s: String };";
     for text in [
         "#values.map(|e| e.on.hour())",
+        "#values.map(|e| e.on.add_days(e.s))",
         r#"#values.map(|e| e.on.days_since(TimeOfDay@"10:00"))"#,
         "#values.map(|e| e.on.add_days(1).seconds_since(e.on))",
     ] {
         let e = typed(types, "", text, Some("E")).unwrap_err();
         assert!(e.starts_with("before any value"), "{}: {}", text, e);
     }
-    let input = r#"E { on: Date@"2026-12-05", n: 3 };"#;
+    let input = r#"E { on: Date@"2026-12-05", n: 3, s: "x" };"#;
     assert_eq!(
         typed_ok(types, input, "#values.map(|e| e.on.add_days(e.n))").trim_end(),
         r#"Date@"2026-12-08";"#

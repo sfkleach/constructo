@@ -212,7 +212,7 @@ fn value_method(name: &str) -> Option<(Arg, K)> {
             temporal::Method::Offset => (Arg::None, K::Fixed(Fixed::Num(NumKind::Int, false))),
             temporal::Method::Half(ty) => (Arg::None, K::Fixed(Fixed::Temporal(article(ty)))),
             // The result has the type of the receiver, which `method` below puts in place of this.
-            temporal::Method::Add => (Arg::Int, K::Any),
+            temporal::Method::Add => (Arg::Amount, K::Any),
             temporal::Method::Since => (Arg::Value, K::Fixed(Fixed::Num(NumKind::Int, false))),
         },
     })
@@ -240,7 +240,8 @@ fn receiver_has(name: &str, kind: Fixed) -> bool {
 enum Arg {
     None,
     Nat,
-    Int,
+    /// The amount of a date or time's arithmetic, an `Int` or a `Nat`.
+    Amount,
     Str,
     Value,
     Closure,
@@ -584,8 +585,17 @@ impl Checker {
             Arg::Str => {
                 self.expect(&args[0], Fixed::Str, name)?;
             }
-            Arg::Int => {
-                self.expect(&args[0], Fixed::Num(NumKind::Int, false), name)?;
+            Arg::Amount => {
+                // A Nat widens to an Int without loss, and the amount has no other type to agree with, so either is
+                // accepted, however it was obtained.
+                if let K::Fixed(f) = self.value(&args[0])? {
+                    if !matches!(f, Fixed::Num(NumKind::Nat | NumKind::Int, _)) {
+                        return fail(
+                            args[0].pos,
+                            format!("{} needs an Int or a Nat, and this is {}", name, f.describe()),
+                        );
+                    }
+                }
             }
             Arg::Value => {
                 self.value(&args[0])?;

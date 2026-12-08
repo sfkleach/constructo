@@ -1313,7 +1313,7 @@ fn temporal_method(
                 _ => {
                     return at_item(
                         &count,
-                        format!("{} takes an Int, and this is {}", name, describe(&count.value)),
+                        format!("{} takes an Int or a Nat, and this is {}", name, describe(&count.value)),
                     )
                 }
             };
