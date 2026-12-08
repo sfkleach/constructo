@@ -7,7 +7,7 @@ one is a string of some kind. The questions were how a literal is marked as a da
 holds, and the cases that the standards leave to the implementation.
 
 This is a **Leap**, recorded after the code, from the task document
-`docs/tasks/2026-12-03-date-time-literals/date-time-literals.md`. The notation is the "fenced" string of the
+`docs/tasks/done/2026-12-03-date-time-literals/date-time-literals.md`. The notation is the "fenced" string of the
 [Monogram project](https://github.com/monogram-project/monogram), and the text is TOML's.
 
 ## Factors

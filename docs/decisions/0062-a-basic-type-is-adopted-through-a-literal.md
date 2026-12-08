@@ -13,8 +13,8 @@ Named functions are needed, rather than `From` impls, since Rust's orphan rule f
 `impl From<temporal::Date> for jiff::civil::Date`, when both types are foreign to it.
 
 The question was where the functions meet the codec. This is a **Fork**, worked out in the task
-`docs/tasks/2026-12-03-date-time-literals/adopt-basic-types.md`, and recorded after the code, which the codegen harness
-runs with the adoptions of `syntax/examples/codegen/basics/adopt.toml`.
+`docs/tasks/done/2026-12-03-date-time-literals/adopt-basic-types.md`, and recorded after the code, which the codegen
+harness runs with the adoptions of `syntax/examples/codegen/basics/adopt.toml`.
 
 ## Factors
 

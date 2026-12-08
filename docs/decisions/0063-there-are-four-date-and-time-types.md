@@ -7,7 +7,7 @@ string, which the checker could not check and the generated code could not give 
 and time types to add as basic types, as `Nat` is one, and what they are called.
 
 This is a **Fork**, recorded after the code, from the task document
-`docs/tasks/2026-12-03-date-time-literals/date-time-literals.md`.
+`docs/tasks/done/2026-12-03-date-time-literals/date-time-literals.md`.
 
 ## Factors
 
