@@ -320,7 +320,15 @@ impl Checker<'_> {
             temporal::Method::Part => Some(Ty::Nat),
             temporal::Method::Offset => Some(Ty::Int),
             temporal::Method::Half(half) => Some(Ty::Temporal(half)),
-            temporal::Method::Add => Some(Ty::Temporal(ty)),
+            temporal::Method::Add => {
+                if let Some(given) = given.filter(|given| known(given) && !matches!(given, Ty::Nat | Ty::Int)) {
+                    return fail(
+                        pos,
+                        format!("{} takes an Int or a Nat, and this is a {}", name, ty_text(&given)),
+                    );
+                }
+                Some(Ty::Temporal(ty))
+            }
             temporal::Method::Since => {
                 if let Some(given) = given.filter(|given| known(given) && !same(given, &Ty::Temporal(ty))) {
                     return fail(
