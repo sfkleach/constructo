@@ -1,0 +1,2 @@
+// Who added something, and when. Nothing here is about the quiz.
+enum Submission = Submission { by: String, on: Date };
