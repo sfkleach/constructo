@@ -76,8 +76,23 @@ The diagrams are also available as a [PDF](dt_grammar.pdf).
 
 ## Data-values grammar
 
-A values file is a sequence of values: numbers, strings, arrays, records, tuples and constructors, written in the
-untagged or tagged forms shown above. A value may also be the name of a const.
+A values file is a sequence of values: numbers, strings, dates and times, arrays, records, tuples and constructors,
+written in the untagged or tagged forms shown above. A value may also be the name of a const.
+
+A `Temporal` literal is the name of one of the four date and time types, an `@` and a string, as in
+`Date@"2026-12-03"`, `TimeOfDay@"14:30:00"`, `DateTime@"2026-12-03T14:30:00"` and
+`OffsetDateTime@"2026-12-03T14:30:00Z"`, with no space anywhere in it. The string is read as any string is, and its
+text must then be a valid value of the type, by the rules of TOML 1.1.0, which take it from RFC 3339:
+
+- A date is `YYYY-MM-DD`, with a year of exactly four digits.
+- A time is `HH:MM`, `HH:MM:SS` or `HH:MM:SS.fraction`, with at most 9 digits in the fraction.
+- A date-time is a date, a `T` and a time, and an offset date-time is a date-time followed by `Z`, `+HH:MM` or
+  `-HH:MM`. A lower-case `t` or `z`, or a space in place of the `T`, is accepted too.
+
+A date or time that does not exist, such as Feb 30, hour 24 or the leap second `:60`, is an error, and so is a fraction
+of more than 9 digits. A malformed literal is an error of the syntax, at its name, or in its string where the string is
+malformed. An `@` after any other name is an error, `Unknown literal type Foo`: it is reserved for the language. See
+[decision 64](../docs/decisions/0064-a-date-or-time-is-written-as-a-type-name-and-a-string.md).
 
 A `Tagged` value or a `ConstRef` may have a `Qualifier` in front, as in `bundle::Circle { radius: 1.0 }` or
 `com.example.shapes::origin`, which is described with the types grammar above.
@@ -95,7 +110,7 @@ declared.
 The rules are:
 
 `Data_Values`, `Value`, `Tagged`, `ConstRef`, `Qualifier`, `Part`, `Record`, `Member`, `Tuple`, `NamedArgument`,
-`Array`, `Number`, `Nat`, `Int`, `Float`, `String`, `TypeName`, `field-name`, `Comment`.
+`Array`, `Number`, `Nat`, `Int`, `Float`, `String`, `Temporal`, `TypeName`, `field-name`, `Comment`.
 
 ![Data-values grammar](dv_grammar.svg)
 
@@ -124,7 +139,7 @@ The diagrams give one rule for each level of precedence, from the loosest to the
 | `Unary` | `!` `-` | prefix |
 | `Postfix` | `.field`, `.method(...)`, `.0`, `[i]` | left |
 
-The `Nat`, `Float`, `String`, `TypeName` and `Qualifier` of the diagrams are those of the
+The `Nat`, `Float`, `String`, `Temporal`, `TypeName` and `Qualifier` of the diagrams are those of the
 [data-values grammar](#data-values-grammar), and a constructor is named as in a values file, as `Circle`,
 `shapes::Circle` or `acme.shapes::Circle`. A `name` starts with a lower-case letter or `_`, like a field name, but the
 reserved words are different. The keywords of a query are `if`, `then`, `elseif`, `else`, `endif`, `match`, `with`,

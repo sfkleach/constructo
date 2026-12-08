@@ -111,26 +111,31 @@ Every value is a JSON object that says what kind of value it is, so that its kin
 numbers are kept, and it can be read back as the same value. What is not kept is the text of the file around the
 values: comments, layout, and the spelling of the escapes in a string, since `"a"` and `"\u0061"` are the same string.
 
-| A value                        | Is written as                                                                      |
-|--------------------------------|------------------------------------------------------------------------------------|
-| `5`                            | `{"nat": "5"}`                                                                     |
-| `+5`, `-7`                     | `{"int": "+5"}`, `{"int": "-7"}`                                                   |
-| `1.50`                         | `{"float": "1.50"}`                                                                |
-| `"hi"`                         | `{"string": "hi"}`                                                                 |
-| `[1, 2]`                       | `{"array": [{"nat": "1"}, {"nat": "2"}]}`                                          |
-| `{ b: 1, a: 2 }`               | `{"record": {"b": {"nat": "1"}, "a": {"nat": "2"}}}`                               |
-| `red`                          | `{"const": "red"}`                                                                 |
-| `Quit`                         | `{"constructor": "Quit"}`                                                          |
-| `Move { x: 1 }`                | `{"constructor": "Move", "record": {"x": {"nat": "1"}}}`                           |
-| `Write("hi")`                  | `{"constructor": "Write", "tuple": [{"string": "hi"}]}`                            |
-| `Span(1, end: 3)`              | `{"constructor": "Span", "tuple": [{"nat": "1"}], "named": {"end": {"nat": "3"}}}` |
-| `Users[u1, Bob]`               | `{"constructor": "Users", "array": [{"const": "u1"}, {"constructor": "Bob"}]}`     |
+| A value             | Is written as                                                                      |
+|---------------------|------------------------------------------------------------------------------------|
+| `5`                 | `{"nat": "5"}`                                                                     |
+| `+5`, `-7`          | `{"int": "+5"}`, `{"int": "-7"}`                                                   |
+| `1.50`              | `{"float": "1.50"}`                                                                |
+| `"hi"`              | `{"string": "hi"}`                                                                 |
+| `Date@"2026-12-03"` | `{"date": "2026-12-03"}`                                                           |
+| `TimeOfDay@"14:30"` | `{"time_of_day": "14:30"}`                                                         |
+| `[1, 2]`            | `{"array": [{"nat": "1"}, {"nat": "2"}]}`                                          |
+| `{ b: 1, a: 2 }`    | `{"record": {"b": {"nat": "1"}, "a": {"nat": "2"}}}`                               |
+| `red`               | `{"const": "red"}`                                                                 |
+| `Quit`              | `{"constructor": "Quit"}`                                                          |
+| `Move { x: 1 }`     | `{"constructor": "Move", "record": {"x": {"nat": "1"}}}`                           |
+| `Write("hi")`       | `{"constructor": "Write", "tuple": [{"string": "hi"}]}`                            |
+| `Span(1, end: 3)`   | `{"constructor": "Span", "tuple": [{"nat": "1"}], "named": {"end": {"nat": "3"}}}` |
+| `Users[u1, Bob]`    | `{"constructor": "Users", "array": [{"const": "u1"}, {"constructor": "Bob"}]}`     |
 
 (The examples are shown on one line each. Pretty output spreads those that are wider than 80 characters, as above.)
 
 - **Numbers keep their text.** The number is a string, exactly as it was written, so `+5` keeps its plus, `1.50` its
   trailing zero and `-2.5e3` its exponent. A number is never made into a JSON number, so that none can be rounded.
 - **A string** is the decoded string, with its escapes resolved and then escaped again for JSON.
+- **A date or a time keeps its text,** as a number does: the decoded content of its string, exactly as it was written,
+  with a lower-case `t` or a missing `:SS` kept, so that it is read back as the same value. The keys are `date`,
+  `time_of_day`, `date_time` and `offset_date_time`.
 - **A name** is kept as it was written, and a qualifier is part of it: `shapes::Circle` and `a.b::red`. A name is a
   `constructor` if the last part of it starts with a capital letter, and a `const` if it starts with a lower-case letter
   or `_`. A const has no body.
@@ -209,22 +214,25 @@ for the check command.
 
 ### The mapping
 
-| A value                                  | Is written as                              |
-|------------------------------------------|--------------------------------------------|
-| `5`, `+5`, `-5`, `1.50`                  | `5`, `5`, `-5`, `1.50`                     |
-| `"hi"`                                   | `"hi"`                                     |
-| `[1, 2]`                                 | `[1, 2]`                                   |
-| an untagged record `{ b: 1, a: "x" }`    | `{"b": 1, "a": "x"}`                       |
-| `Bool`: `true`, `False`                  | `true`, `false`                            |
-| `Option`: `None`, `null`                 | `null`                                     |
-| `Option`: `Some(1)`                      | `1`                                        |
-| a const reference `five`                 | the value of the const, written as here    |
-| a bare constructor `Dot`                 | `"Dot"`                                    |
-| a record constructor `Circle { r: 1.0 }` | `{"Circle": {"r": 1.0}}`                   |
-| a tuple constructor `Pair(1, 2)`         | `{"Pair": [1, 2]}`                         |
-| a tuple with one parameter `Wrapper(5)`  | `{"Wrapper": 5}`                           |
-| a tuple with none, `Ping()`              | `{"Ping": []}`                             |
-| an array constructor `Items[1, 2]`       | `{"Items": [1, 2]}`                        |
+| A value                                   | Is written as                           |
+|-------------------------------------------|-----------------------------------------|
+| `5`, `+5`, `-5`, `1.50`                   | `5`, `5`, `-5`, `1.50`                  |
+| `"hi"`                                    | `"hi"`                                  |
+| `Date@"2026-12-03"`                       | `"2026-12-03"`                          |
+| `TimeOfDay@"14:30"`                       | `"14:30:00"`                            |
+| `OffsetDateTime@"2026-12-03t14:30+01:00"` | `"2026-12-03T14:30:00+01:00"`           |
+| `[1, 2]`                                  | `[1, 2]`                                |
+| an untagged record `{ b: 1, a: "x" }`     | `{"b": 1, "a": "x"}`                    |
+| `Bool`: `true`, `False`                   | `true`, `false`                         |
+| `Option`: `None`, `null`                  | `null`                                  |
+| `Option`: `Some(1)`                       | `1`                                     |
+| a const reference `five`                  | the value of the const, written as here |
+| a bare constructor `Dot`                  | `"Dot"`                                 |
+| a record constructor `Circle { r: 1.0 }`  | `{"Circle": {"r": 1.0}}`                |
+| a tuple constructor `Pair(1, 2)`          | `{"Pair": [1, 2]}`                      |
+| a tuple with one parameter `Wrapper(5)`   | `{"Wrapper": 5}`                        |
+| a tuple with none, `Ping()`               | `{"Ping": []}`                          |
+| an array constructor `Items[1, 2]`        | `{"Items": [1, 2]}`                     |
 
 - **Names.** The name of a constructor is the one that its enum declares, whatever project it is in and however the
   importing project has hidden or renamed it. `lib::Circle` from the project `com.example.lib` is `"Circle"`.
@@ -242,15 +250,21 @@ for the check command.
   allows neither (`+5` is `5` and `007` is `7`). A number in a `Float` slot that has no point or exponent gets `.0`, so
   `1` where a `Float` is expected is `1.0`, and a typed reader sees a float. The slot is the type that the value has
   when the whole of it has been checked, so in `[1, 2.5]` both are floats.
+- **Dates and times.** A date or a time is a JSON string in the canonical form, which is the RFC 3339 string that serde
+  writes for the types of chrono, time and jiff: `T` and `Z` in upper case, the seconds always written, a fraction with
+  the fewest digits that are exact and none if it is zero, and an offset of zero written `Z`.
 - **Bool and Option.** They are told by the project that declares them, and not by their names, so an enum of your own
   that is called `Bool` is an ordinary enum, and so are both of them under `--no-prelude`. `Some(x)` is written as `x`,
   and `None` and `null` as `null`.
 - **`Some(None)`.** An `Option` inside an `Option` is written as the one that is inside, and `Some(None)` would be read
   back as `None`, so it is an error: `Some(None) cannot be written as JSON, since it would read back as None`, at the
   value, with exit code 1. `Some(null)` is the same, since `null` is `None`.
-- **Omitted arguments.** The default of a type is the zero of a number (`0`, `0`, `0.0`), the empty string, the empty
-  array, the record of the defaults of the fields, and the first constructor of an enum with the defaults of its fields,
-  as [decision 18](../decisions/0018-an-omitted-named-argument-takes-the-default-of-its-type.md) says. For `Bool` that
+- **Omitted arguments.** The default of a type is the zero of a number (`0`, `0`, `0.0`), the empty string, midnight
+  for a `TimeOfDay` (`"00:00:00"`), the empty array, the record of the defaults of the fields, and the first
+  constructor of an enum with the defaults of its fields, as
+  [decision 18](../decisions/0018-an-omitted-named-argument-takes-the-default-of-its-type.md) says. A `Date`, a
+  `DateTime` and an `OffsetDateTime` have no default, and leaving one out is an error at the value, `Type Date has no
+  default value`. For `Bool` that
   is `false`, for `Option` it is `null`, and a one-parameter tuple is written as its one value.
 - **Consts.** A reference to a const is replaced by its value, which is checked again against the type that the
   reference has, so that it is written for that type. `five`, where `const five = 5;`, is `5` on its own and `5.0` where
@@ -294,23 +308,26 @@ is the text around the values, which is the comments, the layout and the spellin
 The document starts with the declaration `<?xml version="1.0" encoding="UTF-8"?>`, and its root is `values`, which is
 not a kind of value. The root holds the values, so a document is always a list, and there is no choice between one
 value and an array. Every other element is empty or holds only elements, and the text of a literal or a name is an
-attribute: `value` for a number or a string, and `name` for a name. A name is never made an element name, since a
-qualified name such as `shapes::Circle` is not a valid XML name.
+attribute: `value` for a number, a string, a date or a time, and `name` for a name. A name is never made an element
+name, since a qualified name such as `shapes::Circle` is not a valid XML name. A date or a time keeps its text, as in
+`json-exact`, and its elements are `date`, `time-of-day`, `date-time` and `offset-date-time`.
 
-| A value           | Is written as                                                                   |
-|-------------------|---------------------------------------------------------------------------------|
-| `5`               | `<nat value="5"/>`                                                              |
-| `+5`, `-7`        | `<int value="+5"/>`, `<int value="-7"/>`                                        |
-| `1.50`            | `<float value="1.50"/>`                                                         |
-| `"hi"`            | `<string value="hi"/>`                                                          |
-| `[1, 2]`          | `<array><nat value="1"/><nat value="2"/></array>`                               |
-| `{ b: 1, a: 2 }`  | `<record><field name="b">...</field><field name="a">...</field></record>`       |
-| `red`             | `<const name="red"/>`                                                           |
-| `Quit`            | `<constructor name="Quit"/>`                                                    |
-| `Move { x: 1 }`   | `<constructor name="Move"><record>...</record></constructor>`                   |
-| `Write("hi")`     | `<constructor name="Write"><tuple><string value="hi"/></tuple></constructor>`   |
-| `Span(1, end: 3)` | `<constructor name="Span"><tuple>...</tuple><named>...</named></constructor>`   |
-| `Users[u1, Bob]`  | `<constructor name="Users"><array>...</array></constructor>`                    |
+| A value             | Is written as                                                                 |
+|---------------------|-------------------------------------------------------------------------------|
+| `5`                 | `<nat value="5"/>`                                                            |
+| `+5`, `-7`          | `<int value="+5"/>`, `<int value="-7"/>`                                      |
+| `1.50`              | `<float value="1.50"/>`                                                       |
+| `"hi"`              | `<string value="hi"/>`                                                        |
+| `Date@"2026-12-03"` | `<date value="2026-12-03"/>`                                                  |
+| `TimeOfDay@"14:30"` | `<time-of-day value="14:30"/>`                                                |
+| `[1, 2]`            | `<array><nat value="1"/><nat value="2"/></array>`                             |
+| `{ b: 1, a: 2 }`    | `<record><field name="b">...</field><field name="a">...</field></record>`     |
+| `red`               | `<const name="red"/>`                                                         |
+| `Quit`              | `<constructor name="Quit"/>`                                                  |
+| `Move { x: 1 }`     | `<constructor name="Move"><record>...</record></constructor>`                 |
+| `Write("hi")`       | `<constructor name="Write"><tuple><string value="hi"/></tuple></constructor>` |
+| `Span(1, end: 3)`   | `<constructor name="Span"><tuple>...</tuple><named>...</named></constructor>` |
+| `Users[u1, Bob]`    | `<constructor name="Users"><array>...</array></constructor>`                  |
 
 (The examples are shown on one line each, and `...` stands for the elements inside.)
 
@@ -383,7 +400,8 @@ then `--stdin`, as for `--to`. There is no option to name an output file, since 
   is repeated, missing or unknown is an error at that key, and so is a body that is not one of `record`, `tuple` and
   `array`, and `named` without a `tuple`. The members of a `record` and of `named` are kept in the order written. A
   number is a JSON string, and its text must read back as a literal of the kind that its key names, so `"+5"` is an
-  `int` and is not a `nat`. A JSON number in its place is an error that says to write it as a string. A name has to be
+  `int` and is not a `nat`. A JSON number in its place is an error that says to write it as a string. The text of a
+  date or a time must be valid for its key, or it is an error at the text: `Invalid Date`. A name has to be
   one that data-values can have, a const for `const` and a constructor for `constructor`, and a field name for the
   members. The lexer and parser of data-values decide all of this, and the reader holds no second grammar.
 - **The JSON may be nested 401 levels,** since `json-exact` spends up to two on a value and an array of values is one
@@ -471,6 +489,10 @@ The shapes are those of `--to=json-typed` in reverse, which the type and the JSO
   is `1.0e3`.
   A number that the type cannot hold is an error at the number: `The number 1.5 does not fit Nat`, and so is a `-1`
   for a `Nat` or a `1e3` for an `Int`.
+- **A date or a time** is a JSON string in the place of one of the four types, read with the rules of the literal, so
+  every spelling that the literal accepts is accepted, and its text is kept: `"2026-12-03 14:30z"` for an
+  `OffsetDateTime` is `OffsetDateTime@"2026-12-03 14:30z"`. A string that is not valid is an error at the string,
+  `Invalid Date`, and anything other than a string is `Expected a string for Date, found a number`.
 - **Keys are strict.** A record, and a constructor with a record, has exactly the fields that the type gives, in any
   order, and the values are written in the order of the JSON. An unknown key is an error at the key, which lists the
   fields, a repeated key is an error at the second, and a missing field is an error at the object. Omitting a field

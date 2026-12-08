@@ -25,7 +25,8 @@ Diagram(
             NonTerminal('Record'),
             NonTerminal('Array'),
             NonTerminal('Number'),
-            NonTerminal('String')
+            NonTerminal('String'),
+            NonTerminal('Temporal')
         ),
         ZeroOrMore(Terminal('?'), Comment('experimental: some-query'))
     )
@@ -251,6 +252,22 @@ Diagram(
             )
         ),
         Terminal('"')
+    )
+)
+
+// Temporal
+Diagram(
+    Comment('Temporal'),
+    Sequence(
+        Choice(0,
+            Terminal('Date'),
+            Terminal('TimeOfDay'),
+            Terminal('DateTime'),
+            Terminal('OffsetDateTime')
+        ),
+        Terminal('@'),
+        NonTerminal('String'),
+        Comment('no space anywhere')
     )
 )
 

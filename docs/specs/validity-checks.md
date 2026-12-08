@@ -34,9 +34,10 @@ like a type, but its first letter is lower case, as in
 `enum Colour = Rgb(Nat, Nat, Nat); const colour: Colour = Rgb(255, 0, 0);`. They are told apart by where they are
 written, and by the first letter.
 
-The names of the basic types, `Nat`, `Int`, `Float` and `String`, cannot be given to a type, a constructor or a type
-parameter. They start with a capital letter, so they cannot be the name of a const either. They are always the basic
-types.
+The names of the basic types, `Nat`, `Int`, `Float`, `String`, `Date`, `TimeOfDay`, `DateTime` and
+`OffsetDateTime`, cannot be given to a type, a constructor or a type parameter. They start with a capital letter, so
+they cannot be the name of a const either. They are always the basic types. A schema that declares its own `Date` has
+to be renamed, which made 0.2.0 a breaking release.
 
 `const` is a reserved word, so it cannot be the name of a field. That is a syntax error, and so is a const whose name
 starts with a capital letter: `Expected const name that starts with a lower-case letter`.

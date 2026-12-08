@@ -40,9 +40,18 @@ assert_eq!(write_text(&values), "Move { x: 1, y: -2, by: \"me\" };\n");
 
 A `Value` has accessors, so a program can read the parts it wants without a `match` on its `kind`. The lookups
 `tag`, `members` and `field` give an `Option`. `require_field` and the conversions `as_str`, `as_array`, `as_bool`,
-`as_option`, `as_u64`, `as_i64` and `as_f64` give a `Result`, whose error says what was wrong and where, in the words of
-`constructo check`, such as `Missing field by in Move` or `Expected String but found Nat`. To change a tree in
-place, `require_field_mut` and `as_array_mut` give the same checks and errors, and a mutable reference.
+`as_option`, `as_u64`, `as_i64`, `as_f64`, `as_date`, `as_time_of_day`, `as_date_time` and `as_offset_date_time` give
+a `Result`, whose error says what was wrong and where, in the words of `constructo check`, such as `Missing field by in
+Move` or `Expected String but found Nat`. To change a tree in place, `require_field_mut` and `as_array_mut` give the
+same checks and errors, and a mutable reference.
+
+## Dates and times
+
+The module `temporal` has the types of the four date and time literals, `Date`, `TimeOfDay`, `DateTime` and
+`OffsetDateTime`, which the generated code and the accessors use. They have no dependencies: they parse and write the
+text, check the fields, and compare the values, and their parts are accessors, as `year()` and `hour()`. A program that
+wants its values in the types of chrono, time or jiff adopts the basic type when it generates the code, with two
+functions of its own that meet the codec at a `literal::Literal`, which holds the whole of a value of a basic type.
 
 ## Reading a stream
 
