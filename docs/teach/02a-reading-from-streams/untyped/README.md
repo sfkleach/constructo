@@ -20,7 +20,7 @@ To create a project like this yourself, start with:
 ```console
 $ cargo new read-bools-untyped
 $ cd read-bools-untyped
-$ cargo add constructo-runtime@0.1.3
+$ cargo add constructo-runtime@0.2.0
 ```
 
 ## How the program works

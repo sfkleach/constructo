@@ -28,7 +28,7 @@ There are no types this time, so there is no code to generate. We only need
 ```console
 $ cargo new bookmarks-untyped
 $ cd bookmarks-untyped
-$ cargo add constructo-runtime@0.1.3
+$ cargo add constructo-runtime@0.2.0
 ```
 
 You can follow along in the [complete study project](bookmarks-untyped/README.md)
