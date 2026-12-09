@@ -61,9 +61,15 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
   a little duplication such as `[n.yes, n.yes]` is allowed and `|n| [n, n]` still stops within a few steps. The default
   is 2. A node is every value of the tree: a number, a string, a date, an array, a record, a constructor and each of
   their parts, each counted once. It is not counted as `check` counts nodes against its own limits.
-- **A walk that passes the limit is an error of the run,** and the message says what happened and what to do: that the
-  walk visited more than `factor × nodes` values, in which file and where, and that `--walk-factor` can be raised if
-  the query builds new values.
+- **A value that the walk visits may not have more than that many nodes either.** The visits alone do not bound the
+  work, because a value is a tree of its own parts and `{ a: n, b: n }` holds two copies of `n`. The closure
+  `|n| [{ a: n, b: n }]` makes one child at each step, so it visits few values, but the value doubles each time and
+  memory runs out within about twenty steps. The size of each child is checked as the closure gives it, so a value is
+  never made from one that is already too large. A closure that only picks out parts of its node can never pass this,
+  since a part is no bigger than the whole.
+- **A walk that passes either limit is an error of the run,** and the message says what happened and what to do: that
+  the walk visited more than `factor × nodes` values, or that a value in it had more than that many nodes, in which
+  file and where, and that `--walk-factor` can be raised if the query builds new values.
 
 ## Consequences
 
@@ -75,8 +81,15 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
 - **Accepted cost:** a closure that makes data from almost nothing, such as counting from `0` to `10` with
   `|n| if n < 10 then [n + 1] else []`, has a one-node input and so fails. `walk_match` is for walking trees, not for
   generating sequences, and the error says which option to raise.
-- The count of nodes is one more pass over each input value that is walked. It is linear, and the parse that comes
-  before it is as large.
+- The count of nodes is one more pass over each input value that is walked, and over each child that the closure
+  gives. It is linear, and each child has been copied already, which is as large.
+- **The size of a value that the closure builds is found after it is built.** A single closure that nests the doubling
+  in its own text, such as `{ a: { a: n, b: n }, b: { a: n, b: n } }` to any depth, still makes that much before the
+  check. That is exponential only in the text of the query, which was so before `walk_match`. A size that is kept with
+  each value, so that the size of `{ a: n, b: n }` is known before it is copied, would bound that as well. It cannot be
+  kept in `Value`, whose fields are public and can be changed by a program, so it would be in the query's `Item`, and
+  every constructor of the evaluator would check it. That is a later step, together with the limits on consts of
+  `docs/tasks/todo/2026-10-21-const-reference-limits/`, which count the expanded size in the same way.
 - The language still has no recursion. A walk is the one place where it iterates without a bound written in the query.
 
 ## Options and Outcome

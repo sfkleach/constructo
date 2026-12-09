@@ -1215,12 +1215,37 @@ impl Walk {
         }
     }
 
-    /// The children of a node: none if it does not match the closure's parameter.
+    /// The error of a walk that has passed a limit, at the value that it started from.
+    fn too_much(&self, what: &str, unit: &str, limit: usize) -> Failure {
+        Failure::Error(Diagnostic::new(
+            &self.root_src,
+            self.root_pos,
+            format!(
+                "{} more than {} {}, which is {} times the {} nodes of the value that it started from; raise \
+                 --walk-factor if the closure builds new values",
+                what,
+                limit,
+                unit,
+                walk_factor(),
+                self.root_nodes
+            ),
+        ))
+    }
+
+    /// The children of a node: none if it does not match the closure's parameter. A child may not have more nodes
+    /// than the walk may visit. A closure that only picks out parts of its node can never pass that, but one that
+    /// builds values, such as `|n| [{ a: n, b: n }]`, doubles a value at each step, and the visits alone would let it
+    /// grow until memory ran out. The check is made on each child as it arrives, so a value is never made from one
+    /// that is already too large.
     fn children(&self, node: &Item) -> R<Vec<Item>> {
-        match apply(&self.closure, &self.env, node)? {
-            None => Ok(Vec::new()),
-            Some(val) => into_stream(val)?.collect(),
+        let children: Vec<Item> = match apply(&self.closure, &self.env, node)? {
+            None => return Ok(Vec::new()),
+            Some(val) => into_stream(val)?.collect::<R<_>>()?,
+        };
+        if children.iter().any(|child| nodes(&child.value) > self.budget) {
+            return Err(self.too_much("A value in this walk has", "nodes", self.budget));
         }
+        Ok(children)
     }
 
     fn step(&mut self) -> Option<R<Item>> {
@@ -1255,17 +1280,7 @@ impl Walk {
         };
         self.visited += 1;
         if self.visited > self.budget {
-            return Some(Err(Failure::Error(Diagnostic::new(
-                &self.root_src,
-                self.root_pos,
-                format!(
-                    "This walk visited more than {} values, which is {} times the {} nodes of the value that it \
-                     started from; raise --walk-factor if the closure builds new values",
-                    self.budget,
-                    walk_factor(),
-                    self.root_nodes
-                ),
-            ))));
+            return Some(Err(self.too_much("This walk visited", "values", self.budget)));
         }
         self.expand = Some(next.clone());
         Some(Ok(next))
