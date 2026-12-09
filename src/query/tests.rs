@@ -1430,3 +1430,31 @@ fn walk_match_is_checked_against_the_types() {
     let e = typed(TREE_TYPES, TREE, "#values.walk_match(|Twig { x }| [x])", Some("Node")).unwrap_err();
     assert!(e.starts_with("before any value"), "{}", e);
 }
+
+#[test]
+fn a_value_that_the_walk_builds_may_not_outgrow_the_limit() {
+    // Each step doubles the value, and one child is visited at a time, so the visits alone would not stop it. The array
+    // has 17 nodes, so a value may have 34, and the first child, a record of two copies of it, has 35.
+    let zeroes = "[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];";
+    let e = err(zeroes, "#values.walk_match(|n| [{ a: n, b: n }]).count()");
+    assert!(
+        e.contains("A value in this walk has more than 34 nodes")
+            && e.contains("2 times the 17 nodes")
+            && e.contains("--walk-factor"),
+        "{}",
+        e
+    );
+    // A bigger factor lets the first child through, and the second, which has 71 nodes, is too much for 68.
+    let e = with_walk_factor(4, || err(zeroes, "#values.walk_match(|n| [{ a: n, b: n }]).count()"));
+    assert!(e.contains("more than 68 nodes"), "{}", e);
+    // A closure that only picks out parts is never near it, and a walk that visits too many values still says so.
+    assert_eq!(
+        with_walk_factor(1, || ok(
+            TREE,
+            "#values.walk_match(|Branch { left, right }| [left, right]).count()"
+        )),
+        "5;"
+    );
+    let e = err("{ a: 1, b: 2 };", "#values.walk_match(|n| [n]).count()");
+    assert!(e.contains("This walk visited more than 6 values"), "{}", e);
+}

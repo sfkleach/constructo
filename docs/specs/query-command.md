@@ -80,10 +80,11 @@ own. How a query is written is given by the
   children": `|n| [n.yes, n.no]` is an error at an `Answer`. The children are of the type of the node, which a typed
   query with a known type checks before any value is read, and an array is walked with `iter()`. A walk may visit at
   most `--walk-factor` times the number of nodes of the input value that it started from, which is 2 if the option is
-  not given, and every value, part of a value and constructor is a node. Going past it is an error at that value,
-  which says what to raise: `--walk-factor=N`, a whole number of at least 1. A closure that only picks out parts of
-  its node can never pass the factor 1, so the limit is only reached by a closure that makes new values or gives the
-  same child more than once.
+  not given, and every value, part of a value and constructor is a node. No value that the walk visits may have more
+  nodes than that either, so a closure that doubles a value at each step is stopped. Going past either is an error at
+  that value, which says what to raise: `--walk-factor=N`, a whole number of at least 1. A closure that only picks
+  out parts of its node can never pass the factor 1, so the limits are only reached by a closure that makes new values
+  or gives the same child more than once.
 - **Values.** `v.x` is a field of a record, bare or as a constructor's body, or
   a named argument of a tuple. `v.0` is an argument by position. `v[i]` is an
   element of an array, and an error when out of range. Arrays have `len`,
