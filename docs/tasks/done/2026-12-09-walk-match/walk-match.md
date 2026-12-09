@@ -19,7 +19,8 @@ The change is meant for the release 0.2.1.
    the closure's body must give an array or an iterator. An array is walked with `iter()`, which the decision
    is changed to say.
 2. **Typed check.** In `src/query/typed_check.rs` the result has the type of the elements, and when the closure's
-   array has a known element type that is not the type of the elements, the query is refused before any data is read.
+   array has a known element type that is not the type of the elements, the query is refused before it evaluates
+   any value.
 3. **Walk.** In `src/query/eval.rs`, for each value of the input: count its nodes, set the budget to the factor times
    that count, and walk it lazily, pre-order and depth first, with a stack of the children still to be visited. The
    children of a node are found when the walk next asks for it, so `take` and `find` do not run the closure early.
@@ -41,5 +42,5 @@ The change is meant for the release 0.2.1.
   reuse that count.
 - The default factor is 2.
 - The typed check compares the items of an array that is written in the closure with the type of the node, since such
-  an array has no type of its own in the checker. A child of the wrong type is found before any data is read only when
-  the type of the values is known.
+  an array has no type of its own in the checker. A child of the wrong type is found before the query evaluates
+  any value only when the type of the values is known.

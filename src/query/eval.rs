@@ -1235,8 +1235,9 @@ impl Walk {
     /// The children of a node: none if it does not match the closure's parameter. A child may not have more nodes
     /// than the walk may visit. A closure that only picks out parts of its node can never pass that, but one that
     /// builds values, such as `|n| [{ a: n, b: n }]`, doubles a value at each step, and the visits alone would let it
-    /// grow until memory ran out. The check is made on each child as it arrives, so a value is never made from one
-    /// that is already too large.
+    /// grow until memory ran out. All the children that the closure gives are checked before any of them is
+    /// yielded, so a value is never made from one that is already too large, and a later oversized child fails the walk
+    /// before an earlier valid one is yielded.
     fn children(&self, node: &Item) -> R<Vec<Item>> {
         let children: Vec<Item> = match apply(&self.closure, &self.env, node)? {
             None => return Ok(Vec::new()),
