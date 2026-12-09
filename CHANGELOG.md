@@ -2,13 +2,16 @@
 
 Following the style in https://keepachangelog.com/en/1.0.0/
 
-## Unreleased
+## v0.2.1 - 2026-12-09
 
 ### Added
 
 - `query` has `walk_match`, which walks a recursive value to a depth that the query does not know: its closure takes a
   node to the array of its children. A walk may visit at most `--walk-factor` times the number of nodes of the value
   that it started from, which is 2 by default (decision 67).
+
+`constructo-runtime` has no changes. It takes the version 0.2.1 because the two crates are released together with one
+version.
 
 ## v0.2.0 - 2026-12-08
 
