@@ -4,7 +4,7 @@
 //! `if v.ok then 1 else "failed" endif` is refused up front, and what comes from the data is checked by the evaluator
 //! as each value arrives. This also checks the rules of the language that do not depend on types: where `#values`, a
 //! closure and an assignment may be, that the names are bound, and that a closure's parameter must always match except
-//! in `filter_match`.
+//! in `filter_match` and `walk_match`.
 
 use super::eval::canonical;
 use super::number::kind_of;
@@ -161,7 +161,7 @@ fn stream_method(name: &str) -> Option<(Arg, K)> {
     let option = K::Fixed(Fixed::Ctor);
     Some(match name {
         "map" | "filter" | "filter_map" | "flat_map" => (Arg::Closure, K::Iter),
-        "filter_match" => (Arg::RefutableClosure, K::Iter),
+        "filter_match" | "walk_match" => (Arg::RefutableClosure, K::Iter),
         "take" | "skip" => (Arg::Nat, K::Iter),
         "nth" => (Arg::Nat, option),
         "next" | "last" => (Arg::None, option),
@@ -684,6 +684,19 @@ impl Checker {
                             closure.body.pos,
                             format!(
                                 "The closure of flat_map must give an iterator or an array, and this is {}",
+                                f.describe()
+                            ),
+                        );
+                    }
+                }
+            }
+            "walk_match" => {
+                if let K::Fixed(f) = body {
+                    if f != Fixed::Array {
+                        return fail(
+                            closure.body.pos,
+                            format!(
+                                "The closure of walk_match must give the array of the children, and this is {}",
                                 f.describe()
                             ),
                         );

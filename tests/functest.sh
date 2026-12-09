@@ -2345,6 +2345,8 @@ echo "--- query ---"
 query_dir="$(mktemp -d)"
 printf 'Move { x: 1, y: 2 };\nQuit;\nMove { x: 3, y: 4 };\n' >"$query_dir/moves.values"
 printf '[1, 2];\n[];\n[5, 6, 7];\n' >"$query_dir/arrays.values"
+printf 'Branch { left: Leaf { n: 1 }, right: Branch { left: Leaf { n: 2 }, right: Leaf { n: 3 } } };\n' \
+    >"$query_dir/tree.values"
 
 # Runs query, and requires exit code 0, no errors and the output, with each line of it joined by a space.
 expect_query() {
@@ -2418,6 +2420,17 @@ expect_query "a result that is not an iterator is one value" "1;" -e '#values.fi
 expect_query "collect, compact" "[[1, 2], [], [5, 6, 7]];" --compact -e '#values.collect()' "$query_dir/arrays.values"
 expect_query "take stops reading early" "Move { x: 1, y: 2 };" -e '#values.take(1)' "$query_dir/moves.values" \
     "$query_dir/missing.values"
+expect_query "walk_match finds the leaves of a tree" "1; 2; 3;" \
+    -e '#values.walk_match(|Branch { left, right }| [left, right]).filter_match(|Leaf { n }| n)' "$query_dir/tree.values"
+expect_query "walk_match with the factor 1 visits each node once" "5;" \
+    --walk-factor=1 -e '#values.walk_match(|Branch { left, right }| [left, right]).count()' "$query_dir/tree.values"
+expect_query_error "a walk that never ends is stopped by the factor" 1 "" \
+    "ERROR: This walk visited more than 16 values, which is 2 times the 8 nodes" \
+    -e '#values.walk_match(|n| [n]).count()' "$query_dir/tree.values"
+expect_query "a larger walk factor lets a walk go on" "24;" --walk-factor=3 \
+    -e '#values.walk_match(|n| [n]).take(24).count()' "$query_dir/tree.values"
+expect_query_error "the walk factor is at least 1" 2 "" "error: invalid value '0' for '--walk-factor <N>'" \
+    --walk-factor=0 -e '#values' "$query_dir/tree.values"
 expect_query "a pipe among the files is read whole" "1;" -e '#values.count()' <(printf '1;\n')
 expect_query "update" "{ a: 10, b: { c: 20 } };" -e '#values.map(|v| v.update(|v| v.a = 10).update(|v| v.b.c = 20))' \
     --stdin < <(printf '{ a: 1, b: { c: 2 } };\n')
@@ -2478,7 +2491,7 @@ rm -f "$query_dir/app/constructo.lock" "$query_dir/app/constructo.toml" "$query_
     "$query_dir/lib/constructo.toml" "$query_dir/lib/shapes.types" "$query_dir/scene.values"
 rmdir "$query_dir/app" "$query_dir/lib"
 rm -f "$query_dir/out" "$query_dir/err" "$query_dir/moves.values" "$query_dir/arrays.values" "$query_dir/r.types" \
-    "$query_dir/order.types" "$query_dir/order.values" \
+    "$query_dir/order.types" "$query_dir/order.values" "$query_dir/tree.values" \
     "$query_dir/r.values" "$query_dir/shapes.values"
 rmdir "$query_dir"
 echo ""

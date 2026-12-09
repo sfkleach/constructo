@@ -14,7 +14,7 @@ use crate::ast::{Argument, Member, TaggedBody, Value, ValueKind};
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::typecheck::TemporalType;
 use crate::typecheck::{bind_arguments, Ty};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -49,6 +49,26 @@ pub fn with_typing<T>(typing: Option<Rc<Typing>>, f: impl FnOnce() -> T) -> T {
     let result = f();
     TYPING.with(|t| *t.borrow_mut() = saved);
     result
+}
+
+/// The factor of a walk, when the command line does not give one.
+pub const DEFAULT_WALK_FACTOR: usize = 2;
+
+thread_local! {
+    static WALK_FACTOR: Cell<usize> = const { Cell::new(DEFAULT_WALK_FACTOR) };
+}
+
+/// Runs `f` with the factor that limits a `walk_match`: it may visit at most that many times the number of nodes in
+/// the value that it started from.
+pub fn with_walk_factor<T>(factor: usize, f: impl FnOnce() -> T) -> T {
+    let saved = WALK_FACTOR.with(|w| w.replace(factor));
+    let result = f();
+    WALK_FACTOR.with(|w| w.set(saved));
+    result
+}
+
+fn walk_factor() -> usize {
+    WALK_FACTOR.with(|w| w.get())
 }
 
 fn typing() -> Option<Rc<Typing>> {
@@ -1020,6 +1040,10 @@ fn stream_method(
                 }
             })))
         }
+        "walk_match" => {
+            let c = closure_arg(args, 0, name, pos)?.clone();
+            many(Box::new(Walk::new(stream, c, env)))
+        }
         "flat_map" => {
             let c = closure_arg(args, 0, name, pos)?.clone();
             let mut current: Option<Stream> = None;
@@ -1137,6 +1161,131 @@ fn stream_method(
 }
 
 /// `skip`, which skips lazily, so that an error in a skipped value is still reported.
+/// The number of nodes in a value: each value is one, and so is each part of it, however deep.
+fn nodes(value: &Value) -> usize {
+    1 + match &value.kind {
+        ValueKind::Array(items) => items.iter().map(nodes).sum(),
+        ValueKind::Record(members) => members.iter().map(|m| nodes(&m.value)).sum(),
+        ValueKind::Tagged { body, .. } => match body {
+            None => 0,
+            Some(TaggedBody::Record(members)) => members.iter().map(|m| nodes(&m.value)).sum(),
+            Some(TaggedBody::Tuple(args)) => args.iter().map(|a| nodes(&a.value)).sum(),
+            Some(TaggedBody::Array(items)) => items.iter().map(nodes).sum(),
+        },
+        _ => 0,
+    }
+}
+
+/// The values of `walk_match`: each value of the input, then everything that the closure finds under it, before the
+/// next value of the input. A node is followed by its children in the order that the closure gives them, so the order
+/// is pre-order and depth first. The children of a node are found when the walk asks for the one after it, so that
+/// `take` and `find` do not run the closure early.
+struct Walk {
+    roots: Stream,
+    closure: Rc<Closure>,
+    env: Env,
+    /// The children still to be visited, of the nodes on the way down from the value that the walk started from; the
+    /// innermost is last.
+    stack: Vec<std::vec::IntoIter<Item>>,
+    /// The node that has been given out, whose children have not been looked for.
+    expand: Option<Item>,
+    /// Where the walk started, for the message of an error, and how much it may visit.
+    root_src: Rc<str>,
+    root_pos: Pos,
+    root_nodes: usize,
+    budget: usize,
+    visited: usize,
+    failed: bool,
+}
+
+impl Walk {
+    fn new(roots: Stream, closure: Rc<Closure>, env: Env) -> Walk {
+        Walk {
+            roots,
+            closure,
+            env,
+            stack: Vec::new(),
+            expand: None,
+            root_src: query_src(),
+            root_pos: Pos { line: 1, col: 1 },
+            root_nodes: 0,
+            budget: 0,
+            visited: 0,
+            failed: false,
+        }
+    }
+
+    /// The children of a node: none if it does not match the closure's parameter.
+    fn children(&self, node: &Item) -> R<Vec<Item>> {
+        match apply(&self.closure, &self.env, node)? {
+            None => Ok(Vec::new()),
+            Some(val) => into_stream(val)?.collect(),
+        }
+    }
+
+    fn step(&mut self) -> Option<R<Item>> {
+        if let Some(node) = self.expand.take() {
+            match self.children(&node) {
+                Ok(children) => self.stack.push(children.into_iter()),
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        // The next node under the value that the walk started from, or else the next value of the input.
+        let next = loop {
+            match self.stack.last_mut() {
+                Some(top) => match top.next() {
+                    Some(item) => break item,
+                    None => {
+                        self.stack.pop();
+                    }
+                },
+                None => {
+                    let root = match self.roots.next()? {
+                        Ok(root) => root,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    self.root_src = root.src.clone();
+                    self.root_pos = root.value.pos;
+                    self.root_nodes = nodes(&root.value);
+                    self.budget = self.root_nodes.saturating_mul(walk_factor());
+                    self.visited = 0;
+                    break root;
+                }
+            }
+        };
+        self.visited += 1;
+        if self.visited > self.budget {
+            return Some(Err(Failure::Error(Diagnostic::new(
+                &self.root_src,
+                self.root_pos,
+                format!(
+                    "This walk visited more than {} values, which is {} times the {} nodes of the value that it \
+                     started from; raise --walk-factor if the closure builds new values",
+                    self.budget,
+                    walk_factor(),
+                    self.root_nodes
+                ),
+            ))));
+        }
+        self.expand = Some(next.clone());
+        Some(Ok(next))
+    }
+}
+
+impl Iterator for Walk {
+    type Item = R<Item>;
+
+    fn next(&mut self) -> Option<R<Item>> {
+        if self.failed {
+            return None;
+        }
+        let result = self.step();
+        // An error ends the walk, as it ends a `flat_map`, since the place to carry on from is not known.
+        self.failed = matches!(result, Some(Err(_)));
+        result
+    }
+}
+
 struct Skip {
     stream: Stream,
     left: usize,

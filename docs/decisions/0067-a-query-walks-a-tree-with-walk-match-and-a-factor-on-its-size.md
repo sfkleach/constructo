@@ -26,7 +26,8 @@ The record is of a **proposal**, written before the code. The implementation is 
 
 ## Decision
 
-**`walk_match` is an adaptor of an iterator or an array,** and its closure takes a node to the array of its children:
+**`walk_match` is an adaptor of an iterator,** and its closure takes a node to the array of its children. An array is
+walked with `iter()`, as it is for the other adaptors:
 
 ```
 #values.walk_match(|Question { yes, no, .. }| [yes, no]).filter_match(|Answer { thing, .. }| thing)
@@ -44,7 +45,9 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
 - **The order is pre-order and depth first,** the order in which the tree is written, and the result is lazy, so
   `take` and `find` stop the walk early.
 - **The closure returns an array of the type it took,** `T -> [T]`. Both children of a `Node` are a `Node`. A type
-  with children of different types holds them in an enum. In a typed query this is checked before any data is read.
+  with children of different types holds them in an enum. In a typed query whose type for the values is known, as
+  with `--type`, this is checked before any data is read: each child of an array that is written in the closure
+  is compared with the type of the node. Otherwise it is found as the walk reaches the child.
 - **There is no plain `walk`,** which would force a `match` with an arm for the leaves into every closure. The suffix
   `_match` says that the parameter may not match, as it does in `filter_match`, and not that a pattern is required.
 
@@ -55,8 +58,9 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
 - **A factor of 1 allows exactly the walks that only pick out parts of their argument,** which visit each node at most
   once. Anything over that is a closure that builds values or returns the same child twice.
 - **The factor is an option of `query`, `--walk-factor=N`,** a whole number of at least 1. The default is small, so that
-  a little duplication such as `[n.yes, n.yes]` is allowed and `|n| [n, n]` still stops within a few steps. The value of
-  the default, and whether a node is counted as `check` counts it, are for the task to settle.
+  a little duplication such as `[n.yes, n.yes]` is allowed and `|n| [n, n]` still stops within a few steps. The default
+  is 2. A node is every value of the tree: a number, a string, a date, an array, a record, a constructor and each of
+  their parts, each counted once. It is not counted as `check` counts nodes against its own limits.
 - **A walk that passes the limit is an error of the run,** and the message says what happened and what to do: that the
   walk visited more than `factor × nodes` values, in which file and where, and that `--walk-factor` can be raised if
   the query builds new values.

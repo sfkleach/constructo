@@ -312,6 +312,11 @@ The settings file is read for [global] and [experimental].",
         #[arg(long)]
         stdin: bool,
 
+        /// The most that a walk_match may visit, as a multiple of the number of nodes in the value that it starts
+        /// from [default: 2]
+        #[arg(long, value_name = "N")]
+        walk_factor: Option<std::num::NonZeroUsize>,
+
         #[command(flatten)]
         typing: TypingArgs,
 
@@ -763,6 +768,7 @@ fn main() -> ExitCode {
             type_expr,
             compact,
             stdin,
+            walk_factor,
             typing,
             experimental: _,
             no_experimental: _,
@@ -817,7 +823,11 @@ fn main() -> ExitCode {
                 }
             }
             let checked = match query::check(read, typed) {
-                Ok(expr) => GivenQuery { expr, name: query_name },
+                Ok(expr) => GivenQuery {
+                    expr,
+                    name: query_name,
+                    walk_factor: walk_factor.map_or(query::DEFAULT_WALK_FACTOR, |n| n.get()),
+                },
                 Err(diagnostic) => {
                     eprintln!("{}", of_query(diagnostic, &query_name));
                     return ExitCode::from(EXIT_USAGE);
@@ -1132,6 +1142,8 @@ fn convert_files(stdin: bool, options: &ConvertOptions, files: &[PathBuf]) -> Ex
 struct GivenQuery {
     expr: query::syntax::Expr,
     name: String,
+    /// The most that a `walk_match` may visit, as a multiple of the nodes of the value that it starts from.
+    walk_factor: usize,
 }
 
 /// Runs a query, which has been read and checked, over the values of the files and then of the standard input. The
@@ -1173,8 +1185,10 @@ fn query_files(
     }
     let values = query::stream_of(reads.into_iter(), experimental);
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-    let result = query::run(&query.expr, values, &mut |value| {
-        out.write_all(render(value, compact).as_bytes())
+    let result = query::with_walk_factor(query.walk_factor, || {
+        query::run(&query.expr, values, &mut |value| {
+            out.write_all(render(value, compact).as_bytes())
+        })
     });
     match result {
         Ok(()) => match out.flush() {
@@ -1223,8 +1237,10 @@ fn query_typed_files(
     let names = query::constructor_names(&query.expr);
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let result = query_typed(&sources, &layout, options, &names, type_text, &mut |inputs| {
-        query::run_typed(&query.expr, inputs, &mut |value| {
-            out.write_all(render(value, compact).as_bytes())
+        query::with_walk_factor(query.walk_factor, || {
+            query::run_typed(&query.expr, inputs, &mut |value| {
+                out.write_all(render(value, compact).as_bytes())
+            })
         })
     });
     match result {
