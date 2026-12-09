@@ -374,11 +374,13 @@ impl Checker<'_> {
         match r {
             TK::Iter(element) => {
                 let body = match &closure {
+                    Some(c) if name == "walk_match" => self.walk_closure(c, element.as_ref())?,
                     Some(c) => self.closure(c, element.as_ref())?,
                     None => None,
                 };
                 Ok(match name {
                     "map" | "filter_match" => TK::Iter(body),
+                    "walk_match" => TK::Iter(element),
                     "flat_map" => TK::Iter(body.and_then(|t| self.element(&t))),
                     "filter" | "take" | "skip" | "filter_map" => {
                         TK::Iter(if name == "filter_map" { None } else { element })
@@ -417,6 +419,47 @@ impl Checker<'_> {
         let body = self.value(&closure.body);
         self.scope.truncate(mark);
         body
+    }
+
+    /// Checks the closure of `walk_match`, whose children must be of the type of the node, so that the walk can go on
+    /// to the children's children. An array that is written in the closure has no type of its own, so each item of it
+    /// is compared with the node's type, and any other body is compared by the type of its elements.
+    fn walk_closure(&mut self, closure: &Closure, node: Option<&Ty>) -> R<Option<Ty>> {
+        let mark = self.scope.len();
+        if let Some(p) = closure.params.first() {
+            self.pattern(p, node)?;
+        }
+        let found: Vec<(Pos, Ty)> = match &closure.body.kind {
+            ExprKind::Array(items) => {
+                let mut found = Vec::new();
+                for item in items {
+                    if let Some(ty) = self.value(item)? {
+                        found.push((item.pos, ty));
+                    }
+                }
+                found
+            }
+            _ => match self.value(&closure.body)?.and_then(|ty| self.element(&ty)) {
+                Some(ty) => vec![(closure.body.pos, ty)],
+                None => Vec::new(),
+            },
+        };
+        self.scope.truncate(mark);
+        if let Some(node) = node.filter(|node| known(node)) {
+            for (pos, ty) in found {
+                if known(&ty) && !same(&ty, node) {
+                    return fail(
+                        pos,
+                        format!(
+                            "The closure of walk_match gives a child that is {}, and the values that it walks are {}",
+                            ty_text(&ty),
+                            ty_text(node)
+                        ),
+                    );
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Checks the closure of `update`: the path must be in the type, and the new value must fit there.

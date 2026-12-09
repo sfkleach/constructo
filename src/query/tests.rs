@@ -1284,3 +1284,149 @@ fn a_const_that_an_input_names_fits_by_its_declared_type() {
     let e = typed_err(types, input, "#values.map(|h| h.update(|x| x.n = h.f))");
     assert!(e.contains("does not fit"), "{}", e);
 }
+
+// Walking a tree with walk_match.
+
+const TREE: &str = "Branch { left: Leaf { n: 1 }, right: Branch { left: Leaf { n: 2 }, right: Leaf { n: 3 } } };";
+const TREE_TYPES: &str = "enum Node = Leaf { n: Nat }, Branch { left: Node, right: Node };";
+
+#[test]
+fn walk_match_visits_every_node_before_order_and_all() {
+    let walk = "#values.walk_match(|Branch { left, right }| [left, right])";
+    assert_eq!(
+        ok(
+            TREE,
+            &format!(
+                "{}.map(|n| match n {{ Leaf {{ n }} => n, Branch {{ .. }} => 0 }})",
+                walk
+            )
+        ),
+        "0; 1; 0; 2; 3;"
+    );
+    assert_eq!(ok(TREE, &format!("{}.count()", walk)), "5;");
+    assert_eq!(
+        ok(TREE, &format!("{}.filter_match(|Leaf {{ n }}| n)", walk)),
+        "1; 2; 3;"
+    );
+}
+
+#[test]
+fn a_node_that_does_not_match_has_no_children() {
+    assert_eq!(
+        ok(
+            "Leaf { n: 1 };",
+            "#values.walk_match(|Branch { left, right }| [left, right])"
+        ),
+        "Leaf { n: 1 };"
+    );
+}
+
+#[test]
+fn walk_match_accepts_a_plain_name_and_matches_inside() {
+    assert_eq!(
+        ok(
+            TREE,
+            "#values.walk_match(|n| match n { Branch { left, right } => [left, right], _ => [] }).count()"
+        ),
+        "5;"
+    );
+}
+
+#[test]
+fn a_missing_field_is_not_taken_for_no_children() {
+    let e = err(TREE, "#values.walk_match(|n| [n.left, n.right]).count()");
+    assert!(e.contains("has no field left"), "{}", e);
+}
+
+#[test]
+fn each_input_value_is_walked_in_turn() {
+    assert_eq!(
+        ok(
+            "Branch { left: Leaf { n: 1 }, right: Leaf { n: 2 } }; Leaf { n: 3 };",
+            "#values.walk_match(|Branch { left, right }| [left, right]).filter_match(|Leaf { n }| n)"
+        ),
+        "1; 2; 3;"
+    );
+}
+
+#[test]
+fn the_children_of_a_node_are_only_found_when_the_walk_goes_on() {
+    // The walk gives the root, its child and the child's child, and only a fourth item runs the closure on `1`.
+    let input = "{ next: { next: 1 } };";
+    assert_eq!(ok(input, "#values.walk_match(|n| [n.next]).take(3).count()"), "3;");
+    let e = err(input, "#values.walk_match(|n| [n.next]).take(4).count()");
+    assert!(e.contains("has no fields"), "{}", e);
+}
+
+#[test]
+fn a_walk_that_never_ends_is_stopped_by_the_factor() {
+    // The value has 3 nodes, so the walk may visit 6 of them.
+    let e = err("{ a: 1, b: 2 };", "#values.walk_match(|n| [n]).count()");
+    assert!(
+        e.contains("more than 6 values") && e.contains("2 times the 3 nodes") && e.contains("--walk-factor"),
+        "{}",
+        e
+    );
+    // Duplicating a child doubles every level, which is stopped as well.
+    let e = err(TREE, "#values.walk_match(|n| [n, n]).count()");
+    assert!(e.contains("more than"), "{}", e);
+}
+
+#[test]
+fn the_factor_one_allows_only_walks_that_pick_out_parts() {
+    let walk = "#values.walk_match(|Branch { left, right }| [left, right]).count()";
+    assert_eq!(with_walk_factor(1, || ok(TREE, walk)), "5;");
+    // The tree has 8 nodes, and the root with 8 copies of its left leaf is 9 values.
+    let copies = ["left"; 8].join(", ");
+    let e = with_walk_factor(1, || {
+        err(
+            TREE,
+            &format!("#values.walk_match(|Branch {{ left, .. }}| [{}]).count()", copies),
+        )
+    });
+    assert!(
+        e.contains("more than 8 values") && e.contains("1 times the 8 nodes"),
+        "{}",
+        e
+    );
+}
+
+#[test]
+fn a_walk_that_makes_data_needs_a_larger_factor() {
+    // From the one node `0` the walk makes 11 values, so it needs the factor 11.
+    let count = "#values.walk_match(|n| if n < 10 then [n + 1] else [] endif).count()";
+    assert_eq!(with_walk_factor(11, || ok("0;", count)), "11;");
+    let e = with_walk_factor(10, || err("0;", count));
+    assert!(e.contains("more than 10 values"), "{}", e);
+}
+
+#[test]
+fn the_closure_of_walk_match_must_give_an_array() {
+    let e = err(TREE, "#values.walk_match(|n| 1)");
+    assert!(
+        e.starts_with("before any value") && e.contains("must give the array of the children"),
+        "{}",
+        e
+    );
+    let e = err(TREE, "#values.walk_match(|a, b| [a])");
+    assert!(
+        e.starts_with("before any value") && e.contains("takes one parameter"),
+        "{}",
+        e
+    );
+}
+
+#[test]
+fn walk_match_is_checked_against_the_types() {
+    let walk = "#values.walk_match(|Branch { left, right }| [left, right]).filter_match(|Leaf { n }| n)";
+    assert_eq!(typed(TREE_TYPES, TREE, walk, Some("Node")).unwrap(), "1; 2; 3;");
+    let e = typed(TREE_TYPES, TREE, "#values.walk_match(|Leaf { n }| [n])", Some("Node")).unwrap_err();
+    assert!(
+        e.starts_with("before any value") && e.contains("gives a child that is Nat"),
+        "{}",
+        e
+    );
+    // A pattern of the wrong constructor is refused as it is in `filter_match`.
+    let e = typed(TREE_TYPES, TREE, "#values.walk_match(|Twig { x }| [x])", Some("Node")).unwrap_err();
+    assert!(e.starts_with("before any value"), "{}", e);
+}

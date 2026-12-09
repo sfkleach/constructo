@@ -8,7 +8,7 @@ writes, and what its exit code means. The design is [decision 44][decision].
 [task]: ../tasks/done/2026-11-15-query-subcommand/query-subcommand.md
 
 ```text
-constructo query [--compact] [-x] [--stdin] (-e EXPR | --expr-file=QUERY_FILE) [FILES]...
+constructo query [--compact] [-x] [--stdin] [--walk-factor=N] (-e EXPR | --expr-file=QUERY_FILE) [FILES]...
 constructo query [--compact] [--type=TYPE] [--project=FOLDER] [OPTIONS] (-e EXPR | --expr-file=QUERY_FILE) [FILES]...
 ```
 
@@ -71,6 +71,19 @@ own. How a query is written is given by the
 - **`filter_match`** is our own: its closure's parameter is a pattern that may
   not match, and a value that does not match is dropped. In every other method,
   a closure's parameter must always match, as in Rust.
+- **`walk_match`** is our own, and walks a recursive value, such as a tree of questions: its closure takes a node
+  to the array of its children, and the iterator gives each value of the input and then everything that the closure
+  finds under it, as `#values.walk_match(|Question { yes, no, .. }| [yes, no])` does. The order is pre-order and depth
+  first, and the closure is run on a node only when the walk goes on past it. As in `filter_match`, the parameter is a
+  pattern that may not match, and a node that does not match has no children, so the leaves need no arm of their own;
+  a plain name always matches, and the closure then deals with the leaves itself. A missing field is not read as "no
+  children": `|n| [n.yes, n.no]` is an error at an `Answer`. The children are of the type of the node, which a typed
+  query with a known type checks before any value is read, and an array is walked with `iter()`. A walk may visit at
+  most `--walk-factor` times the number of nodes of the input value that it started from, which is 2 if the option is
+  not given, and every value, part of a value and constructor is a node. Going past it is an error at that value,
+  which says what to raise: `--walk-factor=N`, a whole number of at least 1. A closure that only picks out parts of
+  its node can never pass the factor 1, so the limit is only reached by a closure that makes new values or gives the
+  same child more than once.
 - **Values.** `v.x` is a field of a record, bare or as a constructor's body, or
   a named argument of a tuple. `v.0` is an argument by position. `v[i]` is an
   element of an array, and an error when out of range. Arrays have `len`,
@@ -240,7 +253,8 @@ in the query is in `<query>`, at its position in the expression.
   range, a number of the wrong kind, a `Nat` below zero, a value that no arm of
   a `match` matches, or branches whose types depend on the values and have no
   common type. The values before an error at a value have been written; typed,
-  an error in the inputs is found before anything is written.
+  an error in the inputs is found before anything is written. A `walk_match` that passes its limit is an error at the
+  value that it started from.
 - **Exit code 2:** a mistake in the query. A syntax error, a name that no
   pattern binds, a closure's parameter that may not match and branches with no
   common type, when the query fixes their types, are found before any input is

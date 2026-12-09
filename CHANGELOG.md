@@ -2,6 +2,14 @@
 
 Following the style in https://keepachangelog.com/en/1.0.0/
 
+## Unreleased
+
+### Added
+
+- `query` has `walk_match`, which walks a recursive value to a depth that the query does not know: its closure takes a
+  node to the array of its children. A walk may visit at most `--walk-factor` times the number of nodes of the value
+  that it started from, which is 2 by default (decision 67).
+
 ## v0.2.0 - 2026-12-08
 
 ### Breaking changes

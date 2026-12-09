@@ -24,6 +24,7 @@ use std::rc::Rc;
 use syntax::Expr;
 
 pub use eval::Failure as QueryFailure;
+pub use eval::{with_walk_factor, DEFAULT_WALK_FACTOR};
 
 /// Reads a query and checks what it fixes, before any data is read. In a typed query, a name that no pattern binds is
 /// a const of the types.

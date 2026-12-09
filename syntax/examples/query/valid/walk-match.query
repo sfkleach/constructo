@@ -1,0 +1,4 @@
+// A walk gives each value, and then everything that the closure finds under it. A value that does not match has
+// no children, and these examples have no tree, so the points of a polygon are all there is to find.
+// output: Circle { r: 1.5 }; Rect(2, h: 3.5); Dot; Poly[Point { x: +1, y: -2 }, origin]; Point { x: +1, y: -2 }; origin;
+#values.walk_match(|Poly[points @ ..]| points)
