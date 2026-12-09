@@ -56,12 +56,15 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
 
 - **The count is per input value.** It is made when the value has been parsed, in one pass, and only if the query
   uses `walk_match`, so the inputs stay lazy and a query that does not walk pays nothing.
-- **A factor of 1 allows exactly the walks that only pick out parts of their argument,** which visit each node at most
+- **A factor of 1 allows the walks that only pick out distinct parts of their argument,** which visit each node at most
   once. Anything over that is a closure that builds values or returns the same child twice.
 - **The factor is an option of `query`, `--walk-factor=N`,** a whole number of at least 1. The default is small, so that
   a little duplication such as `[n.yes, n.yes]` is allowed and `|n| [n, n]` still stops within a few steps. The default
   is 2. A node is every value of the tree: a number, a string, a date, an array, a record, a constructor and each of
-  their parts, each counted once. It is not counted as `check` counts nodes against its own limits.
+  their parts, each counted once. In a typed query this includes the default of an argument that is left out of a tuple,
+  since the query finds it as it finds one that is written: `Branch()` of `Branch(left: Node, right: Node)` is three
+  nodes, not one, and a walk that visits its two default leaves stays within the budget. It is not counted as `check`
+  counts nodes against its own limits.
 - **A child that the closure gives may not have more than that many nodes either.** The visits alone do not bound the
   work, because a value is a tree of its own parts and `{ a: n, b: n }` holds two copies of `n`. The closure `|n| [{ a:
   n, b: n }]` makes one child at each step, so it visits few values, but the value doubles each time and memory runs out
@@ -75,6 +78,10 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
 
 ## Consequences
 
+- **This is a stop-gap.** The limits count nodes and sizes because a value is an owned tree that is copied, and
+  because a query has no storage of its own to run out of. A DSL deserves what a scripting language has, a heap that
+  the language manages, with values shared instead of copied, and with limits on that storage instead of on what the
+  query happens to visit. When there is such a heap, the factor and the size check give way to it.
 - A walk of any recursive type is one adaptor, and it composes with `filter_match`, `map`, `count` and the rest. The
   depth of a tree is not asked yet, since the language has no way to carry a depth down, but its size is
   `walk_match(...).count()`.
