@@ -9,7 +9,7 @@ constructo query --project=. -e \
   '#values.walk_match(|Question { yes, no, .. }| [yes, no]).filter_match(|Answer { thing, .. }| thing)' quiz.values
 ```
 
-The design is in [decision 67](../../decisions/0067-a-query-walks-a-tree-with-walk-match-and-a-factor-on-its-size.md).
+The design is in [decision 67](../../../decisions/0067-a-query-walks-a-tree-with-walk-match-and-a-factor-on-its-size.md).
 The change is meant for the release 0.2.1.
 
 ## Plan
