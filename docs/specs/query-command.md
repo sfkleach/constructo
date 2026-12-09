@@ -71,24 +71,25 @@ own. How a query is written is given by the
 - **`filter_match`** is our own: its closure's parameter is a pattern that may
   not match, and a value that does not match is dropped. In every other method,
   a closure's parameter must always match, as in Rust.
-- **`walk_match`** is our own, and walks a recursive value, such as a tree of questions: its closure takes a node to
-  the array of its children, and the iterator gives each value of the input and then everything that the closure finds
-  under it, as `#values.walk_match(|Question { yes, no, .. }| [yes, no])` does. The order is pre-order and depth
-  first, and the closure is run on a node only when the walk goes on past it. As in `filter_match`, the parameter is a
-  pattern that may not match, and a node that does not match has no children, so the leaves need no arm of their own;
-  a plain name always matches, and the closure then deals with the leaves itself. A missing field is not read as "no
-  children": `|n| [n.yes, n.no]` is an error at an `Answer`. The children are of the type of the node. A typed query
-  with a known type checks this after the input is validated and before the query evaluates any value; with no known
-  type nothing checks it, and a child of another type is walked like any other. An array is walked with `iter()`. A
-  walk may visit at most `--walk-factor` times the number of nodes of the input value that it started from, which is 2
-  if the option is not given, and every value, part of a value and constructor is a node. No child that the closure
-  gives for a visited value may have more nodes than that either, and all the children of a value are checked before
-  any of them is yielded, so a later oversized child can stop `take` or `find` before it receives an earlier valid
-  one. This stops a closure that doubles a value at each step. Going past either is an error at that value, which says
-  what to raise: `--walk-factor=N`, a whole number of at least 1. A closure that picks out distinct parts of its node
-  stays within the factor 1, so the limits are only reached by a closure that makes new values or gives the same value
-  more than once. Overlapping selections count as the second case: for `A { x: B { x: C } }`, returning `[B, C]` for
-  `A` and `[C]` for `B` visits `C` twice, which is 4 values against 3 nodes.
+- **`walk_match`** is our own, and walks a recursive value, such as a tree of questions: its closure takes a node to the
+  array of its children, and the iterator gives each value of the input and then everything that the closure finds under
+  it, as `#values.walk_match(|Question { yes, no, .. }| [yes, no])` does. The order is pre-order and depth first, and
+  the closure is run on a node only when the walk goes on past it. As in `filter_match`, the parameter is a pattern that
+  may not match, and a node that does not match has no children, so the leaves need no arm of their own; a plain name
+  always matches, and the closure then deals with the leaves itself. A missing field is not read as "no children": `|n|
+  [n.yes, n.no]` is an error at an `Answer`. The children are of the type of the node. A typed query with a known type
+  checks this after the input is validated and before the query evaluates any value; with no known type nothing checks
+  it, and a child of another type is walked like any other. An array is walked with `iter()`. A walk may visit at most
+  `--walk-factor` times the number of nodes of the input value that it started from, which is 2 if the option is not
+  given, and every value, part of a value and constructor is a node, including, in a typed query, the default of an
+  argument that is left out of a tuple. No child that the closure gives for a visited value may have more nodes than
+  that either, and all the children of a value are checked before any of them is yielded, so a later oversized child can
+  stop `take` or `find` before it receives an earlier valid one. This stops a closure that doubles a value at each step.
+  Going past either is an error at that value, which says what to raise: `--walk-factor=N`, a whole number of at least
+  1. A closure that picks out distinct parts of its node stays within the factor 1, so the limits are only reached by a
+  closure that makes new values or gives the same value more than once. Overlapping selections count as the second case:
+  for `A { x: B { x: C } }`, returning `[B, C]` for `A` and `[C]` for `B` visits `C` twice, which is 4 values against 3
+  nodes.
 - **Values.** `v.x` is a field of a record, bare or as a constructor's body, or
   a named argument of a tuple. `v.0` is an argument by position. `v[i]` is an
   element of an array, and an error when out of range. Arrays have `len`,

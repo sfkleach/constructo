@@ -1468,6 +1468,17 @@ fn walk_match_is_checked_against_the_types() {
 }
 
 #[test]
+fn an_argument_that_is_left_out_counts_as_a_node_of_the_walk() {
+    // `Branch()` has one written node, but the closure finds two default leaves in it, so they are in the budget.
+    let types = "enum Node = Leaf, Branch(left: Node, right: Node);";
+    let walk = "#values.walk_match(|Branch(left, right)| [left, right]).count()";
+    assert_eq!(typed(types, "Branch();", walk, Some("Node")).unwrap(), "3;");
+    assert_eq!(typed(types, "Branch(left: Leaf);", walk, Some("Node")).unwrap(), "3;");
+    // Written out, the same value is counted as it always was.
+    assert_eq!(typed(types, "Branch(Leaf, Leaf);", walk, Some("Node")).unwrap(), "3;");
+}
+
+#[test]
 fn a_value_that_the_walk_builds_may_not_outgrow_the_limit() {
     // Each step doubles the value, and one child is visited at a time, so the visits alone would not stop it. The array
     // has 17 nodes, so a value may have 34, and the first child, a record of two copies of it, has 35.

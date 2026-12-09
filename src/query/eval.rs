@@ -1176,6 +1176,56 @@ fn nodes(value: &Value) -> usize {
     }
 }
 
+/// The number of nodes in a value that a typed query reads, which counts the default of an argument that is left out
+/// of a tuple, since the query finds it as it finds an argument that is written. Untyped, or where a type is not
+/// known, it is the count of the nodes that are written.
+fn typed_nodes(value: &Value, ty: Option<&Ty>) -> usize {
+    let Some(typing) = typing() else { return nodes(value) };
+    let of_members = |members: &[Member], fields: &[(String, Ty)]| -> usize {
+        members
+            .iter()
+            .map(|m| {
+                let field = fields
+                    .iter()
+                    .find(|(n, _)| *n == m.name)
+                    .map(|(_, t)| t)
+                    .filter(|t| known(t));
+                typed_nodes(&m.value, field)
+            })
+            .sum()
+    };
+    let of_items = |items: &[Value], element: Option<Ty>| -> usize {
+        items.iter().map(|v| typed_nodes(v, element.as_ref())).sum()
+    };
+    1 + match &value.kind {
+        ValueKind::Array(items) => of_items(items, typing.types.element_type(value, ty).filter(known)),
+        ValueKind::Record(members) => of_members(members, &typing.types.record_fields(value, ty).unwrap_or_default()),
+        ValueKind::Tagged { name, body } => match body {
+            None => 0,
+            Some(TaggedBody::Record(members)) => {
+                of_members(members, &typing.types.record_fields(value, ty).unwrap_or_default())
+            }
+            Some(TaggedBody::Array(items)) => of_items(items, typing.types.ctor_element(name, ty).filter(known)),
+            Some(TaggedBody::Tuple(args)) => {
+                let bound = typing.types.tuple_params(name, ty).and_then(|(params, tys)| {
+                    Some((bind_arguments(value.pos, name, &params, args).ok()?.0, params, tys))
+                });
+                match bound {
+                    Some((targets, params, tys)) => (0..params.len())
+                        .map(|i| match targets.iter().position(|t| *t == i) {
+                            Some(at) => typed_nodes(&args[at].value, Some(&tys[i]).filter(|t| known(t))),
+                            // A default that cannot be made counts as nothing, since finding the argument reports it.
+                            None => typing.types.default_value(&tys[i], value.pos).map_or(0, |d| nodes(&d)),
+                        })
+                        .sum(),
+                    None => args.iter().map(|a| nodes(&a.value)).sum(),
+                }
+            }
+        },
+        _ => 0,
+    }
+}
+
 /// The values of `walk_match`: each value of the input, then everything that the closure finds under it, before the
 /// next value of the input. A node is followed by its children in the order that the closure gives them, so the order
 /// is pre-order and depth first. The children of a node are found when the walk asks for the one after it, so that
@@ -1243,7 +1293,10 @@ impl Walk {
             None => return Ok(Vec::new()),
             Some(val) => into_stream(val)?.collect::<R<_>>()?,
         };
-        if children.iter().any(|child| nodes(&child.value) > self.budget) {
+        if children
+            .iter()
+            .any(|child| typed_nodes(&child.value, child.ty.as_ref()) > self.budget)
+        {
             return Err(self.too_much("A value in this walk has", "nodes", self.budget));
         }
         Ok(children)
@@ -1272,7 +1325,7 @@ impl Walk {
                     };
                     self.root_src = root.src.clone();
                     self.root_pos = root.value.pos;
-                    self.root_nodes = nodes(&root.value);
+                    self.root_nodes = typed_nodes(&root.value, root.ty.as_ref());
                     self.budget = self.root_nodes.saturating_mul(walk_factor());
                     self.visited = 0;
                     break root;
