@@ -46,8 +46,9 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
   `take` and `find` stop the walk early.
 - **The closure returns an array of the type it took,** `T -> [T]`. Both children of a `Node` are a `Node`. A type
   with children of different types holds them in an enum. In a typed query whose type for the values is known, as
-  with `--type`, this is checked before any data is read: each child of an array that is written in the closure
-  is compared with the type of the node. Otherwise it is found as the walk reaches the child.
+  with `--type`, this is checked after the input is validated and before the query evaluates any value: each child of
+  an array that is written in the closure, or of each branch of an `if` or `match`, is compared with the type of the
+  node. Otherwise nothing checks it, and a child of another type is walked like any other.
 - **There is no plain `walk`,** which would force a `match` with an arm for the leaves into every closure. The suffix
   `_match` says that the parameter may not match, as it does in `filter_match`, and not that a pattern is required.
 
@@ -61,12 +62,13 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
   a little duplication such as `[n.yes, n.yes]` is allowed and `|n| [n, n]` still stops within a few steps. The default
   is 2. A node is every value of the tree: a number, a string, a date, an array, a record, a constructor and each of
   their parts, each counted once. It is not counted as `check` counts nodes against its own limits.
-- **A value that the walk visits may not have more than that many nodes either.** The visits alone do not bound the
-  work, because a value is a tree of its own parts and `{ a: n, b: n }` holds two copies of `n`. The closure
-  `|n| [{ a: n, b: n }]` makes one child at each step, so it visits few values, but the value doubles each time and
-  memory runs out within about twenty steps. The size of each child is checked as the closure gives it, so a value is
-  never made from one that is already too large. A closure that only picks out parts of its node can never pass this,
-  since a part is no bigger than the whole.
+- **A child that the closure gives may not have more than that many nodes either.** The visits alone do not bound the
+  work, because a value is a tree of its own parts and `{ a: n, b: n }` holds two copies of `n`. The closure `|n| [{ a:
+  n, b: n }]` makes one child at each step, so it visits few values, but the value doubles each time and memory runs out
+  within about twenty steps. All the children that the closure gives for a visited value are checked before any of them
+  is yielded, so a value is never made from one that is already too large, and a later oversized child can stop `take`
+  or `find` before it receives an earlier valid one. A closure that only picks out parts of its node can never pass
+  this, since a part is no bigger than the whole.
 - **A walk that passes either limit is an error of the run,** and the message says what happened and what to do: that
   the walk visited more than `factor × nodes` values, or that a value in it had more than that many nodes, in which
   file and where, and that `--walk-factor` can be raised if the query builds new values.
@@ -76,8 +78,10 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
 - A walk of any recursive type is one adaptor, and it composes with `filter_match`, `map`, `count` and the rest. The
   depth of a tree is not asked yet, since the language has no way to carry a depth down, but its size is
   `walk_match(...).count()`.
-- The limit grows with the data. A closure that only projects can never reach it, and one that grows without end is
-  stopped, whether it grows deep or wide.
+- The limit grows with the data. A closure that picks out distinct parts of its node can never reach it. Overlapping
+  selections can: for `A { x: B { x: C } }`, returning `[B, C]` for `A` and `[C]` for `B` visits `C` twice, which is 4
+  values against 3 nodes, so factor 1 is not a guarantee for them. A closure that grows without end is stopped,
+  whether it grows deep or wide.
 - **Accepted cost:** a closure that makes data from almost nothing, such as counting from `0` to `10` with
   `|n| if n < 10 then [n + 1] else []`, has a one-node input and so fails. `walk_match` is for walking trees, not for
   generating sequences, and the error says which option to raise.
