@@ -1433,6 +1433,15 @@ fn walk_match_is_checked_against_the_types() {
         "{}",
         e
     );
+    // A child that cannot be evaluated is an error of the query, not a child that is taken to fit.
+    let e = typed(
+        TREE_TYPES,
+        TREE,
+        "#values.walk_match(|n| [n.missing]).take(1)",
+        Some("Node"),
+    )
+    .unwrap_err();
+    assert!(e.starts_with("before any value") && e.contains("missing"), "{}", e);
     // Each branch of an `if` or a `match` is checked, and so is an iterator that the closure gives.
     let e = typed(
         TREE_TYPES,

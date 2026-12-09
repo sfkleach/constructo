@@ -454,6 +454,9 @@ impl Checker<'_> {
         match (&body.kind, node) {
             (ExprKind::Array(items), Some(node)) => {
                 for item in items {
+                    // An error in the child, such as a missing field, is reported before the child is compared, since
+                    // `fits` takes an expression that cannot be checked as one that fits.
+                    self.value(item)?;
                     if !self.fits(item, node) {
                         return Ok(Some((item.pos, self.described(item))));
                     }
