@@ -429,37 +429,92 @@ impl Checker<'_> {
         if let Some(p) = closure.params.first() {
             self.pattern(p, node)?;
         }
-        let found: Vec<(Pos, Ty)> = match &closure.body.kind {
-            ExprKind::Array(items) => {
-                let mut found = Vec::new();
-                for item in items {
-                    if let Some(ty) = self.value(item)? {
-                        found.push((item.pos, ty));
-                    }
-                }
-                found
-            }
-            _ => match self.value(&closure.body)?.and_then(|ty| self.element(&ty)) {
-                Some(ty) => vec![(closure.body.pos, ty)],
-                None => Vec::new(),
-            },
-        };
+        // The checks happen while the parameter is still in scope, since they look at the names in the children.
+        let node = node.filter(|node| known(node)).cloned();
+        let failure = self.children(&closure.body, node.as_ref())?;
         self.scope.truncate(mark);
-        if let Some(node) = node.filter(|node| known(node)) {
-            for (pos, ty) in found {
-                if known(&ty) && !same(&ty, node) {
-                    return fail(
-                        pos,
-                        format!(
-                            "The closure of walk_match gives a child that is {}, and the values that it walks are {}",
-                            ty_text(&ty),
-                            ty_text(node)
-                        ),
-                    );
-                }
-            }
+        if let (Some((pos, found)), Some(node)) = (failure, node) {
+            return fail(
+                pos,
+                format!(
+                    "The closure of walk_match gives a child that is {}, and the values that it walks are {}",
+                    found,
+                    ty_text(&node)
+                ),
+            );
         }
         Ok(None)
+    }
+
+    /// Checks the children that a body of `walk_match` gives against the type of the node, and returns the position and
+    /// description of the first one that does not fit. An array is checked by its items, and the branches of an `if` or
+    /// a `match` each in turn, with the names of a pattern in scope for its arm. Any other body is compared by the
+    /// type of its elements, whether it is an array or an iterator. With no node type the body is only checked inside.
+    fn children(&mut self, body: &Expr, node: Option<&Ty>) -> R<Option<(Pos, String)>> {
+        match (&body.kind, node) {
+            (ExprKind::Array(items), Some(node)) => {
+                for item in items {
+                    if !self.fits(item, node) {
+                        return Ok(Some((item.pos, self.described(item))));
+                    }
+                }
+                Ok(None)
+            }
+            (ExprKind::If { branches, otherwise }, _) => {
+                for (cond, then) in branches {
+                    self.value(cond)?;
+                    if let Some(found) = self.children(then, node)? {
+                        return Ok(Some(found));
+                    }
+                }
+                self.children(otherwise, node)
+            }
+            (ExprKind::Match { scrutinee, arms }, _) => {
+                let ty = self.value(scrutinee)?;
+                let mut found = None;
+                for arm in arms {
+                    let mark = self.scope.len();
+                    self.pattern(&arm.pattern, ty.as_ref())?;
+                    if let Some(guard) = &arm.guard {
+                        self.value(guard)?;
+                    }
+                    if found.is_none() {
+                        found = self.children(&arm.body, node)?;
+                    }
+                    self.scope.truncate(mark);
+                }
+                if let Some(ty) = &ty {
+                    self.exhaustive(ty, arms, body.pos)?;
+                }
+                Ok(found)
+            }
+            _ => {
+                let element = match self.expr(body)? {
+                    TK::Iter(element) => element,
+                    TK::Val(ty) => ty.and_then(|ty| self.element(&ty)),
+                };
+                Ok(match (element, node) {
+                    (Some(ty), Some(node)) if known(&ty) && !same(&ty, node) => Some((body.pos, ty_text(&ty))),
+                    _ => None,
+                })
+            }
+        }
+    }
+
+    /// Describes an expression that does not fit, by its kind where it is written out and otherwise by its type.
+    fn described(&mut self, expr: &Expr) -> String {
+        match &expr.kind {
+            ExprKind::Lit(Lit::Nat(_)) => "a Nat".to_string(),
+            ExprKind::Lit(Lit::Int(_)) => "an Int".to_string(),
+            ExprKind::Lit(Lit::Float(_)) => "a Float".to_string(),
+            ExprKind::Lit(Lit::Str(_)) => "a Str".to_string(),
+            ExprKind::Record { .. } => "a record".to_string(),
+            ExprKind::Array(_) => "an array".to_string(),
+            _ => match self.value(expr) {
+                Ok(Some(ty)) => ty_text(&ty),
+                _ => "a value of another type".to_string(),
+            },
+        }
     }
 
     /// Checks the closure of `update`: the path must be in the type, and the new value must fit there.

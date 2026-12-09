@@ -1426,6 +1426,42 @@ fn walk_match_is_checked_against_the_types() {
         "{}",
         e
     );
+    // A literal that has no type of its own is still refused where a Node is expected.
+    let e = typed(TREE_TYPES, TREE, "#values.walk_match(|n| [0]).take(2)", Some("Node")).unwrap_err();
+    assert!(
+        e.starts_with("before any value") && e.contains("gives a child that is a Nat"),
+        "{}",
+        e
+    );
+    // Each branch of an `if` or a `match` is checked, and so is an iterator that the closure gives.
+    let e = typed(
+        TREE_TYPES,
+        TREE,
+        "#values.walk_match(|Leaf { n }| if true then [n] else [] endif)",
+        Some("Node"),
+    );
+    assert!(e.unwrap_err().contains("gives a child that is Nat"));
+    let walk = "#values.walk_match(|Leaf { n }| match n { 0 => [], k => [k] })";
+    assert!(typed(TREE_TYPES, TREE, walk, Some("Node"))
+        .unwrap_err()
+        .contains("gives a child that is Nat"));
+    let walk = "#values.walk_match(|Branch { left, right }| if true then [left] else [right] endif).count()";
+    assert_eq!(typed(TREE_TYPES, TREE, walk, Some("Node")).unwrap(), "2;");
+    let words = "enum Word = Text { text: String };";
+    let e = typed(
+        words,
+        "Text { text: \"ab\" };",
+        "#values.walk_match(|Text { text }| text.char_strings())",
+        Some("Word"),
+    );
+    assert!(e.unwrap_err().contains("gives a child that is String"));
+    // A constructor of a generic type fits, though its type arguments are not written.
+    let list = "enum List<T> = Nil, Cons(T, List<T>);";
+    let values = "Cons(1, Cons(2, Nil));";
+    let walk = "#values.walk_match(|Cons(_, rest)| [rest]).count()";
+    assert_eq!(typed(list, values, walk, Some("List<Nat>")).unwrap(), "3;");
+    let walk = "#values.walk_match(|Cons(_, rest)| [Nil]).count()";
+    assert_eq!(typed(list, values, walk, Some("List<Nat>")).unwrap(), "2;");
     // A pattern of the wrong constructor is refused as it is in `filter_match`.
     let e = typed(TREE_TYPES, TREE, "#values.walk_match(|Twig { x }| [x])", Some("Node")).unwrap_err();
     assert!(e.starts_with("before any value"), "{}", e);
