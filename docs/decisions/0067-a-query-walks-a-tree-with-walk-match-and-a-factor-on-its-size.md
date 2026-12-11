@@ -72,11 +72,15 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
   makes no child larger than its input, but it leaves a full copy waiting at every level that it goes down, so the
   memory grew with the square of the input until the visits ran out: 3 GB for an array of 4,000 zeroes. So the walk
   keeps the total of the nodes of every child on its stack, adding each child when the closure gives it and taking it
-  away when it is visited. All the children that the closure gives for a visited value are counted before any of them is
-  yielded, so a value is never made from one that is already too large, and a later oversized child can stop `take` or
-  `find` before it receives an earlier valid one. A closure that only picks out distinct parts of its node can never
-  pass this, since what waits is then separate parts of the input, which together are no bigger than it. *Changed after
-  review:* the first version limited each child on its own, which stopped the doubling but not `[n, n]`.
+  away when it is visited. All the children that the closure gives for a visited value are made and counted before any
+  of them is yielded, so a value is never made from one that is already too large, and a later child that is too large,
+  or that fails, stops `take` or `find` before it receives an earlier valid one. That is less lazy than `flat_map`,
+  which stops before a bad element. A lazy stream of children would keep its closure's environment alive as well, and
+  with it an owned copy of each bound value, such as `n` in `|n| [0, 0].iter().map(|_| n)`, at every level, which the
+  limit could not count, so the children stay eager until values are shared. A closure that only picks out distinct
+  parts of its node can never pass this, since what waits is then separate parts of the input, which together are no
+  bigger than it. *Changed after review:* the first version limited each child on its own, which stopped the doubling
+  but not `[n, n]`.
 - **A walk that passes either limit is an error of the run,** and the message says what happened and what to do: that
   the walk visited more than `factor × nodes` values, or that it holds more than that many nodes waiting to be visited,
   in which file and where, and that `--walk-factor` can be raised if the query builds new values.
@@ -101,6 +105,8 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
     that it is given, so `|n| [n, n]` works out the children of `n` once. What caching cannot shorten is a result that
     is the expansion itself, such as printing `[n, n]` or the stream that a walk yields, so a limit on visits stays for
     those.
+  - **Sharing lets the children of a node be lazy.** A closure's environment then holds references, so a stream of
+    children that waits on the stack costs little, and a walk can stop before a later child is made, as `flat_map` does.
   - **The details of the cache are for when it is built.** For reusing work on shared nodes the identity of a node is
     enough. Every duplicate that comes from a `let` or from using a variable twice is the same node, not an equal one,
     so it is found without comparing anything, and the question of spelling does not arise. That is most of the

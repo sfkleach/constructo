@@ -1531,3 +1531,15 @@ fn the_copies_that_a_walk_leaves_waiting_count_against_the_limit() {
     let walk = "#values.walk_match(|Branch { left, right }| [left, right]).count()";
     assert_eq!(with_walk_factor(1, || ok(TREE, walk)), "5;");
 }
+
+#[test]
+fn the_children_of_a_node_are_made_together_before_the_first_is_yielded() {
+    // A lazy stream of children would keep the closure's environment, and an owned copy of `n`, alive at every level,
+    // which the limit on waiting nodes could not count. So the children of a node are made together, and an error in
+    // the second stops `take(2)` before it receives the first, where `flat_map` stops before the error.
+    let query = "#values.walk_match(|n| [{ x: 1 }, {}].iter().map(|c| c.x)).take(2).count()";
+    let e = err("0;", query);
+    assert!(e.contains("This record has no field x"), "{}", e);
+    let flat = "#values.flat_map(|n| [{ x: 1 }, {}].iter().map(|c| c.x)).take(1).count()";
+    assert_eq!(ok("0;", flat), "1;");
+}

@@ -2434,6 +2434,10 @@ expect_query_error "a walk that doubles its value at each step is stopped by the
 expect_query_error "a walk that leaves a copy waiting at each level is stopped by the factor" 1 "" \
     "ERROR: This walk holds more than 34 nodes waiting to be visited, which is 2 times the 17 nodes" \
     -e '#values.walk_match(|n| [n, n]).count()' "$query_dir/zeroes.values"
+printf '0;\n' >"$query_dir/zero.values"
+expect_query_error "the children of a node are made together, so a later bad one stops take" 1 "" \
+    "ERROR: This record has no field x" \
+    -e '#values.walk_match(|n| [{ x: 1 }, {}].iter().map(|c| c.x)).take(2).count()' "$query_dir/zero.values"
 expect_query "a larger walk factor lets a walk go on" "24;" --walk-factor=3 \
     -e '#values.walk_match(|n| [n]).take(24).count()' "$query_dir/tree.values"
 expect_query_error "the walk factor is at least 1" 2 "" "error: invalid value '0' for '--walk-factor <N>'" \
@@ -2499,7 +2503,7 @@ rm -f "$query_dir/app/constructo.lock" "$query_dir/app/constructo.toml" "$query_
 rmdir "$query_dir/app" "$query_dir/lib"
 rm -f "$query_dir/out" "$query_dir/err" "$query_dir/moves.values" "$query_dir/arrays.values" "$query_dir/r.types" \
     "$query_dir/order.types" "$query_dir/order.values" "$query_dir/tree.values" "$query_dir/zeroes.values" \
-    "$query_dir/r.values" "$query_dir/shapes.values"
+    "$query_dir/r.values" "$query_dir/shapes.values" "$query_dir/zero.values"
 rmdir "$query_dir"
 echo ""
 
