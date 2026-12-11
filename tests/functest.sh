@@ -2429,8 +2429,11 @@ expect_query_error "a walk that never ends is stopped by the factor" 1 "" \
     -e '#values.walk_match(|n| [n]).count()' "$query_dir/tree.values"
 printf '[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];\n' >"$query_dir/zeroes.values"
 expect_query_error "a walk that doubles its value at each step is stopped by the factor" 1 "" \
-    "ERROR: A value in this walk has more than 34 nodes, which is 2 times the 17 nodes" \
+    "ERROR: This walk holds more than 34 nodes waiting to be visited, which is 2 times the 17 nodes" \
     -e '#values.walk_match(|n| [{ a: n, b: n }]).count()' "$query_dir/zeroes.values"
+expect_query_error "a walk that leaves a copy waiting at each level is stopped by the factor" 1 "" \
+    "ERROR: This walk holds more than 34 nodes waiting to be visited, which is 2 times the 17 nodes" \
+    -e '#values.walk_match(|n| [n, n]).count()' "$query_dir/zeroes.values"
 expect_query "a larger walk factor lets a walk go on" "24;" --walk-factor=3 \
     -e '#values.walk_match(|n| [n]).take(24).count()' "$query_dir/tree.values"
 expect_query_error "the walk factor is at least 1" 2 "" "error: invalid value '0' for '--walk-factor <N>'" \
