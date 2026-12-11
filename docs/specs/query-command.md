@@ -83,9 +83,10 @@ own. How a query is written is given by the
   `--walk-factor` times the number of nodes of the input value that it started from, which is 2 if the option is not
   given, and every value, part of a value and constructor is a node, including, in a typed query, the default of an
   argument that is left out of a tuple. The children that wait to be visited may not have more nodes than that between
-  them either, and all the children of a value are counted before any of them is yielded, so a later oversized child
-  can stop `take` or `find` before it receives an earlier valid one. This stops a closure that doubles a value at each
-  step, such as `|n| [{ a: n, b: n }]`, and one that leaves a copy waiting at every level, such as `|n| [n, n]`.
+  them either, and all the children of a value are made and counted before any of them is yielded, so a later child
+  that is too large, or that fails, stops `take` or `find` before it receives an earlier valid one. This stops a
+  closure that doubles a value at each step, such as `|n| [{ a: n, b: n }]`, and one that leaves a copy waiting at
+  every level, such as `|n| [n, n]`.
   Going past either is an error at that value, which says what to raise: `--walk-factor=N`, a whole number of at least
   1. A closure that picks out distinct parts of its node stays within the factor 1, so the limits are only reached by a
   closure that makes new values or gives the same value more than once. Overlapping selections count as the second case:
