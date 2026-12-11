@@ -78,10 +78,35 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
 
 ## Consequences
 
-- **This is a stop-gap.** The limits count nodes and sizes because a value is an owned tree that is copied, and
-  because a query has no storage of its own to run out of. A DSL deserves what a scripting language has, a heap that
-  the language manages, with values shared instead of copied, and with limits on that storage instead of on what the
-  query happens to visit. When there is such a heap, the factor and the size check give way to it.
+- **This is a stop-gap.** The limits count nodes and sizes because the evaluator holds a value as an owned tree, so a
+  value that is used twice is copied: `[n, n]` holds two whole copies of `n`, where in C# or Go it would hold two
+  references to one object, and the problem would arise only in printing it. The real fix is reference semantics: the
+  evaluator holds immutable nodes that are shared rather than copied, so `[n, n]` costs two references whatever the size
+  of `n`. Since a node never changes, it can never come to refer to itself, so counting references is enough, and no
+  collector is needed. A `let`, planned for both the query language and the value language, then lets an author name a
+  value once and use it many times, and with sharing each use is free.
+  - **Sharing saves storage, not work.** A walk or a print of `[n, n]` still goes through the expanded tree, so a limit
+    on the visits stays. Each limit will have to say whether it counts nodes expanded, which is the cost of walking and
+    printing, or shared, which is the cost in memory.
+  - **Caching takes most of the work away again.** Since a shared node never changes and the query language has no side
+    effects, a result computed from a node can be kept with it, in a field that is filled when it is first asked for.
+    The expanded size of a node is one more than the sizes of its children, so with each size kept the expanded size of
+    any value costs one pass over its shared nodes, which makes the limits on expanded size cheap. A hash kept in the
+    same way makes equality quick, and the result of a `walk_match` closure, which is pure, can be kept for each node
+    that it is given, so `|n| [n, n]` works out the children of `n` once. What caching cannot shorten is a result that
+    is the expansion itself, such as printing `[n, n]` or the stream that a walk yields, so a limit on visits stays for
+    those.
+  - **The details of the cache are for when it is built.** For reusing work on shared nodes the identity of a node is
+    enough. Every duplicate that comes from a `let` or from using a variable twice is the same node, not an equal one,
+    so it is found without comparing anything, and the question of spelling does not arise. That is most of the
+    duplication, so the outcome depends little on the choice below. A structural hash goes further, and finds equal
+    values that were written twice rather than shared, so that they can be merged, but a match of hashes has to be
+    confirmed by comparing the values. Only there does the hash have to agree with an equality: an untyped `Value`
+    compares by spelling, a typed one by meaning, so that `…14:30+01:00` equals `…13:30Z`. The cached fields belong in
+    the evaluator's shared node and not in `Value`, whose public fields could be changed under them.
+  - **In the value language a `let` is a local const,** and it has the problem of
+    `docs/tasks/todo/2026-10-21-const-reference-limits/`: `let b = [a, a]; let c = [b, b]` doubles at each step. Every
+    conversion that expands it, as to JSON or XML, needs the same limits on the expanded size.
 - A walk of any recursive type is one adaptor, and it composes with `filter_match`, `map`, `count` and the rest. The
   depth of a tree is not asked yet, since the language has no way to carry a depth down, but its size is
   `walk_match(...).count()`.
