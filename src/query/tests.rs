@@ -1376,7 +1376,7 @@ fn a_walk_that_never_ends_is_stopped_by_the_factor() {
 fn the_factor_one_allows_only_walks_that_pick_out_parts() {
     let walk = "#values.walk_match(|Branch { left, right }| [left, right]).count()";
     assert_eq!(with_walk_factor(1, || ok(TREE, walk)), "5;");
-    // The tree has 8 nodes, and the root with 8 copies of its left leaf is 9 values.
+    // The tree has 8 nodes, and 8 copies of its left leaf, of 2 nodes each, are 16 nodes waiting to be visited.
     let copies = ["left"; 8].join(", ");
     let e = with_walk_factor(1, || {
         err(
@@ -1385,7 +1385,7 @@ fn the_factor_one_allows_only_walks_that_pick_out_parts() {
         )
     });
     assert!(
-        e.contains("more than 8 values") && e.contains("1 times the 8 nodes"),
+        e.contains("more than 8 nodes waiting to be visited") && e.contains("1 times the 8 nodes"),
         "{}",
         e
     );
@@ -1490,11 +1490,11 @@ fn an_argument_that_is_left_out_counts_as_a_node_of_the_walk() {
 #[test]
 fn a_value_that_the_walk_builds_may_not_outgrow_the_limit() {
     // Each step doubles the value, and one child is visited at a time, so the visits alone would not stop it. The array
-    // has 17 nodes, so a value may have 34, and the first child, a record of two copies of it, has 35.
+    // has 17 nodes, so the walk may hold 34, and the first child, a record of two copies of it, has 35.
     let zeroes = "[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];";
     let e = err(zeroes, "#values.walk_match(|n| [{ a: n, b: n }]).count()");
     assert!(
-        e.contains("A value in this walk has more than 34 nodes")
+        e.contains("This walk holds more than 34 nodes waiting to be visited")
             && e.contains("2 times the 17 nodes")
             && e.contains("--walk-factor"),
         "{}",
@@ -1513,4 +1513,21 @@ fn a_value_that_the_walk_builds_may_not_outgrow_the_limit() {
     );
     let e = err("{ a: 1, b: 2 };", "#values.walk_match(|n| [n]).count()");
     assert!(e.contains("This walk visited more than 6 values"), "{}", e);
+}
+
+#[test]
+fn the_copies_that_a_walk_leaves_waiting_count_against_the_limit() {
+    // `[n, n]` makes no child larger than its input, but each level leaves a full copy waiting, so the memory of the
+    // walk grew with the square of the input until the visits ran out. The array has 17 nodes, so the walk may hold
+    // 34: the first two copies are exactly that, and the next two, under the first copy, are too many.
+    let zeroes = "[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];";
+    let e = err(zeroes, "#values.walk_match(|n| [n, n]).count()");
+    assert!(
+        e.contains("This walk holds more than 34 nodes waiting to be visited"),
+        "{}",
+        e
+    );
+    // What waits for a walk of distinct parts is separate parts of the input, so even the factor 1 is enough.
+    let walk = "#values.walk_match(|Branch { left, right }| [left, right]).count()";
+    assert_eq!(with_walk_factor(1, || ok(TREE, walk)), "5;");
 }

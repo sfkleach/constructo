@@ -8,7 +8,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 
 - `query` has `walk_match`, which walks a recursive value to a depth that the query does not know: its closure takes a
   node to the array of its children. A walk may visit at most `--walk-factor` times the number of nodes of the value
-  that it started from, which is 2 by default, and no value in a walk may have more nodes than that (decision 67).
+  that it started from, which is 2 by default, and the values that a walk holds waiting to be visited may not have more
+  nodes than that between them (decision 67).
 
 `constructo-runtime` has no changes. It takes the version 0.2.1 because the two crates are released together with one
 version.

@@ -1234,9 +1234,11 @@ struct Walk {
     roots: Stream,
     closure: Rc<Closure>,
     env: Env,
-    /// The children still to be visited, of the nodes on the way down from the value that the walk started from; the
-    /// innermost is last.
-    stack: Vec<std::vec::IntoIter<Item>>,
+    /// The children still to be visited, of the nodes on the way down from the value that the walk started from, each
+    /// with its number of nodes; the innermost is last.
+    stack: Vec<std::vec::IntoIter<(Item, usize)>>,
+    /// The nodes of all the children on the stack, which the walk holds while it waits to visit them.
+    waiting: usize,
     /// The node that has been given out, whose children have not been looked for.
     expand: Option<Item>,
     /// Where the walk started, for the message of an error, and how much it may visit.
@@ -1255,6 +1257,7 @@ impl Walk {
             closure,
             env,
             stack: Vec::new(),
+            waiting: 0,
             expand: None,
             root_src: query_src(),
             root_pos: Pos { line: 1, col: 1 },
@@ -1282,30 +1285,39 @@ impl Walk {
         ))
     }
 
-    /// The children of a node: none if it does not match the closure's parameter. A child may not have more nodes
-    /// than the walk may visit. A closure that only picks out parts of its node can never pass that, but one that
-    /// builds values, such as `|n| [{ a: n, b: n }]`, doubles a value at each step, and the visits alone would let it
-    /// grow until memory ran out. All the children that the closure gives are checked before any of them is
-    /// yielded, so a value is never made from one that is already too large, and a later oversized child fails the walk
-    /// before an earlier valid one is yielded.
-    fn children(&self, node: &Item) -> R<Vec<Item>> {
+    /// The children of a node, each with its number of nodes: none if the node does not match the closure's
+    /// parameter. The nodes of all the children that wait on the stack, these included, may not be more than the walk
+    /// may visit. The visits alone do not bound the memory of a walk: one whose closure builds values, such as
+    /// `|n| [{ a: n, b: n }]`, doubles a value at each step, and `|n| [n, n]` leaves a full copy waiting at every
+    /// level that it goes down. A closure that only picks out distinct parts of its node can never pass the limit,
+    /// since what waits is then separate parts of the input. All the children that the closure gives are counted
+    /// before any of them is yielded, so a later oversized child fails the walk before an earlier valid one is
+    /// yielded.
+    fn children(&self, node: &Item) -> R<Vec<(Item, usize)>> {
         let children: Vec<Item> = match apply(&self.closure, &self.env, node)? {
             None => return Ok(Vec::new()),
             Some(val) => into_stream(val)?.collect::<R<_>>()?,
         };
-        if children
-            .iter()
-            .any(|child| typed_nodes(&child.value, child.ty.as_ref()) > self.budget)
-        {
-            return Err(self.too_much("A value in this walk has", "nodes", self.budget));
+        let mut waiting = self.waiting;
+        let mut sized = Vec::with_capacity(children.len());
+        for child in children {
+            let nodes = typed_nodes(&child.value, child.ty.as_ref());
+            waiting = waiting.saturating_add(nodes);
+            if waiting > self.budget {
+                return Err(self.too_much("This walk holds", "nodes waiting to be visited", self.budget));
+            }
+            sized.push((child, nodes));
         }
-        Ok(children)
+        Ok(sized)
     }
 
     fn step(&mut self) -> Option<R<Item>> {
         if let Some(node) = self.expand.take() {
             match self.children(&node) {
-                Ok(children) => self.stack.push(children.into_iter()),
+                Ok(children) => {
+                    self.waiting += children.iter().map(|(_, nodes)| nodes).sum::<usize>();
+                    self.stack.push(children.into_iter());
+                }
                 Err(e) => return Some(Err(e)),
             }
         }
@@ -1313,7 +1325,10 @@ impl Walk {
         let next = loop {
             match self.stack.last_mut() {
                 Some(top) => match top.next() {
-                    Some(item) => break item,
+                    Some((item, nodes)) => {
+                        self.waiting -= nodes;
+                        break item;
+                    }
                     None => {
                         self.stack.pop();
                     }

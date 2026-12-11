@@ -65,16 +65,21 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
   since the query finds it as it finds one that is written: `Branch()` of `Branch(left: Node, right: Node)` is three
   nodes, not one, and a walk that visits its two default leaves stays within the budget. It is not counted as `check`
   counts nodes against its own limits.
-- **A child that the closure gives may not have more than that many nodes either.** The visits alone do not bound the
-  work, because a value is a tree of its own parts and `{ a: n, b: n }` holds two copies of `n`. The closure `|n| [{ a:
-  n, b: n }]` makes one child at each step, so it visits few values, but the value doubles each time and memory runs out
-  within about twenty steps. All the children that the closure gives for a visited value are checked before any of them
-  is yielded, so a value is never made from one that is already too large, and a later oversized child can stop `take`
-  or `find` before it receives an earlier valid one. A closure that only picks out parts of its node can never pass
-  this, since a part is no bigger than the whole.
+- **The children that wait to be visited may not have more than that many nodes between them either.** The visits alone
+  do not bound the memory of a walk, because a value is a tree of its own parts and a child that the closure gives is
+  held, whole, until the walk visits it. The closure `|n| [{ a: n, b: n }]` makes one child at each step, so it visits
+  few values, but the value doubles each time and memory runs out within about twenty steps. The closure `|n| [n, n]`
+  makes no child larger than its input, but it leaves a full copy waiting at every level that it goes down, so the
+  memory grew with the square of the input until the visits ran out: 3 GB for an array of 4,000 zeroes. So the walk
+  keeps the total of the nodes of every child on its stack, adding each child when the closure gives it and taking it
+  away when it is visited. All the children that the closure gives for a visited value are counted before any of them is
+  yielded, so a value is never made from one that is already too large, and a later oversized child can stop `take` or
+  `find` before it receives an earlier valid one. A closure that only picks out distinct parts of its node can never
+  pass this, since what waits is then separate parts of the input, which together are no bigger than it. *Changed after
+  review:* the first version limited each child on its own, which stopped the doubling but not `[n, n]`.
 - **A walk that passes either limit is an error of the run,** and the message says what happened and what to do: that
-  the walk visited more than `factor × nodes` values, or that a value in it had more than that many nodes, in which
-  file and where, and that `--walk-factor` can be raised if the query builds new values.
+  the walk visited more than `factor × nodes` values, or that it holds more than that many nodes waiting to be visited,
+  in which file and where, and that `--walk-factor` can be raised if the query builds new values.
 
 ## Consequences
 
@@ -119,6 +124,8 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
   generating sequences, and the error says which option to raise.
 - The count of nodes is one more pass over each input value that is walked, and over each child that the closure
   gives. It is linear, and each child has been copied already, which is as large.
+- The memory of a walk is bounded by the budget, as well as the time: what it holds waiting is at most
+  `factor × nodes`, and 8,000 zeroes walked by `|n| [n, n]` now stop at under 10 MB.
 - **The size of a value that the closure builds is found after it is built.** A single closure that nests the doubling
   in its own text, such as `{ a: { a: n, b: n }, b: { a: n, b: n } }` to any depth, still makes that much before the
   check. That is exponential only in the text of the query, which was so before `walk_match`. A size that is kept with
