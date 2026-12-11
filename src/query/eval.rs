@@ -16,6 +16,7 @@ use crate::typecheck::TemporalType;
 use crate::typecheck::{bind_arguments, Ty};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// A value with where it came from: the name of its source and, through its position, where it is in that source.
@@ -37,6 +38,9 @@ pub struct Item {
 pub struct Typing {
     pub types: Types,
     pub names_source: usize,
+    /// The nodes of the value of each const that a walk has counted, so that a const that is used many times, or that
+    /// other consts refer to, is counted once.
+    pub const_nodes: RefCell<HashMap<String, usize>>,
 }
 
 thread_local! {
@@ -1177,10 +1181,15 @@ fn nodes(value: &Value) -> usize {
 }
 
 /// The number of nodes in a value that a typed query reads, which counts the default of an argument that is left out
-/// of a tuple, since the query finds it as it finds an argument that is written. Untyped, or where a type is not
-/// known, it is the count of the nodes that are written.
+/// of a tuple, and the value of a const in place of its name, since the query finds them as it finds what is written.
+/// Untyped, or where a type is not known, it is the count of the nodes that are written.
 fn typed_nodes(value: &Value, ty: Option<&Ty>) -> usize {
     let Some(typing) = typing() else { return nodes(value) };
+    if let ValueKind::Tagged { name, body: None } = &value.kind {
+        if let Some(count) = const_nodes(&typing, name) {
+            return count;
+        }
+    }
     let of_members = |members: &[Member], fields: &[(String, Ty)]| -> usize {
         members
             .iter()
@@ -1192,12 +1201,16 @@ fn typed_nodes(value: &Value, ty: Option<&Ty>) -> usize {
                     .filter(|t| known(t));
                 typed_nodes(&m.value, field)
             })
-            .sum()
+            .fold(0, usize::saturating_add)
     };
     let of_items = |items: &[Value], element: Option<Ty>| -> usize {
-        items.iter().map(|v| typed_nodes(v, element.as_ref())).sum()
+        items
+            .iter()
+            .map(|v| typed_nodes(v, element.as_ref()))
+            .fold(0, usize::saturating_add)
     };
-    1 + match &value.kind {
+    // The count saturates, since a const that refers to others can stand for a tree too large to count.
+    1usize.saturating_add(match &value.kind {
         ValueKind::Array(items) => of_items(items, typing.types.element_type(value, ty).filter(known)),
         ValueKind::Record(members) => of_members(members, &typing.types.record_fields(value, ty).unwrap_or_default()),
         ValueKind::Tagged { name, body } => match body {
@@ -1217,13 +1230,31 @@ fn typed_nodes(value: &Value, ty: Option<&Ty>) -> usize {
                             // A default that cannot be made counts as nothing, since finding the argument reports it.
                             None => typing.types.default_value(&tys[i], value.pos).map_or(0, |d| nodes(&d)),
                         })
-                        .sum(),
+                        .fold(0, usize::saturating_add),
                     None => args.iter().map(|a| nodes(&a.value)).sum(),
                 }
             }
         },
         _ => 0,
+    })
+}
+
+/// The nodes of the value of a const, counted with its declared type, as `deref` gives it to the query: none if the
+/// name is not a const. The name stands for the value and is not a node of its own. Each const is counted once, since
+/// a chain of consts that refer to others, each used twice, would otherwise cost a pass for every use. A const cannot
+/// refer to itself, so the counting ends.
+fn const_nodes(typing: &Typing, name: &str) -> Option<usize> {
+    if !crate::convert::is_const_name(name) || matches!(canonical(name), "true" | "false" | "None") {
+        return None;
     }
+    if let Some(&count) = typing.const_nodes.borrow().get(name) {
+        return Some(count);
+    }
+    let (value, ty) = typing.types.constant(name)?;
+    // The borrow is not held across the count, which may count the consts that this one refers to.
+    let count = typed_nodes(value, ty.as_ref().filter(|t| known(t)));
+    typing.const_nodes.borrow_mut().insert(name.to_string(), count);
+    Some(count)
 }
 
 /// The values of `walk_match`: each value of the input, then everything that the closure finds under it, before the
@@ -1285,17 +1316,17 @@ impl Walk {
         ))
     }
 
-    /// The children of a node, each with its number of nodes: none if the node does not match the closure's
-    /// parameter. The nodes of all the children that wait on the stack, these included, may not be more than the walk
-    /// may visit. The visits alone do not bound the memory of a walk: one whose closure builds values, such as
-    /// `|n| [{ a: n, b: n }]`, doubles a value at each step, and `|n| [n, n]` leaves a full copy waiting at every
-    /// level that it goes down. A closure that only picks out distinct parts of its node can never pass the limit,
-    /// since what waits is then separate parts of the input. All the children that the closure gives are counted
-    /// before any of them is yielded, so a later oversized child fails the walk before an earlier valid one is
-    /// yielded.
-    fn children(&self, node: &Item) -> R<Vec<(Item, usize)>> {
+    /// The children of a node, each with its number of nodes, and the nodes that will then wait: no children if the
+    /// node does not match the closure's parameter. The nodes of all the children that wait on the stack, these
+    /// included, may not be more than the walk may visit. The visits alone do not bound the memory of a walk: one whose
+    /// closure builds values, such as `|n| [{ a: n, b: n }]`, doubles a value at each step, and `|n| [n, n]` leaves a
+    /// full copy waiting at every level that it goes down. A closure that only picks out distinct parts of its node can
+    /// never pass the limit, since what waits is then separate parts of the input. All the children that the closure
+    /// gives are counted before any of them is yielded, so a later child that is too large, or that fails, stops the
+    /// walk before an earlier valid one is yielded.
+    fn children(&self, node: &Item) -> R<(Vec<(Item, usize)>, usize)> {
         let children: Vec<Item> = match apply(&self.closure, &self.env, node)? {
-            None => return Ok(Vec::new()),
+            None => return Ok((Vec::new(), self.waiting)),
             Some(val) => into_stream(val)?.collect::<R<_>>()?,
         };
         let mut waiting = self.waiting;
@@ -1308,14 +1339,14 @@ impl Walk {
             }
             sized.push((child, nodes));
         }
-        Ok(sized)
+        Ok((sized, waiting))
     }
 
     fn step(&mut self) -> Option<R<Item>> {
         if let Some(node) = self.expand.take() {
             match self.children(&node) {
-                Ok(children) => {
-                    self.waiting += children.iter().map(|(_, nodes)| nodes).sum::<usize>();
+                Ok((children, waiting)) => {
+                    self.waiting = waiting;
                     self.stack.push(children.into_iter());
                 }
                 Err(e) => return Some(Err(e)),
@@ -1326,7 +1357,9 @@ impl Walk {
             match self.stack.last_mut() {
                 Some(top) => match top.next() {
                     Some((item, nodes)) => {
-                        self.waiting -= nodes;
+                        // The total saturates, since a const can stand for a tree too large to count, so it may be
+                        // less than the children that it was made from.
+                        self.waiting = self.waiting.saturating_sub(nodes);
                         break item;
                     }
                     None => {

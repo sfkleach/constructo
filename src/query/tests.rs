@@ -1488,6 +1488,52 @@ fn an_argument_that_is_left_out_counts_as_a_node_of_the_walk() {
 }
 
 #[test]
+fn a_const_counts_as_its_value_in_the_walk() {
+    // The query sees into a const, so `tree` is the five nodes of its value, not the one of its name, and the walk of
+    // the const is the walk of the value written out, at the factor 1 as at any other.
+    let types = "enum Node = Leaf { n: Nat }, Branch { left: Node, right: Node };\n\
+                 const tree: Node = Branch { left: Leaf { n: 1 }, right: Leaf { n: 2 } };";
+    let walk = "#values.walk_match(|Branch { left, right }| [left, right]).count()";
+    for input in ["tree;", "Branch { left: Leaf { n: 1 }, right: Leaf { n: 2 } };"] {
+        assert_eq!(typed(types, input, walk, Some("Node")).unwrap(), "3;");
+        assert_eq!(
+            with_walk_factor(1, || typed(types, input, walk, Some("Node"))).unwrap(),
+            "3;"
+        );
+    }
+    // A const inside a value is counted in the same way.
+    let input = "Branch { left: tree, right: Leaf { n: 3 } };";
+    assert_eq!(
+        with_walk_factor(1, || typed(types, input, walk, Some("Node"))).unwrap(),
+        "5;"
+    );
+}
+
+#[test]
+fn a_chain_of_consts_too_large_to_count_does_not_overflow_the_walk() {
+    // Each const uses the one before it twice, so `c70` stands for a tree of about 2^71 nodes. Each const is counted
+    // once, so the count is quick, and it saturates rather than overflowing.
+    let options = crate::CheckOptions {
+        allow_refs: true,
+        ..crate::CheckOptions::default()
+    };
+    let mut types = String::from("enum Node = Leaf { n: Nat }, Branch { left: Node, right: Node };\n");
+    types.push_str("const c0: Node = Leaf { n: 1 };\n");
+    for i in 1..=70 {
+        types.push_str(&format!(
+            "const c{}: Node = Branch {{ left: c{}, right: c{} }};\n",
+            i,
+            i - 1,
+            i - 1
+        ));
+    }
+    let walk = "#values.walk_match(|Branch { left, right }| [left, right]).take(3).count()";
+    assert_eq!(typed_with(&types, "c70;", walk, Some("Node"), &options).unwrap(), "3;");
+    let walk = "#values.walk_match(|Branch { left, right }| [left, right]).count()";
+    assert_eq!(typed_with(&types, "c5;", walk, Some("Node"), &options).unwrap(), "63;");
+}
+
+#[test]
 fn a_value_that_the_walk_builds_may_not_outgrow_the_limit() {
     // Each step doubles the value, and one child is visited at a time, so the visits alone would not stop it. The array
     // has 17 nodes, so the walk may hold 34, and the first child, a record of two copies of it, has 35.

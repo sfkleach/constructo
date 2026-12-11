@@ -63,8 +63,12 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
   is 2. A node is every value of the tree: a number, a string, a date, an array, a record, a constructor and each of
   their parts, each counted once. In a typed query this includes the default of an argument that is left out of a tuple,
   since the query finds it as it finds one that is written: `Branch()` of `Branch(left: Node, right: Node)` is three
-  nodes, not one, and a walk that visits its two default leaves stays within the budget. It is not counted as `check`
-  counts nodes against its own limits.
+  nodes, not one, and a walk that visits its two default leaves stays within the budget. In the same way a const counts
+  as the nodes of its value, not as one for its name, since the query sees into it: `tree;` walks as the tree that
+  `tree` names. Each const is counted once however often it is used, and the count saturates, since a chain of consts
+  that each use the one before twice stands for a tree too large to count; limiting such a const is the business of
+  `docs/tasks/todo/2026-10-21-const-reference-limits/`. *Changed after review:* the first version counted the name.
+  It is not counted as `check` counts nodes against its own limits.
 - **The children that wait to be visited may not have more than that many nodes between them either.** The visits alone
   do not bound the memory of a walk, because a value is a tree of its own parts and a child that the closure gives is
   held, whole, until the walk visits it. The closure `|n| [{ a: n, b: n }]` makes one child at each step, so it visits
