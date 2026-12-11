@@ -387,6 +387,7 @@ pub fn run_typed(
     let typing = Rc::new(eval::Typing {
         types: inputs.types,
         names_source: inputs.names_source,
+        const_nodes: Default::default(),
     });
     let target = inputs.target;
     let source_names: Vec<Rc<str>> = inputs.source_names.iter().map(|n| Rc::from(n.as_str())).collect();

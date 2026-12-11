@@ -82,14 +82,14 @@ own. How a query is written is given by the
   it, and a child of another type is walked like any other. An array is walked with `iter()`. A walk may visit at most
   `--walk-factor` times the number of nodes of the input value that it started from, which is 2 if the option is not
   given, and every value, part of a value and constructor is a node, including, in a typed query, the default of an
-  argument that is left out of a tuple. The children that wait to be visited may not have more nodes than that between
-  them either, and all the children of a value are made and counted before any of them is yielded, so a later child
-  that is too large, or that fails, stops `take` or `find` before it receives an earlier valid one. This stops a
-  closure that doubles a value at each step, such as `|n| [{ a: n, b: n }]`, and one that leaves a copy waiting at
-  every level, such as `|n| [n, n]`.
-  Going past either is an error at that value, which says what to raise: `--walk-factor=N`, a whole number of at least
-  1. A closure that picks out distinct parts of its node stays within the factor 1, so the limits are only reached by a
-  closure that makes new values or gives the same value more than once. Overlapping selections count as the second case:
+  argument that is left out of a tuple, and the value of a const in place of its name. The children that wait to be
+  visited may not have more nodes than that between them either, and all the children of a value are made and counted
+  before any of them is yielded, so a later child that is too large, or that fails, stops `take` or `find` before it
+  receives an earlier valid one. This stops a closure that doubles a value at each step, such as `|n| [{ a: n, b: n }]`,
+  and one that leaves a copy waiting at every level, such as `|n| [n, n]`. Going past either is an error at that value,
+  which says what to raise: `--walk-factor=N`, a whole number of at least 1. A closure that picks out distinct parts of
+  its node stays within the factor 1, so the limits are only reached by a closure that makes new values or gives the
+  same value more than once. Overlapping selections count as the second case:
   for `A { x: B { x: C } }`, returning `[B, C]` for `A` and `[C]` for `B` visits `C` twice, which is 4 values against 3
   nodes.
 - **Values.** `v.x` is a field of a record, bare or as a constructor's body, or
