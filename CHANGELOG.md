@@ -2,7 +2,7 @@
 
 Following the style in https://keepachangelog.com/en/1.0.0/
 
-## v0.2.1 - 2026-12-09
+## v0.2.1 - 2026-12-12
 
 ### Added
 
