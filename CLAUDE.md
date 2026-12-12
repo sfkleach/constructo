@@ -40,6 +40,10 @@ The goal is to build robust, well-designed software, not to avoid technical disa
 - When working on the `main` branch, do not commit or push. Leave any work-in-progress
   as uncommitted changes and inform the user, who will decide whether to commit directly
   or move the work to a feature branch.
+- At the end of each session, check every local feature branch for commits that are not
+  on the forge (GitHub, GitLab or Codeberg), and remind me to push them. I do the pushing.
+  Work can be picked up on another computer only if it has reached the forge, and the
+  computer it was done on may be out of reach.
 
 ## Programming Guidelines
 
