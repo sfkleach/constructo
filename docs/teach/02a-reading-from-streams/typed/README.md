@@ -21,7 +21,7 @@ To create a project like this yourself, start with:
 ```console
 $ cargo new read-bools-typed
 $ cd read-bools-typed
-$ cargo add constructo-runtime@0.2.0
+$ cargo add constructo-runtime@0.2.1
 ```
 
 Then write `answers.types` and generate the code from it:
