@@ -16,6 +16,7 @@ use crate::ast::VariantBody;
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::typecheck::TemporalType;
 use crate::typecheck::Ty;
+use std::collections::HashMap;
 
 type R<T> = Result<T, Diagnostic>;
 
@@ -59,6 +60,7 @@ pub fn check_typed(expr: &Expr, types: &Types, target: Option<&Ty>) -> R<()> {
         types,
         target: target.cloned(),
         scope: Vec::new(),
+        checked: HashMap::new(),
     };
     checker.expr(expr).map(|_| ())
 }
@@ -67,6 +69,11 @@ struct Checker<'t> {
     types: &'t Types,
     target: Option<Ty>,
     scope: Vec<(String, Option<Ty>)>,
+    /// What is known of each expression that has been checked, by its address, so that `fits` can find the type of a
+    /// part of a child without checking the part again. Checking it again doubles the work at every `walk_match` that
+    /// is nested in a child, since the child is checked and then fitted. The query is not changed while it is checked,
+    /// and each expression is checked with the same names in scope every time, so what is kept stays true.
+    checked: HashMap<*const Expr, TK>,
 }
 
 impl Checker<'_> {
@@ -168,6 +175,12 @@ impl Checker<'_> {
     }
 
     fn expr(&mut self, expr: &Expr) -> R<TK> {
+        let found = self.expr_unrecorded(expr)?;
+        self.checked.insert(std::ptr::from_ref(expr), found.clone());
+        Ok(found)
+    }
+
+    fn expr_unrecorded(&mut self, expr: &Expr) -> R<TK> {
         let pos = expr.pos;
         match &expr.kind {
             ExprKind::Values => Ok(TK::Iter(self.target.clone())),
@@ -639,10 +652,17 @@ impl Checker<'_> {
                 }
             }
             (ExprKind::Ctor { .. }, _) => false,
-            _ => match self.value(expr) {
-                Ok(Some(new)) => compatible(&new, at),
-                _ => true,
-            },
+            _ => {
+                let found = match self.checked.get(&std::ptr::from_ref(expr)) {
+                    Some(TK::Val(ty)) => Ok(ty.clone()),
+                    Some(TK::Iter(_)) => Ok(None),
+                    None => self.value(expr),
+                };
+                match found {
+                    Ok(Some(new)) => compatible(&new, at),
+                    _ => true,
+                }
+            }
         }
     }
 

@@ -1488,6 +1488,26 @@ fn an_argument_that_is_left_out_counts_as_a_node_of_the_walk() {
 }
 
 #[test]
+fn nested_walks_are_checked_without_doubling_the_work_at_each_level() {
+    // A child of a walk is checked and then fitted to the type of the node, and each child here holds a walk of its
+    // own. When fitting checked the parts of a child again, the work doubled at each of the 25 levels, so this took
+    // about a minute; the regression would show as a test that is slow rather than one that fails. The query is near
+    // the parser's limit on depth, so it needs the stack that the command has.
+    crate::test_support::on_a_main_sized_stack(|| {
+        let types = "enum Node = Leaf { n: Nat }, Branch { children: [Node] };";
+        let mut child = String::from("n");
+        for _ in 0..25 {
+            child = format!("Leaf {{ n: n.children.iter().walk_match(|n| [{}]).count() }}", child);
+        }
+        let query = format!("#values.walk_match(|n| [{}]).take(1)", child);
+        assert_eq!(
+            typed(types, "Leaf { n: 1 };", &query, Some("Node")).unwrap(),
+            "Leaf { n: 1 };"
+        );
+    });
+}
+
+#[test]
 fn a_const_counts_as_its_value_in_the_walk() {
     // The query sees into a const, so `tree` is the five nodes of its value, not the one of its name, and the walk of
     // the const is the walk of the value written out, at the factor 1 as at any other.
