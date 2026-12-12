@@ -1488,6 +1488,24 @@ fn an_argument_that_is_left_out_counts_as_a_node_of_the_walk() {
 }
 
 #[test]
+fn the_type_of_a_member_is_found_by_its_name_when_the_walk_counts_it() {
+    // The default of `Val(v: T)` can be made only where `T` is known, so `Val()` is two nodes when it is counted with
+    // its type, `Node<Nat>`, and one when it is not. The message gives the count of the value that the walk started
+    // from, which is 4 only if each part is counted with the type of its own field or parameter.
+    let types = "enum Node<T> = Leaf, Val(v: T), Two(a: Node<T>, b: T), Rec { x: Node<T>, y: Node<T> };";
+    let walk = "#values.walk_match(|n| [n, n]).count()";
+    // The members are written in the other order from the fields.
+    let e = with_walk_factor(1, || {
+        typed(types, "Rec { y: Val(), x: Leaf };", walk, Some("Node<Nat>"))
+    })
+    .unwrap_err();
+    assert!(e.contains("1 times the 4 nodes"), "{}", e);
+    // The arguments are named, in the other order from the parameters, which are of different types.
+    let e = with_walk_factor(1, || typed(types, "Two(b: 5, a: Val());", walk, Some("Node<Nat>"))).unwrap_err();
+    assert!(e.contains("1 times the 4 nodes"), "{}", e);
+}
+
+#[test]
 fn nested_walks_are_checked_without_doubling_the_work_at_each_level() {
     // A child of a walk is checked and then fitted to the type of the node, and each child here holds a walk of its
     // own. When fitting checked the parts of a child again, the work doubled at each of the 25 levels, so this took

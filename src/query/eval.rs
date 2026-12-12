@@ -1190,17 +1190,17 @@ fn typed_nodes(value: &Value, ty: Option<&Ty>) -> usize {
             return count;
         }
     }
+    // The fields are looked up by name, since the members may be written in any order, and through an index, since
+    // searching the fields for each member would make the count quadratic in the width of a record.
     let of_members = |members: &[Member], fields: &[(String, Ty)]| -> usize {
+        let by_name: HashMap<&str, &Ty> = fields
+            .iter()
+            .filter(|(_, t)| known(t))
+            .map(|(n, t)| (n.as_str(), t))
+            .collect();
         members
             .iter()
-            .map(|m| {
-                let field = fields
-                    .iter()
-                    .find(|(n, _)| *n == m.name)
-                    .map(|(_, t)| t)
-                    .filter(|t| known(t));
-                typed_nodes(&m.value, field)
-            })
+            .map(|m| typed_nodes(&m.value, by_name.get(m.name.as_str()).copied()))
             .fold(0, usize::saturating_add)
     };
     let of_items = |items: &[Value], element: Option<Ty>| -> usize {
@@ -1224,13 +1224,26 @@ fn typed_nodes(value: &Value, ty: Option<&Ty>) -> usize {
                     Some((bind_arguments(value.pos, name, &params, args).ok()?.0, params, tys))
                 });
                 match bound {
-                    Some((targets, params, tys)) => (0..params.len())
-                        .map(|i| match targets.iter().position(|t| *t == i) {
-                            Some(at) => typed_nodes(&args[at].value, Some(&tys[i]).filter(|t| known(t))),
-                            // A default that cannot be made counts as nothing, since finding the argument reports it.
-                            None => typing.types.default_value(&tys[i], value.pos).map_or(0, |d| nodes(&d)),
-                        })
-                        .fold(0, usize::saturating_add),
+                    Some((targets, params, tys)) => {
+                        // The argument that each parameter is given, if any, found once rather than by a search for
+                        // each parameter, which would make the count quadratic in the number of arguments.
+                        let mut given: Vec<Option<usize>> = vec![None; params.len()];
+                        for (at, &target) in targets.iter().enumerate() {
+                            // A target is the index of a parameter that the argument was bound to, so it is in
+                            // range; the check keeps a count from panicking if that were ever not so.
+                            if let Some(slot) = given.get_mut(target) {
+                                *slot = Some(at);
+                            }
+                        }
+                        (0..params.len())
+                            .map(|i| match given[i] {
+                                Some(at) => typed_nodes(&args[at].value, Some(&tys[i]).filter(|t| known(t))),
+                                // A default that cannot be made counts as nothing, since finding the argument
+                                // reports it.
+                                None => typing.types.default_value(&tys[i], value.pos).map_or(0, |d| nodes(&d)),
+                            })
+                            .fold(0, usize::saturating_add)
+                    }
                     None => args.iter().map(|a| nodes(&a.value)).sum(),
                 }
             }
