@@ -62,8 +62,9 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
   a little duplication such as `[n.yes, n.yes]` is allowed and `|n| [n, n]` still stops within a few steps. The default
   is 2. A node is every value of the tree: a number, a string, a date, an array, a record, a constructor and each of
   their parts, each counted once. In a typed query this includes the default of an argument that is left out of a tuple,
-  since the query finds it as it finds one that is written: `Branch()` of `Branch(left: Node, right: Node)` is three
-  nodes, not one, and a walk that visits its two default leaves stays within the budget. In the same way a const counts
+  since the query finds it as it finds one that is written: with `enum Node = Leaf, Branch(left: Node, right: Node);`,
+  whose default is the one node `Leaf`, `Branch()` is three nodes, not one, and a walk that visits its two default
+  leaves stays within the budget. In the same way a const counts
   as the nodes of its value, not as one for its name, since the query sees into it: `tree;` walks as the tree that
   `tree` names. Each const is counted once however often it is used, and the count saturates, since a chain of consts
   that each use the one before twice stands for a tree too large to count; limiting such a const is the business of
@@ -77,14 +78,15 @@ under it. That is the reflexive transitive closure of `T -> [T]`.
   memory grew with the square of the input until the visits ran out: 3 GB for an array of 4,000 zeroes. So the walk
   keeps the total of the nodes of every child on its stack, adding each child when the closure gives it and taking it
   away when it is visited. All the children that the closure gives for a visited value are made and counted before any
-  of them is yielded, so a value is never made from one that is already too large, and a later child that is too large,
-  or that fails, stops `take` or `find` before it receives an earlier valid one. That is less lazy than `flat_map`,
-  which stops before a bad element. A lazy stream of children would keep its closure's environment alive as well, and
-  with it an owned copy of each bound value, such as `n` in `|n| [0, 0].iter().map(|_| n)`, at every level, which the
-  limit could not count, so the children stay eager until values are shared. A closure that only picks out distinct
-  parts of its node can never pass this, since what waits is then separate parts of the input, which together are no
-  bigger than it. *Changed after review:* the first version limited each child on its own, which stopped the doubling
-  but not `[n, n]`.
+  of them is yielded, so the closure is never given a child that is already too large, and a later child that is too
+  large, or that fails, stops `take` or `find` before it receives an earlier valid one. What the closure builds within
+  one step is counted only when it gives it, after it is built, as the Consequences say. That is less lazy than
+  `flat_map`, which stops before a bad element. A lazy stream of children would keep its closure's environment alive as
+  well, and with it an owned copy of each bound value, such as `n` in `|n| [0, 0].iter().map(|_| n)`, at every level,
+  which the limit could not count, so the children stay eager until values are shared. A closure that only picks out
+  distinct parts of its node can never pass this, since what waits is then separate parts of the input, which together
+  are no bigger than it. *Changed after review:* the first version limited each child on its own, which stopped the
+  doubling but not `[n, n]`.
 - **A walk that passes either limit is an error of the run,** and the message says what happened and what to do: that
   the walk visited more than `factor × nodes` values, or that it holds more than that many nodes waiting to be visited,
   in which file and where, and that `--walk-factor` can be raised if the query builds new values.
