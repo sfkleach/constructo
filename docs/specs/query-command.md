@@ -69,8 +69,8 @@ own. How a query is written is given by the
   `collect`, `any`, `all` and `find`. `next`, `nth`, `last` and `find` give an
   `Option`, `Some(v)` or `None`. `collect` always makes an array.
 - **`filter_match`** is our own: its closure's parameter is a pattern that may
-  not match, and a value that does not match is dropped. In every other method,
-  a closure's parameter must always match, as in Rust.
+  not match, and a value that does not match is dropped. In every other method
+  but `walk_match`, below, a closure's parameter must always match, as in Rust.
 - **`walk_match`** is our own, and walks a recursive value, such as a tree of questions: its closure takes a node to the
   array of its children, and the iterator gives each value of the input and then everything that the closure finds under
   it, as `#values.walk_match(|Question { yes, no, .. }| [yes, no])` does. The order is pre-order and depth first, and
