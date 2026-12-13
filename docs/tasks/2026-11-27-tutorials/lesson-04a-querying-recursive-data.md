@@ -31,5 +31,11 @@ enum Submission = Submission { by: String, on: Date };
 ```
 
 This allows us to demonstrate walk_match, to pick out all the answers ("thing")
-in the tree, to pick out the questions and to pick out the alternatives.
+in the tree, to pick out the questions and to pick out the alternatives. For
+example:
 
+```sh
+constructo query --project=. -e \
+  '#values.walk_match(|Question { yes, no, .. }| [yes, no]).filter_match(|Answer { thing, .. }| thing)' \
+  quiz.values
+```
