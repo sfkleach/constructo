@@ -33,18 +33,21 @@ Here is a schema for fictional account information:
 }
 ```
 
-Here's the equivalence Constructo:
+Here's the equivalent Constructo:
 ```
 enum Account = Account{ username: String, password: String, branch: Option<String> }
-    where username =~ ⫽[a-z][a-z0-9_]⫽
-    and username.len() in range(3, 21)
-    and username not in ["admin", "root", "system"]
-    and password.len() >= 12
+    where username =~ full ⫽[a-z][a-z0-9_]*⫽
+    and username.char_count() in 3..=20
+    and not(username in ["admin", "root", "system"])
+    and password.char_count() >= 12
     and password =~ substring ⫽[A-Z]⫽
     and password =~ substring ⫽[a-z]⫽
     and password =~ substring ⫽[0-9]⫽
     and match branch {
-        Some(b) => b =~ ⫽main|(feature|fix)/.+⫽
+        Some(b) => b =~ full ⫽main|(feature|fix)/.+⫽,
         None => true
-    }
+    };
 ```
+
+`char_count()` counts code points, as JSON Schema's `minLength` and `maxLength` do. Strings have no `len()`, since
+it is ambiguous between characters and bytes; see decision 23 in [where-clause.md](where-clause.md).
