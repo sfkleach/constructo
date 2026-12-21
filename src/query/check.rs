@@ -91,6 +91,27 @@ fn compatible_numbers(a: NumKind, a_lit: bool, b: NumKind, b_lit: bool) -> bool 
     a == b || (a_lit && widens(a, b)) || (b_lit && widens(b, a))
 }
 
+/// Why a range is refused where `in` and a method of a range do not take it.
+pub(super) const RANGE_NOT_A_VALUE: &str =
+    "A range is not a value to keep: use it with in, or call .iter() or .contains() on it";
+
+/// Fails if a value of the kind is not one that `<` and `in` compare: a number, a string, or a date or time.
+fn ordered(symbol: &str, k: K, e: &Expr) -> R<()> {
+    if let K::Fixed(f) = k {
+        if !matches!(f, Fixed::Num(..) | Fixed::Str | Fixed::Temporal(_)) {
+            return fail(
+                e.pos,
+                format!(
+                    "{} compares numbers, strings, dates or times, and this is {}",
+                    symbol,
+                    f.describe()
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
 /// What the check knows of an expression's result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum K {
@@ -207,7 +228,8 @@ fn value_method(name: &str) -> Option<(Arg, K)> {
         "get" => (Arg::Nat, option),
         "iter" | "char_strings" => (Arg::None, K::Iter),
         "split" => (Arg::Str, K::Iter),
-        "contains" | "starts_with" | "ends_with" => (Arg::Str, boolean),
+        "contains" => (Arg::Value, boolean),
+        "starts_with" | "ends_with" => (Arg::Str, boolean),
         "trim" | "to_lowercase" | "to_uppercase" => (Arg::None, string),
         "unwrap_or" => (Arg::Value, K::Any),
         "update" => (Arg::Update, K::Any),
@@ -226,8 +248,10 @@ fn value_method(name: &str) -> Option<(Arg, K)> {
 /// the methods of either, and the value is checked when it arrives.
 fn receiver_has(name: &str, kind: Fixed) -> bool {
     match name {
-        "contains" | "starts_with" | "ends_with" | "trim" | "to_lowercase" | "to_uppercase" | "char_strings"
-        | "split" => kind == Fixed::Str,
+        "contains" => matches!(kind, Fixed::Str | Fixed::Array | Fixed::Ctor),
+        "starts_with" | "ends_with" | "trim" | "to_lowercase" | "to_uppercase" | "char_strings" | "split" => {
+            kind == Fixed::Str
+        }
         "char_count" | "byte_len" => kind == Fixed::Str,
         "len" => matches!(kind, Fixed::Array | Fixed::Ctor),
         "is_empty" => matches!(kind, Fixed::Str | Fixed::Array | Fixed::Ctor),
@@ -418,6 +442,7 @@ impl Checker {
             }
             ExprKind::Method { receiver, name, args } => self.method(receiver, name, args, pos),
             ExprKind::Closure(_) => fail(pos, "A closure can only be the argument of a method"),
+            ExprKind::Range { .. } => fail(pos, RANGE_NOT_A_VALUE),
             ExprKind::Unary(UnOp::Not, operand) => {
                 self.expect(operand, Fixed::Bool, "!")?;
                 fixed(Fixed::Bool)
@@ -498,6 +523,9 @@ impl Checker {
     }
 
     fn binary(&mut self, op: BinOp, left: &Expr, right: &Expr, pos: Pos) -> R<K> {
+        if op == BinOp::In {
+            return self.membership(left, right);
+        }
         if matches!(op, BinOp::And | BinOp::Or) {
             self.expect(left, Fixed::Bool, op.symbol())?;
             self.expect(right, Fixed::Bool, op.symbol())?;
@@ -531,24 +559,88 @@ impl Checker {
         }
         if op.is_ordering() {
             for (k, e) in [(a, left), (b, right)] {
-                if let K::Fixed(f) = k {
-                    if !matches!(f, Fixed::Num(..) | Fixed::Str | Fixed::Temporal(_)) {
-                        return fail(
-                            e.pos,
-                            format!(
-                                "{} compares numbers, strings, dates or times, and this is {}",
-                                op.symbol(),
-                                f.describe()
-                            ),
-                        );
-                    }
-                }
+                ordered(op.symbol(), k, e)?;
             }
         }
         Ok(K::Fixed(Fixed::Bool))
     }
 
+    /// `x in set`, which is also `set.contains(x)`. The set is an array, or a range, which is only compared with.
+    fn membership(&mut self, x: &Expr, set: &Expr) -> R<K> {
+        let of = self.value(x)?;
+        if let ExprKind::Range { start, end, .. } = &set.kind {
+            ordered("in", of, x)?;
+            for bound in [start, end] {
+                let k = self.value(bound)?;
+                ordered("in", k, bound)?;
+                self.common(bound.pos, of, k, "in is given")?;
+            }
+        } else if let K::Fixed(f) = self.value(set)? {
+            if !matches!(f, Fixed::Array | Fixed::Ctor) {
+                return fail(
+                    set.pos,
+                    format!(
+                        "in needs an array or a range on its right, and was given {}",
+                        f.describe()
+                    ),
+                );
+            }
+        }
+        Ok(K::Fixed(Fixed::Bool))
+    }
+
+    /// A method of a range: `contains`, and `iter` for a range of whole numbers.
+    fn range_method(&mut self, range: &Expr, name: &str, args: &[Expr], pos: Pos) -> R<K> {
+        let ExprKind::Range { start, end, .. } = &range.kind else {
+            return fail(range.pos, RANGE_NOT_A_VALUE);
+        };
+        let count = match name {
+            "contains" => 1,
+            "iter" => 0,
+            _ => return fail(pos, format!("A range has no method {}", name)),
+        };
+        if args.len() != count {
+            return fail(
+                pos,
+                format!("{} takes {} argument(s), and {} are given", name, count, args.len()),
+            );
+        }
+        if name == "contains" {
+            return self.membership(&args[0], range);
+        }
+        let mut kinds = Vec::new();
+        for bound in [start, end] {
+            let k = self.value(bound)?;
+            if let K::Fixed(f) = k {
+                match f {
+                    Fixed::Num(NumKind::Float, _) => {
+                        return fail(
+                            bound.pos,
+                            "A Float range cannot be iterated; use in or contains to ask whether a value is inside it",
+                        )
+                    }
+                    Fixed::Num(..) => {}
+                    other => {
+                        return fail(
+                            bound.pos,
+                            format!(
+                                "Only a range of whole numbers can be iterated, and this is {}",
+                                other.describe()
+                            ),
+                        )
+                    }
+                }
+            }
+            kinds.push(k);
+        }
+        self.common(range.pos, kinds[0], kinds[1], "A range is given")?;
+        Ok(K::Iter)
+    }
+
     fn method(&mut self, receiver: &Expr, name: &str, args: &[Expr], pos: Pos) -> R<K> {
+        if matches!(receiver.kind, ExprKind::Range { .. }) {
+            return self.range_method(receiver, name, args, pos);
+        }
         let r = self.expr(receiver)?;
         let found = if r == K::Iter {
             stream_method(name)
@@ -607,7 +699,12 @@ impl Checker {
                 }
             }
             Arg::Value => {
-                self.value(&args[0])?;
+                // `contains` is a substring test on a string, and a membership test on an array.
+                if name == "contains" && r == K::Fixed(Fixed::Str) {
+                    self.expect(&args[0], Fixed::Str, name)?;
+                } else {
+                    self.value(&args[0])?;
+                }
             }
             Arg::Closure | Arg::RefutableClosure | Arg::Update => {
                 let ExprKind::Closure(closure) = &args[0].kind else {

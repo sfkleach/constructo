@@ -431,6 +431,96 @@ fn raw_strings_are_read_as_they_are_in_a_values_file() {
 }
 
 #[test]
+fn and_or_and_not_are_the_words_of_the_boolean_operators() {
+    let numbers = "1; 2; 3; 4;";
+    assert_eq!(ok(numbers, "#values.filter(|n| n > 1 and n < 4)"), "2; 3;");
+    assert_eq!(ok(numbers, "#values.filter(|n| n == 1 or n == 4)"), "1; 4;");
+    // `and` binds tighter than `or`, as `&&` does than `||`.
+    assert_eq!(ok(numbers, "#values.filter(|n| n == 1 or n > 2 and n < 4)"), "1; 3;");
+    assert_eq!(ok(numbers, "#values.filter(|n| not(n == 2))"), "1; 3; 4;");
+    assert_eq!(ok(numbers, "#values.filter(|n| not(n == 2) and not(n == 3))"), "1; 4;");
+    // Each word means what its symbol means, including the short circuit that skips the right side.
+    assert_eq!(ok("1; 0;", "#values.filter(|n| n == 0 or 10 / n > 5)"), "1; 0;");
+    // `not` is a function, so it needs its parentheses, and a negation shows on the page which side it covers.
+    let e = err(numbers, "#values.filter(|n| not n == 2)");
+    assert!(e.contains("not is a function"), "{}", e);
+    // `not(...)` is an ordinary operand, so what follows it compares with its result.
+    assert_eq!(ok(numbers, "#values.filter(|n| not(n == 2) == true)"), "1; 3; 4;");
+}
+
+#[test]
+fn in_asks_whether_a_value_is_in_an_array_or_a_range() {
+    let numbers = "1; 2; 3; 4;";
+    assert_eq!(ok(numbers, "#values.filter(|n| n in [2, 4])"), "2; 4;");
+    assert_eq!(ok(numbers, "#values.filter(|n| not(n in [2, 4]))"), "1; 3;");
+    assert_eq!(ok(numbers, "#values.filter(|n| n in 2..4)"), "2; 3;");
+    assert_eq!(ok(numbers, "#values.filter(|n| n in 2..=4)"), "2; 3; 4;");
+    // The ends of a range are arithmetic, which binds more tightly than the range.
+    assert_eq!(ok(numbers, "#values.filter(|n| n in 1 + 1..2 * 2)"), "2; 3;");
+    // `in` is a comparison, so it combines with `and` and does not chain.
+    assert_eq!(ok(numbers, "#values.filter(|n| n in 1..3 and n != 2)"), "1;");
+    assert!(err(numbers, "#values.filter(|n| n in [1] in [true])").contains("cannot be chained"));
+    // A range is for anything that `<` works on, and a `Float` range is no problem for `in`.
+    assert_eq!(ok("0.5; 1.5; 2.5;", "#values.filter(|x| x in 1.0..2.0)"), "1.5;");
+    assert_eq!(
+        ok(r#""a"; "m"; "z";"#, r#"#values.filter(|s| s in "b".."y")"#),
+        r#""m";"#
+    );
+    assert_eq!(
+        ok(
+            "Date@\"2026-01-01\"; Date@\"2026-06-01\";",
+            "#values.filter(|d| d in Date@\"2026-03-01\"..Date@\"2026-12-31\")"
+        ),
+        "Date@\"2026-06-01\";"
+    );
+    // `contains` says the same, for arrays and ranges, and stays a substring test on strings.
+    assert_eq!(ok(numbers, "#values.filter(|n| (2..4).contains(n))"), "2; 3;");
+    assert_eq!(ok(numbers, "#values.filter(|n| [2, 4].contains(n))"), "2; 4;");
+    assert_eq!(ok(r#""abc";"#, r#"#values.filter(|s| s.contains("b"))"#), r#""abc";"#);
+    // A string is no set: `in` is not a substring test.
+    let e = err(numbers, r#"#values.filter(|n| n in "abc")"#);
+    assert!(
+        e.contains("in needs an array or a range on its right, and was given a String"),
+        "{}",
+        e
+    );
+    assert!(e.starts_with("before any value"), "{}", e);
+    // The same is found when the value only shows at run time.
+    let e = err(r#""abc";"#, r#"#values.filter(|s| 1 in s)"#);
+    assert!(
+        e.contains("in needs an array or a range on its right, and was given a String"),
+        "{}",
+        e
+    );
+    // The sides of a range must compare with the value.
+    assert!(err(numbers, r#"#values.filter(|n| "a" in 1..3)"#).contains("no common type"));
+}
+
+#[test]
+fn a_range_of_whole_numbers_iterates_only_through_iter() {
+    assert_eq!(ok("0;", "(0..4).iter().collect()"), "[0, 1, 2, 3];");
+    assert_eq!(ok("0;", "(0..=4).iter().map(|n| n * n).collect()"), "[0, 1, 4, 9, 16];");
+    assert_eq!(ok("0;", "(-1..=1).iter().collect()"), "[-1, 0, 1];");
+    assert_eq!(ok("0;", "(3..3).iter().count()"), "0;");
+    assert_eq!(ok("0;", "(5..2).iter().count()"), "0;");
+    assert_eq!(ok("3;", "#values.flat_map(|n| (0..n).iter())"), "0; 1; 2;");
+    let e = err("0;", "(0.5..2.5).iter()");
+    assert!(e.contains("A Float range cannot be iterated"), "{}", e);
+    let e = err("0;", r#"("a".."c").iter()"#);
+    assert!(e.contains("Only a range of whole numbers can be iterated"), "{}", e);
+    // A range is not a value that can be kept, and the iterator of it is needed to map over it.
+    for query in [
+        "#values.filter(|n| n == 1..3)",
+        "#values.map(|n| 1..3)",
+        "#values.filter(|n| (1..3).map(|m| m))",
+    ] {
+        let e = err("1;", query);
+        assert!(e.contains("range"), "{}: {}", query, e);
+    }
+    assert!(err("1;", "#values.filter(|n| (1..3).first())").contains("A range has no method first"));
+}
+
+#[test]
 fn strings() {
     // The length of a string is a count of characters or of bytes, and `len()` is refused, since it could mean either.
     assert_eq!(ok(r#""héllo";"#, "#values.map(|s| s.char_count())"), "5;");

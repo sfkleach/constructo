@@ -1,0 +1,3 @@
+// in is not a substring test; use contains on the string for that.
+// expect: ERROR: in needs an array or a range on its right, and was given a String
+#values.filter_match(|Rect(w, h)| 1 in "abc")

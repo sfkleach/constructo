@@ -262,6 +262,20 @@ impl Checker<'_> {
                 self.value(operand)?;
                 val(None)
             }
+            ExprKind::Range { .. } => fail(pos, super::check::RANGE_NOT_A_VALUE),
+            ExprKind::Binary(BinOp::In, x, set) => {
+                self.value(x)?;
+                match &set.kind {
+                    ExprKind::Range { start, end, .. } => {
+                        self.value(start)?;
+                        self.value(end)?;
+                    }
+                    _ => {
+                        self.value(set)?;
+                    }
+                }
+                val(None)
+            }
             ExprKind::Binary(op, a, b) => {
                 let left = self.value(a)?;
                 let right = self.value(b)?;
@@ -373,6 +387,18 @@ impl Checker<'_> {
     }
 
     fn method(&mut self, receiver: &Expr, name: &str, args: &[Expr]) -> R<TK> {
+        if let ExprKind::Range { start, end, .. } = &receiver.kind {
+            let low = self.value(start)?;
+            let high = self.value(end)?;
+            for a in args {
+                self.value(a)?;
+            }
+            return Ok(match name {
+                // The elements of a range of whole numbers are of the kind of its bounds, when they say.
+                "iter" => TK::Iter(low.or(high).filter(|t| matches!(t, Ty::Nat | Ty::Int))),
+                _ => TK::Val(None),
+            });
+        }
         let r = self.expr(receiver)?;
         if let TK::Val(Some(Ty::Temporal(ty))) = &r {
             return self.temporal_method(*ty, receiver.pos, name, args);

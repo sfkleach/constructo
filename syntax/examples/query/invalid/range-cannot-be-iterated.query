@@ -1,0 +1,3 @@
+// A range of Floats has no elements to iterate; in and contains still work on it.
+// expect: ERROR: A Float range cannot be iterated
+(0.5..2.5).iter()

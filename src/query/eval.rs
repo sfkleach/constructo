@@ -405,6 +405,9 @@ pub fn eval(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Val> {
             one(element(&of, &index)?)
         }
         ExprKind::Method { receiver, name, args } => {
+            if matches!(receiver.kind, ExprKind::Range { .. }) {
+                return range_method(receiver, name, args, pos, env, values);
+            }
             let receiver = eval(receiver, env, values)?;
             match receiver {
                 Val::Many(stream) => stream_method(stream, name, args, pos, env, values),
@@ -412,6 +415,9 @@ pub fn eval(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Val> {
             }
         }
         ExprKind::Closure(_) => at_query(pos, "A closure can only be the argument of a method"),
+        // The checks refuse a range anywhere but where `in` and a method of a range handle it, so this is only a
+        // defence against a path that skips the checks.
+        ExprKind::Range { .. } => at_query(pos, super::check::RANGE_NOT_A_VALUE),
         ExprKind::Unary(op, operand) => {
             let operand = deref(&item(operand, env, values)?)?;
             match op {
@@ -1508,6 +1514,13 @@ fn value_method(of: Item, name: &str, args: &[Expr], pos: Pos, env: &Env, values
         return match name {
             "len" => one(nat(items.len())),
             "is_empty" => one(boolean(items.is_empty(), pos)),
+            "contains" => {
+                let Some(arg) = args.first() else {
+                    return at_query(pos, "contains takes a value");
+                };
+                let x = deref(&item(arg, env, values)?)?;
+                one(boolean(in_array(&x, &of)?, pos))
+            }
             "first" => one(items
                 .first()
                 .map(|v| some(typed_part(&of, v, element_type(&of))))
@@ -1976,6 +1989,7 @@ fn binary(op: BinOp, left: &Expr, right: &Expr, pos: Pos, env: &Env, values: &mu
             let second = as_bool(&item(right, env, values)?)?;
             return Ok(Val::One(boolean(second, pos)));
         }
+        BinOp::In => return membership(&a, right, pos, env, values),
         _ => {}
     }
     let b = deref(&item(right, env, values)?)?;
@@ -1984,36 +1998,7 @@ fn binary(op: BinOp, left: &Expr, right: &Expr, pos: Pos, env: &Env, values: &mu
         return Ok(Val::One(arithmetic(op, &a, &b, pos)?));
     }
     if op.is_ordering() {
-        let ordering = match (string(&a), string(&b), temporal_order(&a.value.kind, &b.value.kind)) {
-            (Some(x), Some(y), _) => x.cmp(y),
-            (_, _, Some(ordering)) => ordering,
-            _ => {
-                if TemporalType::of(&a.value.kind).is_some() && TemporalType::of(&b.value.kind).is_some() {
-                    return at_item(
-                        &a,
-                        format!(
-                            "{} is compared with {}, and they have no common type",
-                            capitalised(&describe(&a.value)),
-                            describe(&b.value)
-                        ),
-                    );
-                }
-                for operand in [&a, &b] {
-                    if number(operand).is_none() {
-                        return at_item(
-                            operand,
-                            format!(
-                                "{} compares numbers, strings, dates or times, and this is {}",
-                                op.symbol(),
-                                describe(&operand.value)
-                            ),
-                        );
-                    }
-                }
-                let (_, x, y) = unify(&a, &b, "compared with")?;
-                number::compare(&x, &y).map_err(num_error(&a))?
-            }
-        };
+        let ordering = order(op.symbol(), &a, &b)?;
         let result = match op {
             BinOp::Lt => ordering.is_lt(),
             BinOp::Le => ordering.is_le(),
@@ -2024,6 +2009,135 @@ fn binary(op: BinOp, left: &Expr, right: &Expr, pos: Pos, env: &Env, values: &mu
     }
     let same = equal(&a, &b)?;
     Ok(Val::One(boolean(if op == BinOp::Eq { same } else { !same }, pos)))
+}
+
+/// Whether `x` is in an array, or in a range, which `in` and `contains` both ask.
+fn membership(x: &Item, set: &Expr, pos: Pos, env: &Env, values: &mut Option<Stream>) -> R<Val> {
+    let x = deref(x)?;
+    let found = match &set.kind {
+        ExprKind::Range { .. } => in_range(&x, set, env, values)?,
+        _ => in_array(&x, &deref(&item(set, env, values)?)?)?,
+    };
+    Ok(Val::One(boolean(found, pos)))
+}
+
+fn in_array(x: &Item, set: &Item) -> R<bool> {
+    let Some(items) = elements(set) else {
+        return at_item(
+            set,
+            format!(
+                "in needs an array or a range on its right, and was given {}",
+                describe_item(set)
+            ),
+        );
+    };
+    for v in items {
+        if equal(x, &typed_part(set, v, element_type(set)))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `x` is in a range, by two comparisons. Nothing is built, so it works for anything that `<` works on,
+/// including a `Float`.
+fn in_range(x: &Item, range: &Expr, env: &Env, values: &mut Option<Stream>) -> R<bool> {
+    let ExprKind::Range { start, end, inclusive } = &range.kind else {
+        return at_query(range.pos, super::check::RANGE_NOT_A_VALUE);
+    };
+    let low = deref(&item(start, env, values)?)?;
+    let high = deref(&item(end, env, values)?)?;
+    // Both comparisons are made, so that a bound that does not compare with `x` is an error whatever `x` is.
+    let from = order("in", x, &low)?;
+    let to = order("in", x, &high)?;
+    Ok(from.is_ge() && if *inclusive { to.is_le() } else { to.is_lt() })
+}
+
+/// A method of a range: `contains`, and `iter` for a range of whole numbers.
+fn range_method(range: &Expr, name: &str, args: &[Expr], pos: Pos, env: &Env, values: &mut Option<Stream>) -> R<Val> {
+    let ExprKind::Range { start, end, inclusive } = &range.kind else {
+        return at_query(range.pos, super::check::RANGE_NOT_A_VALUE);
+    };
+    match name {
+        "contains" => {
+            let Some(arg) = args.first() else {
+                return at_query(pos, "contains takes a value");
+            };
+            let x = deref(&item(arg, env, values)?)?;
+            Ok(Val::One(boolean(in_range(&x, range, env, values)?, pos)))
+        }
+        "iter" => {
+            let low = deref(&item(start, env, values)?)?;
+            let high = deref(&item(end, env, values)?)?;
+            for bound in [&low, &high] {
+                if number(bound).is_none() {
+                    return at_item(
+                        bound,
+                        format!(
+                            "Only a range of whole numbers can be iterated, and this is {}",
+                            describe(&bound.value)
+                        ),
+                    );
+                }
+            }
+            let (kind, from, to) = unify(&low, &high, "in a range with")?;
+            if kind == NumKind::Float {
+                return at_item(
+                    &low,
+                    "A Float range cannot be iterated; use in or contains to ask whether a value is inside it",
+                );
+            }
+            // Nat and Int texts are whole numbers within 64 bits, so they fit.
+            let whole = |text: &str| text.parse::<i128>().expect("a Nat or an Int is a whole number");
+            let (from, to) = (whole(&from), whole(&to));
+            let to = if *inclusive { to + 1 } else { to };
+            let ty = if kind == NumKind::Int { Ty::Int } else { Ty::Nat };
+            let src = query_src();
+            Ok(Val::Many(Box::new((from..to).map(move |n| {
+                let mut one = num_value(n.to_string(), pos, &src, false);
+                one.ty = Some(ty.clone());
+                Ok(one)
+            }))))
+        }
+        _ => at_query(pos, format!("A range has no method {}", name)),
+    }
+}
+
+/// How two values are ordered, by `<` or by `in`, which `symbol` names in an error: numbers, strings, or dates and
+/// times of one type.
+fn order(symbol: &str, a: &Item, b: &Item) -> R<Ordering> {
+    Ok(
+        match (string(a), string(b), temporal_order(&a.value.kind, &b.value.kind)) {
+            (Some(x), Some(y), _) => x.cmp(y),
+            (_, _, Some(ordering)) => ordering,
+            _ => {
+                if TemporalType::of(&a.value.kind).is_some() && TemporalType::of(&b.value.kind).is_some() {
+                    return at_item(
+                        a,
+                        format!(
+                            "{} is compared with {}, and they have no common type",
+                            capitalised(&describe(&a.value)),
+                            describe(&b.value)
+                        ),
+                    );
+                }
+                for operand in [a, b] {
+                    if number(operand).is_none() {
+                        return at_item(
+                            operand,
+                            format!(
+                                "{} compares numbers, strings, dates or times, and this is {}",
+                                symbol,
+                                describe(&operand.value)
+                            ),
+                        );
+                    }
+                }
+                let (_, x, y) = unify(a, b, "compared with")?;
+                number::compare(&x, &y).map_err(num_error(a))?
+            }
+        },
+    )
 }
 
 /// How two dates or times of one type are ordered, or `None` if they are not both of one such type.

@@ -1,0 +1,4 @@
+// and and or are the words of && and ||, with their precedence, and not(...) is !(...). not is a function, so it
+// always has its parentheses.
+// output: true;
+#values.filter_match(|Rect(w, h)| w == 2 and not(h > 9.0) or w > 100)
