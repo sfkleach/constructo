@@ -77,8 +77,10 @@ impl State {
             (State::RawHashes(n), b'"') => State::RawBody(n),
             (State::R, b'"') => State::RawBody(0),
             (State::R, b'#') => State::RawHashes(1),
-            // A raw string cannot span lines either, so the lexer ends it at a newline with an error.
-            (State::RawBody(_) | State::RawClose { .. }, b'\n') => State::Normal,
+            // A raw string cannot span lines either, so the lexer ends it at a newline with an error. It does the same
+            // at a control character, and goes on from there as it would outside a string. The control characters of
+            // ASCII are all that are looked for: those of U+0080 to U+009F are two bytes, and are left in the string.
+            (State::RawBody(_) | State::RawClose { .. }, 0x00..=0x1F | 0x7F) => State::Normal,
             (State::RawBody(0), b'"') => State::Normal,
             (State::RawBody(needed), b'"') => State::RawClose { needed, seen: 0 },
             (State::RawBody(n), _) => State::RawBody(n),
@@ -86,9 +88,8 @@ impl State {
             (State::RawClose { needed, seen }, b'#') => State::RawClose { needed, seen: seen + 1 },
             (State::RawClose { needed, .. }, b'"') => State::RawClose { needed, seen: 0 },
             (State::RawClose { needed, .. }, _) => State::RawBody(needed),
-            // What is left is outside a string. It is framed as the lexer reads it. A name is a letter or `_` and then
-            // letters, digits and `_`, so an `r` in the middle of one does not start a raw string. A number, and a
-            // lone `/`, are tokens of their own, so an `r` straight after one does.
+            // What is left is outside a string. It is framed as the lexer reads it. An `r` starts a raw string only
+            // where a name could start, so not straight after a letter, a digit or `_`, which is what `Word` is for.
             (State::Normal | State::Slash | State::Word | State::R | State::RawHashes(_), _) => match byte {
                 b';' => return None,
                 b'"' => State::String,
@@ -96,7 +97,7 @@ impl State {
                 b'/' => State::Slash,
                 b if matches!(self, State::Word | State::R) && (b.is_ascii_alphanumeric() || b == b'_') => State::Word,
                 b'r' => State::R,
-                b if b.is_ascii_alphabetic() || b == b'_' => State::Word,
+                b if b.is_ascii_alphanumeric() || b == b'_' => State::Word,
                 _ => State::Normal,
             },
             (State::Comment, b'\n') => State::Normal,
@@ -276,11 +277,15 @@ mod tests {
         r###"r#"a "quoted"; and "# ;"#; r##"x"#; y"##; 4"###,
         "r\"not closed; 1;\n2;",
         r#"bar"x"; 1; r"y";"#,
-        // The reader must frame as the lexer tokenises: a lone `/` is a token of its own, and so is a number, so an `r`
-        // after either of them starts a raw string, while the `r` of a name does not.
+        // The reader must frame as the lexer tokenises. An `r` starts a raw string where a name could start, so after a
+        // lone `/` it does, and after a letter, a digit or `_` it does not. A control character ends the error in a
+        // raw string, and what follows it is outside the string.
         r#"/r"a\";2;"#,
         r#"1r"a\";2;"#,
+        r#"1.0e1r"a\";2;"#,
         r#"/ar"\";x";2;"#,
+        "r\"a\t;2;",
+        "r#\"\t\\\"x\";2;",
         r#"Date@"2026-12-03"; TimeOfDay@"14:30"; [OffsetDateTime@"2026-12-03T14:30Z"]"#,
         r#"TimeOfDay@"09:00"; Date@"2026-02-30"; 1"#,
         "",
@@ -352,9 +357,18 @@ mod tests {
     #[test]
     fn a_bad_value_is_followed_by_the_values_after_it_as_the_lexer_frames_them() {
         // Each of these has a bad value, then a good `2`. The reader frames values with a state machine, and it must end
-        // the bad one where the lexer ends it, which depends on where a raw string starts: after a lone `/` or a number,
-        // an `r` does, and in a name it does not.
-        for text in [r#"/r"a\";2;"#, r#"1r"a\";2;"#, r#"/ar"\";x";2;"#, r#"a1r"\";x";2;"#] {
+        // the bad one where the lexer ends it. That depends on where a raw string starts, which is where a name could:
+        // after a lone `/` it does, and in a name it does not. It also depends on where a control character in a raw
+        // string leaves it.
+        let recovers = [
+            r#"/r"a\";2;"#,
+            r#"/ar"\";x";2;"#,
+            r#"a1r"\";x";2;"#,
+            "r\"a\t;2;",
+            "r#\"\t\\\"x\";2;",
+            "r#\"a\u{1}\"b\";2;",
+        ];
+        for text in recovers {
             for capacity in [1, 3, 8192] {
                 let each = read_each(text, capacity);
                 assert_eq!(each.len(), 2, "{text:?} with a buffer of {capacity}: {each:?}");
@@ -364,6 +378,12 @@ mod tests {
                 let two = Ok(crate::ast::ValueKind::Nat("2".to_string()));
                 assert_eq!(kind, two, "{text:?} with a buffer of {capacity}");
             }
+        }
+        // After a number the `r` is not the start of a raw string, so the quote opens an ordinary string, which the
+        // escaped quote and the `;` stay in, as they do for the lexer: nothing follows the error.
+        for text in [r#"1r"a\";2;"#, r#"1.0e1r"a\";2;"#] {
+            let each = read_each(text, 3);
+            assert!(each.len() == 1 && each[0].is_err(), "{text:?}: {each:?}");
         }
     }
 
