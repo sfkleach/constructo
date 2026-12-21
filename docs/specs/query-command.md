@@ -52,7 +52,8 @@ untyped query, since they would do nothing.
   `Pair<Nat>`, whose omitted `other` is `0`, and `[1, 2.5]` is a `[Float]`. A
   type that the value leaves open, such as the `T` of `None`, stays unknown.
 
-The query is read and checked before any input.
+The query is read, and checked for what it says by itself, before any input is read. A typed query is then checked
+against the types once the inputs have been read and checked, and before it runs on any value.
 
 ## The language
 
@@ -103,10 +104,11 @@ own. How a query is written is given by the
   and `char_strings`, which gives the characters as strings, since Constructo
   has no character type yet. `chars` is reserved for that type. `+` joins
   strings. A string has no `len`, since it could mean either count, and `s.len()` is an error that names the two:
-  `Strings have no len(); use char_count() for characters or byte_len() for bytes`. It is reported before any value
-  where the query or the types show that the receiver is a string, and as the value arrives otherwise. Arrays keep
-  `len`. A character here is a code point, not a grapheme cluster, whose boundaries change between versions of
-  Unicode.
+  `Strings have no len(); use char_count() for characters or byte_len() for bytes`. Where the query itself shows
+  that the receiver is a string, as in `"abc".len()`, it is reported before any input is read. Where the types show it,
+  it is reported before the query runs on any value, which is after the inputs have been read. Otherwise it is
+  reported as the value arrives. Arrays keep `len`. A character here is a code point, not a grapheme cluster, whose
+  boundaries change between versions of Unicode.
 - **Records and constructors** are written as values are: `{ x: 1, y: 2 }`,
   `Point { x: 1, y: 2 }`, `Write("hi")`, `Users[u1, u2]`. A bare record names
   its fields; field shorthand, `Point { x, y }`, is allowed only after a

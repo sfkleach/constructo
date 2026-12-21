@@ -251,7 +251,7 @@ fn run_items(
 #[derive(Debug)]
 pub enum RunError {
     Failed(Failure),
-    /// A mistake in a typed query that the types found before any value was read: exit code 2.
+    /// A mistake in a typed query that the types found before the query ran on any value: exit code 2.
     Query(Diagnostic),
     Write(std::io::Error),
 }

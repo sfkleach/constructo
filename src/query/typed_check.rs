@@ -1,4 +1,4 @@
-//! Checks a typed query against the types before any value is read.
+//! Checks a typed query against the types before it runs on any value.
 //!
 //! The untyped check has already checked what the expression itself fixes. This pass adds what the types make
 //! knowable: a field or parameter that no constructor of a type has, a pattern whose constructor is not of the type it

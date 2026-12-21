@@ -81,7 +81,8 @@ of its own, so a Rust programmer is never misled by a familiar name with a new m
   structure. The expression is still type-checked. What it fixes is checked before any data is read, so
   `if v.ok then 1 else "failed" endif` is refused; what comes from the data is checked as each value arrives, by its
   kind (`Nat`, `Int`, `Float`, `String`, record, array or constructor), and a mismatch is an error at the value.
-- **Typed,** with `--type` or a project, the query is checked before any data is read (`m.z` is refused up front),
+- **Typed,** with `--type` or a project, the query is checked against the types after the inputs have been read and
+  checked, and before it runs on any value (`m.z` is refused up front),
   omitted named arguments take their defaults, references to consts are resolved, names are resolved to their
   constructors, and the type of the result is known.
 - **The principle:** checked and unchecked processing give the same result whenever both succeed. Either may fail
