@@ -1,0 +1,3 @@
+// not is a function and not an operator, so it needs its parentheses.
+// expect: ERROR: not is a function
+#values.filter_match(|Rect(w, h)| not w == 2)

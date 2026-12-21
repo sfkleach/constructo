@@ -54,6 +54,19 @@ struct Parser {
     conditions: HashMap<(usize, bool, u32), ReadCondition>,
 }
 
+/// The node of a binary operation. It is a function of its own, and not part of the loop that reads the operands, so
+/// that the loop's frame, which the parser has a level of for each operator that is open, is no larger for it.
+#[inline(never)]
+fn join(op: BinOp, pos: Pos, left: Expr, right: Expr) -> Expr {
+    Expr {
+        pos,
+        kind: ExprKind::Binary(op, Box::new(left), Box::new(right)),
+    }
+}
+
+/// The operators of addition and subtraction.
+const ADDITIVE: &[(&str, BinOp)] = &[("+", BinOp::Add), ("-", BinOp::Sub)];
+
 impl Parser {
     fn peek(&self) -> &Tok {
         &self.tokens[self.index].tok
@@ -76,6 +89,12 @@ impl Parser {
 
     fn is_punct(&self, p: &str) -> bool {
         matches!(self.peek(), Tok::Punct(q) if *q == p)
+    }
+
+    /// Whether the next token is the name `w`, which is a word only where an operator is expected, so that it is not
+    /// reserved anywhere else and a field or a variable can still be called `and`.
+    fn is_word(&self, w: &str) -> bool {
+        matches!(self.peek(), Tok::Name(n) if n == w)
     }
 
     fn is_keyword(&self, k: &str) -> bool {
@@ -195,40 +214,57 @@ impl Parser {
 
     /// A chain of binary operators. The chain is read in a loop, but it makes a tree as deep as it is long, which the
     /// later passes recurse over, so each link counts as a level of nesting, as do those of `postfix` and `cast`.
-    fn binary(&mut self, ops: &[(&str, BinOp)], next: fn(&mut Self) -> Result<Expr>, chain: bool) -> Result<Expr> {
+    fn binary(
+        &mut self,
+        ops: &[(&str, BinOp)],
+        next: fn(&mut Self) -> Result<Expr>,
+        chain: bool,
+        ranges: bool,
+    ) -> Result<Expr> {
         let start = self.depth;
         let mut left = next(self)?;
-        loop {
-            let found = ops.iter().find(|(p, _)| self.is_punct(p)).map(|(_, op)| *op);
-            let Some(op) = found else {
-                self.depth = start;
-                return Ok(left);
-            };
+        if let Err(e) = self.range_rest(&mut left, ranges) {
+            return Err(*e);
+        }
+        while let Some(op) = self.operator(ops) {
             self.deeper()?;
             let pos = self.pos();
             self.bump();
-            let right = next(self)?;
-            left = Expr {
-                pos,
-                kind: ExprKind::Binary(op, Box::new(left), Box::new(right)),
-            };
+            let mut right = next(self)?;
+            if let Err(e) = self.range_rest(&mut right, ranges) {
+                return Err(*e);
+            }
+            left = join(op, pos, left, right);
             if !chain {
                 // Comparisons do not chain, as in Rust: `a < b < c` is an error.
-                if ops.iter().any(|(p, _)| self.is_punct(p)) {
+                if self.operator(ops).is_some() {
                     return self.fail(self.pos(), "Comparisons cannot be chained; use && between them");
                 }
-                self.depth = start;
-                return Ok(left);
+                break;
             }
         }
+        self.depth = start;
+        Ok(left)
+    }
+
+    /// The operator of `ops` that comes next, whether it is written as punctuation or as a word.
+    fn operator(&self, ops: &[(&str, BinOp)]) -> Option<BinOp> {
+        ops.iter()
+            .find(|(p, _)| self.is_punct(p) || self.is_word(p))
+            .map(|(_, op)| *op)
     }
 
     fn or_expr(&mut self) -> Result<Expr> {
-        self.binary(&[("||", BinOp::Or)], Self::and_expr, true)
+        self.binary(&[("||", BinOp::Or), ("or", BinOp::Or)], Self::and_expr, true, false)
     }
 
     fn and_expr(&mut self) -> Result<Expr> {
-        self.binary(&[("&&", BinOp::And)], Self::comparison, true)
+        self.binary(
+            &[("&&", BinOp::And), ("and", BinOp::And)],
+            Self::comparison,
+            true,
+            false,
+        )
     }
 
     fn comparison(&mut self) -> Result<Expr> {
@@ -239,12 +275,54 @@ impl Parser {
             (">=", BinOp::Ge),
             ("<", BinOp::Lt),
             (">", BinOp::Gt),
+            ("in", BinOp::In),
         ];
-        self.binary(&ops, Self::additive, false)
+        self.binary(&ops, Self::additive, false, true)
     }
 
     fn additive(&mut self) -> Result<Expr> {
-        self.binary(&[("+", BinOp::Add), ("-", BinOp::Sub)], Self::multiplicative, true)
+        self.binary(ADDITIVE, Self::multiplicative, true, false)
+    }
+
+    fn at_range(&self) -> bool {
+        self.is_punct("..") || self.is_punct("..=")
+    }
+
+    /// The rest of a range, from its operator, which does not chain. A range binds more loosely than the arithmetic
+    /// and more tightly than the comparisons, so that `x in 0..n + 1` reads as `x in (0..(n + 1))`. It is read from
+    /// the loop of the comparisons, and not as a level of its own, because each level adds to the stack that the
+    /// nesting limit allows for, and for that reason the error is boxed, so that the loops that call this have only
+    /// a small value to hold.
+    #[inline(never)]
+    fn range_rest(&mut self, operand: &mut Expr, allowed: bool) -> std::result::Result<(), Box<Diagnostic>> {
+        if !allowed || !self.at_range() {
+            return Ok(());
+        }
+        self.range_after(operand).map_err(Box::new)
+    }
+
+    fn range_after(&mut self, operand: &mut Expr) -> Result<()> {
+        let inclusive = self.is_punct("..=");
+        let pos = self.pos();
+        self.bump();
+        let end = self.additive()?;
+        if self.at_range() {
+            return self.fail(self.pos(), "Ranges cannot be chained");
+        }
+        // The operand is taken in place, so that the loop that calls this holds no more than a reference to it.
+        let start = std::mem::replace(
+            operand,
+            Expr {
+                pos,
+                kind: ExprKind::Values,
+            },
+        );
+        operand.kind = ExprKind::Range {
+            start: Box::new(start),
+            end: Box::new(end),
+            inclusive,
+        };
+        Ok(())
     }
 
     fn multiplicative(&mut self) -> Result<Expr> {
@@ -252,6 +330,7 @@ impl Parser {
             &[("*", BinOp::Mul), ("/", BinOp::Div), ("%", BinOp::Rem)],
             Self::cast,
             true,
+            false,
         )
     }
 
@@ -371,6 +450,43 @@ impl Parser {
     }
 
     /// The arguments of a method call, from the `(`.
+    /// `not(e)`, which means `!(e)`. `not` is a function and not a prefix operator, so a `not` that is followed by an
+    /// operand and not by a parenthesis is an error that says so. This is apart from `primary`, so that the frames of
+    /// the recursion through `primary` do not grow, which the limit on nesting depends on.
+    #[inline(never)]
+    fn not_call(&mut self) -> Result<ExprKind> {
+        let pos = self.pos();
+        if self.peek_at(1) != &Tok::Punct("(") {
+            return self.fail(
+                pos,
+                "not is a function and not an operator, so write not(...) with the parentheses, as in not(a == b)",
+            );
+        }
+        self.bump();
+        self.bump();
+        let operand = self.bracketed(|p| {
+            let operand = p.expr()?;
+            p.expect_punct(")")?;
+            Ok(operand)
+        })?;
+        Ok(ExprKind::Unary(UnOp::Not, Box::new(operand)))
+    }
+
+    /// Whether the token that many places ahead starts an operand, as a name or a literal does, so that a `not` before
+    /// it is meant as the operator that there is not.
+    fn starts_operand(&self, ahead: usize) -> bool {
+        matches!(
+            self.peek_at(ahead),
+            Tok::Name(_)
+                | Tok::TypeName(_)
+                | Tok::Nat(_)
+                | Tok::Float(_)
+                | Tok::Str(_)
+                | Tok::Temporal(_)
+                | Tok::Sigil(_)
+        ) || self.peek_at(ahead) == &Tok::Punct("!")
+    }
+
     fn call_args(&mut self) -> Result<Vec<Expr>> {
         self.expect_punct("(")?;
         self.bracketed(|p| {
@@ -471,6 +587,9 @@ impl Parser {
                 ExprKind::Values
             }
             Tok::Sigil(word) => return self.fail(pos, format!("#{} is not known; the stream is #values", word)),
+            Tok::Name(name) if name == "not" && (self.peek_at(1) == &Tok::Punct("(") || self.starts_operand(1)) => {
+                self.not_call()?
+            }
             Tok::Name(name) if name == "matches" && self.peek_at(1) == &Tok::Punct("!") => {
                 self.bump();
                 self.bump();
@@ -1133,6 +1252,28 @@ mod tests {
         assert!(error("matches!(v, Dot||Circle)").contains(message));
         // The `|` of a closure's parameters is not an alternative, so `||` after one is left to the usual message.
         assert!(!error("v.map(|x||)").contains(message));
+    }
+
+    #[test]
+    fn and_and_or_are_the_words_of_the_operators() {
+        // `and` binds tighter than `or`, as `&&` does than `||`, so this is `(a and b) or c`.
+        let ExprKind::Binary(BinOp::Or, left, _) = parses("a and b or c").kind else {
+            panic!("the top of the tree is the or");
+        };
+        assert!(matches!(left.kind, ExprKind::Binary(BinOp::And, ..)));
+    }
+
+    #[test]
+    fn not_is_a_function_and_not_an_operator() {
+        let ExprKind::Unary(UnOp::Not, operand) = parses("not(a == b)").kind else {
+            panic!("the top of the tree is the not");
+        };
+        assert!(matches!(operand.kind, ExprKind::Binary(BinOp::Eq, ..)));
+        assert!(error("not a == b").contains("not is a function"));
+        assert!(error("not !a").contains("not is a function"));
+        // A name that is called `not`, `and` or `or` is still a name where an operator is not expected.
+        parses("#values.map(|not| not)");
+        parses("#values.map(|and| and.or)");
     }
 
     #[test]

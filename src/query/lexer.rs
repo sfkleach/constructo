@@ -49,10 +49,10 @@ pub struct Token {
     pub end: Pos,
 }
 
-/// The operators and punctuation, longest first so that `..` is found before `.`.
-const PUNCTUATION: [&str; 36] = [
-    "..", "::", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "(", ")", "[", "]", "{", "}",
-    ",", ";", ":", ".", "=", "<", ">", "+", "-", "*", "/", "%", "!", "|", "?", "@",
+/// The operators and punctuation, longest first so that `..=` and `..` are found before `.`.
+const PUNCTUATION: [&str; 37] = [
+    "..=", "..", "::", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "(", ")", "[", "]", "{",
+    "}", ",", ";", ":", ".", "=", "<", ">", "+", "-", "*", "/", "%", "!", "|", "?", "@",
 ];
 
 /// Splits `text` into tokens, always ending with a single `Tok::Eof`.

@@ -55,6 +55,16 @@ of its own, so a Rust programmer is never misled by a familiar name with a new m
 - Strings have no `len()`, which was in bytes as in Rust but which many who write it expect to count characters. They
   have `char_count()`, for code points, and `byte_len()`, and `s.len()` is an error that names the two. This amends the
   string methods that this decision left to the implementation.
+- The boolean operators have words as well as symbols: `and` and `or` mean `&&` and `||`, and `not(e)` means `!(e)`.
+  `not` is a function and not a prefix operator, so `not a == b` does not parse. This amends the operators that this
+  decision took from Rust.
+- Membership has `in`, which is a comparison with the precedence of the comparisons, and a right side that is an array
+  or a range: `x in [1, 2]`, `x in 0..10`, `x in 0..=10`, and `xs.contains(x)` means the same. The ranges are Rust's.
+  Unlike in Rust, a range is not an iterator and not a value to keep: `in` takes it as two comparisons, which works
+  for anything that `<` works on, including `Float`s, and `(0..4).iter()` gives the elements of a range of whole
+  numbers, as `iter()` does for an array. A range stands only where `in` or a method of a range takes it, which
+  leaves room to make it a value when queries have a managed heap. This amends the operators that this decision took
+  from Rust.
 - A missing field or argument, or the wrong shape (`Quit has no body`), is an error at the value.
 - Constructor tests use Rust's `match` and `matches!`, with patterns written in Constructo's value syntax
   plus `..`, `_` and bindings.

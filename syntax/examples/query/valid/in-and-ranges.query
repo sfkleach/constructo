@@ -1,0 +1,4 @@
+// in asks whether a value is in an array or a range. A range is only compared with, so it works for a Float as well,
+// and iter() makes the whole numbers of a range.
+// output: { w: 2, in_array: true, in_range: false, inclusive: true, floats: true, squares: [0, 1, 4, 9] };
+#values.filter_match(|Rect(w, h)| w == 2).map(|r| { w: 2, in_array: 2 in [1, 2, 3], in_range: 2 in 3..5, inclusive: 5 in 3..=5, floats: 1.5 in 1.0..2.0, squares: (0..4).iter().map(|n| n * n).collect() })

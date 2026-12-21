@@ -16,6 +16,11 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   and the `#`s let it hold a quote. They are also allowed after the `@` of a date or time, as `Date@r"2026-12-03"`. A
   raw string is only another spelling of the same string, so writing the values again uses escapes. The reader of
   streams in `constructo-runtime` knows them, so a `;` in a raw string does not end a value.
+- In `query`, `and` and `or` are the words of `&&` and `||`, and `not(e)` means `!(e)`. None of the three words is
+  reserved, so a field or a variable can still have one of these names.
+- In `query`, `in` asks whether a value is in an array or a range, `xs.contains(x)` says the same, and the ranges `a..b`
+  and `a..=b` may be on the right of `in` or the receiver of `contains`. `(a..b).iter()` gives the elements of a range
+  of whole numbers.
 
 ## v0.2.1 - 2026-12-12
 

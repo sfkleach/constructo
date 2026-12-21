@@ -132,9 +132,21 @@ own. How a query is written is given by the
 - **Operators** are Rust's, with Rust's precedence: `||`, `&&`, `!`, the
   comparisons, which do not chain, `+`, `-`, `*`, `/`, `%`, and `as Nat`, `as
   Int` or `as Float`. `&&`, `||` and `!` need Bools: there is no truthiness.
-  `==`
+  `and` and `or` are the words of `&&` and `||`, with the same meaning and precedence, and `not(e)` is `!(e)`. `not` is
+  a function and not a prefix operator, so `not a == b` is an error and `not(a == b)` shows what it covers. The three
+  words are reserved nowhere: a field or a variable can still be called `not`, `and` or `or`, since each is read as an
+  operator only where an operator is expected, or where `not` is followed by a parenthesis. `==`
   compares whole values; `<` and the others compare numbers, strings, and dates
   and times.
+- **Membership and ranges.** `x in xs` asks whether `x` is in an array, by `==`, or in a range, and `xs.contains(x)`
+  says the same. `in` is a comparison, so it has their precedence and does not chain. Its negation is `not(x in xs)`, as
+  there is no `not in`. A range is written `a..b`, which stops before `b`, or `a..=b`, which includes it, and its
+  ends are arithmetic, as in `x in 0..n + 1`. For `in`, a range is two comparisons and builds nothing, so it works for
+  anything that `<` works on, which is numbers, strings, and dates and times, including `Float`s. A range is not
+  a value that a query can keep, and it is not an iterator, as an array is not: it is written on the right of `in`,
+  or with `.contains(x)`, or with `.iter()` for the elements of a range of whole numbers, as in
+  `(0..4).iter().map(|n| n * n)`. A range of `Float`s cannot be iterated. A string is not a set, since `in` is not
+  a substring test: `s.contains(t)` on strings still is one, and `n in "abc"` is an error.
 - **Braces** are never blocks. It is always possible to write a query in which
   braces only denote records.
 

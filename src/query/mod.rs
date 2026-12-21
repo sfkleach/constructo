@@ -94,6 +94,7 @@ fn free_names_are_consts(expr: &mut Expr, bound: &mut Vec<String>) {
             bound.truncate(mark);
         }
         ExprKind::Binary(_, a, b)
+        | ExprKind::Range { start: a, end: b, .. }
         | ExprKind::Assign {
             target: a, value: b, ..
         } => {
@@ -328,7 +329,7 @@ fn visit_names(expr: &mut Expr, visit: &mut dyn FnMut(&mut String, crate::diagno
             closure.params.iter_mut().for_each(|p| pattern(p, visit));
             visit_names(&mut closure.body, visit);
         }
-        ExprKind::Binary(_, a, b) => {
+        ExprKind::Binary(_, a, b) | ExprKind::Range { start: a, end: b, .. } => {
             visit_names(a, visit);
             visit_names(b, visit);
         }

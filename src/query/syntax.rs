@@ -49,6 +49,8 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    /// `x in xs`, whose right side is an array or a range.
+    In,
 }
 
 impl BinOp {
@@ -67,6 +69,7 @@ impl BinOp {
             BinOp::Ge => ">=",
             BinOp::And => "&&",
             BinOp::Or => "||",
+            BinOp::In => "in",
         }
     }
 
@@ -112,6 +115,13 @@ pub enum ExprKind {
         base: Option<Box<Expr>>,
     },
     Array(Vec<Expr>),
+    /// `a..b` or `a..=b`. A range is not a value that can be kept: it is only the right side of `in`, or the
+    /// receiver of `iter` or `contains`.
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        inclusive: bool,
+    },
     /// `v.x`, a field of a record or a named argument of a tuple.
     Field(Box<Expr>, String),
     /// `v.0`, an argument of a tuple by position.
