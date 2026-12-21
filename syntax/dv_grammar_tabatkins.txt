@@ -258,7 +258,7 @@ Diagram(
             Terminal('r'),
             ZeroOrMore(Terminal('#'), Comment('n times')),
             Terminal('"'),
-            ZeroOrMore(NonTerminal('any-char-except-control')),
+            ZeroOrMore(NonTerminal('any-char-except-control-up-to-the-first-quote-followed-by-n-#s')),
             Terminal('"'),
             ZeroOrMore(Terminal('#'), Comment('n times'))
         )
