@@ -377,6 +377,35 @@ fn len_of_a_string_is_refused_before_any_value_when_the_types_know_it() {
     assert_eq!(typed_ok(types, "Login { password: \"sécret\" };", walk), "6;");
     let walk = "#values.filter_match(|Login { password }| password.byte_len())";
     assert_eq!(typed_ok(types, "Login { password: \"sécret\" };", walk), "7;");
+    // The type is kept through an `Option`, and through `if` and `match` when every branch has it. With `take(0)` the
+    // closure never runs, so only the check before any value can refuse these.
+    let types = "enum Account = Login { password: Option<String>, names: [String], nick: String, alias: String };";
+    let value = "Login { password: Some(\"a\"), names: [\"a\"], nick: \"n\", alias: \"m\" };";
+    for body in [
+        "password.unwrap_or(\"\").len()",
+        "names.first().unwrap_or(\"\").len()",
+        "names.get(0).unwrap_or(\"\").len()",
+        "names.iter().next().unwrap_or(\"\").len()",
+        "(if true then nick else alias endif).len()",
+        "(match 1 with 1 => nick, _ => alias endmatch).len()",
+    ] {
+        let query = format!(
+            "#values.filter_match(|Login {{ password, names, nick, alias }}| {}).take(0)",
+            body
+        );
+        let e = typed_err(types, value, &query);
+        assert!(
+            e.starts_with("before any value") && e.contains(named),
+            "{}: {}",
+            body,
+            e
+        );
+    }
+    // An array keeps its `len()`, and branches that differ in type are left to the values.
+    let ok_query = "#values.filter_match(|Login { names, .. }| (if true then names else names endif).len())";
+    assert_eq!(typed_ok(types, value, ok_query), "1;");
+    let mixed = "#values.filter_match(|Login { names, nick, .. }| (if true then names else nick endif).len())";
+    assert_eq!(typed_ok(types, value, mixed), "1;");
 }
 
 #[test]

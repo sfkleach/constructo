@@ -302,28 +302,30 @@ impl Checker<'_> {
                 val(None)
             }
             ExprKind::If { branches, otherwise } => {
+                let mut found = Vec::new();
                 for (cond, then) in branches {
                     self.value(cond)?;
-                    self.value(then)?;
+                    found.push(self.value(then)?);
                 }
-                self.value(otherwise)?;
-                val(None)
+                found.push(self.value(otherwise)?);
+                val(common_type(found))
             }
             ExprKind::Match { scrutinee, arms } => {
                 let ty = self.value(scrutinee)?;
+                let mut found = Vec::new();
                 for arm in arms {
                     let mark = self.scope.len();
                     self.pattern(&arm.pattern, ty.as_ref())?;
                     if let Some(guard) = &arm.guard {
                         self.value(guard)?;
                     }
-                    self.value(&arm.body)?;
+                    found.push(self.value(&arm.body)?);
                     self.scope.truncate(mark);
                 }
                 if let Some(ty) = &ty {
                     self.exhaustive(ty, arms, pos)?;
                 }
-                val(None)
+                val(common_type(found))
             }
             ExprKind::Matches(subject, pattern) => {
                 let ty = self.value(subject)?;
@@ -400,12 +402,19 @@ impl Checker<'_> {
                     }
                     "collect" => TK::Val(element.map(|t| Ty::Array(std::rc::Rc::new(t)))),
                     "count" => TK::Val(Some(Ty::Nat)),
+                    "next" | "nth" | "last" | "find" => TK::Val(element.map(option_of)),
                     _ => TK::Val(None),
                 })
             }
             TK::Val(ty) => match name {
                 "iter" => Ok(TK::Iter(ty.and_then(|t| self.element(&t)))),
                 "char_strings" | "split" => Ok(TK::Iter(Some(Ty::Str))),
+                "first" | "last" | "get" => Ok(TK::Val(ty.and_then(|t| self.element(&t)).map(option_of))),
+                // The inner type of an `Option` stays known, so that what is made of it is still checked.
+                "unwrap_or" => Ok(TK::Val(match ty {
+                    Some(Ty::Enum(name, args)) if is_option(&name) && args.len() == 1 => Some(args[0].clone()),
+                    _ => None,
+                })),
                 "len" if matches!(ty, Some(Ty::Str)) => fail(receiver.pos, super::check::STRING_LEN),
                 "len" | "char_count" | "byte_len" => Ok(TK::Val(Some(Ty::Nat))),
                 "update" => {
@@ -870,6 +879,34 @@ fn certainly_number(expr: &Expr) -> bool {
         ExprKind::Binary(BinOp::Add, a, b) => certainly_number(a) || certainly_number(b),
         _ => false,
     }
+}
+
+/// The type of an `Option` of `inner`, which is what `first`, `get` and `next` give.
+fn option_of(inner: Ty) -> Ty {
+    Ty::Enum(OPTION.to_string(), std::rc::Rc::new(vec![inner]))
+}
+
+/// The name that the types give the `Option` of the prelude, which a field declared as `Option<T>` has.
+const OPTION: &str = "Option@constructo.prelude";
+
+/// Whether a name is that of `Option`, as the types write it or as the values do, which have no project.
+fn is_option(name: &str) -> bool {
+    name == OPTION || name == "Option"
+}
+
+/// The type that every one of the branches of an `if` or a `match` has, if each is known and they agree, and otherwise
+/// none, since the branch that is taken is only known when the query runs.
+fn common_type(branches: Vec<Option<Ty>>) -> Option<Ty> {
+    let mut common: Option<Ty> = None;
+    for branch in branches {
+        let branch = branch?;
+        match &common {
+            None => common = Some(branch),
+            Some(found) if same(found, &branch) => {}
+            Some(_) => return None,
+        }
+    }
+    common
 }
 
 fn same(a: &Ty, b: &Ty) -> bool {
