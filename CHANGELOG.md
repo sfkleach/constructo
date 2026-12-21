@@ -2,6 +2,14 @@
 
 Following the style in https://keepachangelog.com/en/1.0.0/
 
+## Unreleased
+
+### Breaking changes
+
+- In `query`, a string has no `len()`, which counted its bytes though many who write it expect characters, and
+  `s.len()` is now an error that names the replacements. Use `char_count()` for the code points of a string and
+  `byte_len()` for the bytes of its UTF-8, which are new. Arrays keep `len()`.
+
 ## v0.2.1 - 2026-12-12
 
 ### Added

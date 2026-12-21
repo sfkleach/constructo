@@ -2448,6 +2448,14 @@ expect_query "a larger walk factor lets a walk go on" "24;" --walk-factor=3 \
     -e '#values.walk_match(|n| [n]).take(24).count()' "$query_dir/tree.values"
 expect_query_error "the walk factor is at least 1" 2 "" "error: invalid value '0' for '--walk-factor <N>'" \
     --walk-factor=0 -e '#values' "$query_dir/tree.values"
+expect_query "char_count counts the characters of a string, and byte_len its bytes" "5; 6;" \
+    -e '#values.flat_map(|s| [s.char_count(), s.byte_len()].iter())' --stdin < <(printf '"h\xc3\xa9llo";\n')
+expect_query_error "len on a string is refused, and the error names the two counts" 1 "" \
+    "ERROR: Strings have no len(); use char_count() for characters or byte_len() for bytes" \
+    -e '#values.map(|s| s.len())' --stdin < <(printf '"abc";\n')
+expect_query_error "len on a string is refused before any value where the query shows it" 2 "" \
+    "ERROR: Strings have no len(); use char_count() for characters or byte_len() for bytes" \
+    -e '#values.map(|s| "abc".len())' --stdin < <(printf '"abc";\n')
 expect_query "a pipe among the files is read whole" "1;" -e '#values.count()' <(printf '1;\n')
 expect_query "update" "{ a: 10, b: { c: 20 } };" -e '#values.map(|v| v.update(|v| v.a = 10).update(|v| v.b.c = 20))' \
     --stdin < <(printf '{ a: 1, b: { c: 2 } };\n')

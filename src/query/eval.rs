@@ -1470,7 +1470,9 @@ fn value_method(of: Item, name: &str, args: &[Expr], pos: Pos, env: &Env, values
     if let Some(text) = string(&of) {
         let text = text.to_string();
         return match name {
-            "len" => one(nat(text.len())),
+            "len" => at_query(pos, super::check::STRING_LEN),
+            "char_count" => one(nat(text.chars().count())),
+            "byte_len" => one(nat(text.len())),
             "is_empty" => one(boolean(text.is_empty(), pos)),
             "contains" => one(boolean(text.contains(str_arg(values)?.as_str()), pos)),
             "starts_with" => one(boolean(text.starts_with(str_arg(values)?.as_str()), pos)),
