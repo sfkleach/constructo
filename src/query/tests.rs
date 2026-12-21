@@ -409,6 +409,18 @@ fn len_of_a_string_is_refused_before_any_value_when_the_types_know_it() {
 }
 
 #[test]
+fn raw_strings_are_read_as_they_are_in_a_values_file() {
+    assert_eq!(ok(r#"r"a\n;b";"#, "#values"), r#""a\\n;b";"#);
+    assert_eq!(ok(r##"r#"say "hi""#;"##, "#values"), r#""say \"hi\"";"#);
+    // A raw string in a query is no different from one in the values.
+    assert_eq!(ok("1;", r##"#values.map(|n| r"\d" + r#"a"b"#)"##), r#""\\da\"b";"#);
+    assert_eq!(ok(r#""a\\b";"#, r#"#values.filter(|s| s == r"a\b")"#), r#""a\\b";"#);
+    // The `r` of a longer name does not start one.
+    assert_eq!(ok("1;", r#"#values.map(|bar| bar)"#), "1;");
+    assert!(err("1;", "#values.map(|n| r\"oops)").contains("Unterminated string"));
+}
+
+#[test]
 fn strings() {
     // The length of a string is a count of characters or of bytes, and `len()` is refused, since it could mean either.
     assert_eq!(ok(r#""héllo";"#, "#values.map(|s| s.char_count())"), "5;");

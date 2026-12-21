@@ -147,6 +147,23 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
                 col = col.saturating_add(1);
             }
             let word: String = chars[start..i].iter().collect();
+            if starts_raw_string(&word, &chars, i) {
+                let (tok, end, error_at) = match scan_raw_string(&chars, start) {
+                    Ok((text, end)) => (Tok::Str(text), end, None),
+                    Err((index, message, resume)) => (Tok::Error(message), resume, Some(index)),
+                };
+                let pos = match error_at {
+                    Some(index) => Pos {
+                        line,
+                        col: start_col.saturating_add((index - start) as u32),
+                    },
+                    None => pos,
+                };
+                tokens.push(Token { tok, pos });
+                col = start_col.saturating_add((end - start) as u32);
+                i = end;
+                continue;
+            }
             if chars.get(i) == Some(&'@') {
                 let (tok, end, error_at) = scan_fenced(&word, &chars, start, i);
                 let pos = match error_at {
@@ -221,11 +238,17 @@ pub fn scan_fenced(name: &str, chars: &[char], start: usize, at: usize) -> (Tok,
         let message = format!("Unknown literal type {}", name);
         return (Tok::Error(message), at + 1, Some(start));
     }
-    if chars.get(at + 1) != Some(&'"') {
+    let raw = chars.get(at + 1) == Some(&'r') && starts_raw_string("r", chars, at + 2);
+    if chars.get(at + 1) != Some(&'"') && !raw {
         let message = "Expected a string after '@'".to_string();
         return (Tok::Error(message), at + 1, Some(at + 1));
     }
-    match scan_string(chars, at + 1) {
+    let scanned = if raw {
+        scan_raw_string(chars, at + 1)
+    } else {
+        scan_string(chars, at + 1)
+    };
+    match scanned {
         Ok((text, end)) => match ValueKind::literal(name, text).expect("the name was checked above") {
             Ok(kind) => (Tok::Temporal(kind), end, None),
             Err(error) => (Tok::Error(error.to_string()), end, Some(start)),
@@ -279,6 +302,44 @@ fn scan_number(chars: &[char], start: usize) -> (Tok, usize, Option<(usize, Stri
         end = after_exponent;
     }
     (Tok::Float(text(end)), end, None)
+}
+
+/// Whether the word that ends at `after` is the `r` that starts a raw string, which a `"` or a `#` follows at once.
+/// A word is only the `r` if it is all of it, so that `bar"x"` is not a raw string. The lexer of queries uses it too.
+#[doc(hidden)]
+pub fn starts_raw_string(word: &str, chars: &[char], after: usize) -> bool {
+    word == "r" && matches!(chars.get(after), Some('"') | Some('#'))
+}
+
+/// Scans a raw string, whose `r` is at `start`: `r"..."`, or `r#"..."#` with any number of `#`, which lets the
+/// string hold a `"` followed by fewer `#`. Nothing is an escape in it, so a backslash is kept as written. As in other
+/// strings, it ends on its line and has no control characters in it.
+///
+/// Returns the text and the index after the closing quote and its `#`s, or, for a malformed string, what
+/// `scan_string` returns. The lexer of queries uses it too.
+#[doc(hidden)]
+pub fn scan_raw_string(chars: &[char], start: usize) -> Result<(String, usize), (usize, String, usize)> {
+    let mut i = start + 1;
+    while chars.get(i) == Some(&'#') {
+        i += 1;
+    }
+    let hashes = i - (start + 1);
+    if chars.get(i) != Some(&'"') {
+        return Err((i, "Expected a '\"' to open the raw string".to_string(), i));
+    }
+    i += 1;
+    let mut text = String::new();
+    loop {
+        match chars.get(i) {
+            None | Some('\n') => return Err((start, "Unterminated string".to_string(), i)),
+            Some('"') if (1..=hashes).all(|k| chars.get(i + k) == Some(&'#')) => return Ok((text, i + 1 + hashes)),
+            Some(c) if c.is_control() => return Err((i, "Control character in string".to_string(), i + 1)),
+            Some(c) => {
+                text.push(*c);
+                i += 1;
+            }
+        }
+    }
 }
 
 /// Scans a string literal whose opening quote is at `start`.
@@ -469,6 +530,35 @@ mod tests {
         );
         assert_eq!(toks(r#""\ud83d\ude00""#)[0], Tok::Str("😀".into()));
         assert_eq!(toks(r#""""#)[0], Tok::Str(String::new()));
+    }
+
+    #[test]
+    fn lexes_raw_strings_without_escapes() {
+        assert_eq!(toks(r#"r"a\n\u00e9""#)[0], Tok::Str(r"a\n\u00e9".into()));
+        assert_eq!(toks(r#"r"""#)[0], Tok::Str(String::new()));
+        // The `#`s let the string hold a quote, and only a quote with as many `#`s ends it.
+        assert_eq!(toks(r##"r#"say "hi""#"##)[0], Tok::Str(r#"say "hi""#.into()));
+        assert_eq!(toks(r####"r##"a"#b"##"####)[0], Tok::Str(r##"a"#b"##.into()));
+        // The text after the end is read as usual, and the `r` of another name is not the start of a raw string.
+        assert_eq!(toks(r#"r"a" r"#)[1], Tok::Name("r".into()));
+        assert_eq!(toks(r#"bar"a""#)[0], Tok::Name("bar".into()));
+        // A literal of a basic type may be raw as well.
+        assert!(matches!(toks(r#"Date@r"2026-12-03""#)[0], Tok::Temporal(_)));
+    }
+
+    #[test]
+    fn reports_malformed_raw_strings() {
+        let error = |text: &str| {
+            let t = lex(text).remove(0);
+            match t.tok {
+                Tok::Error(m) => (t.pos.col, m),
+                other => panic!("expected an error, got {:?}", other),
+            }
+        };
+        assert_eq!(error("r\"oops"), (1, "Unterminated string".to_string()));
+        assert_eq!(error("r#\"a\"\nb\"#"), (1, "Unterminated string".to_string()));
+        assert_eq!(error("r#a"), (3, "Expected a '\"' to open the raw string".to_string()));
+        assert_eq!(error("r\"a\u{1}b\""), (4, "Control character in string".to_string()));
     }
 
     #[test]

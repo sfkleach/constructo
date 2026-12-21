@@ -2456,6 +2456,11 @@ expect_query_error "len on a string is refused, and the error names the two coun
 expect_query_error "len on a string is refused before any value where the query shows it" 2 "" \
     "ERROR: Strings have no len(); use char_count() for characters or byte_len() for bytes" \
     -e '#values.map(|s| "abc".len())' --stdin < <(printf '"abc";\n')
+expect_query "a raw string keeps its backslashes and its semicolons" 'true;' \
+    -e '#values.map(|s| s == r"C:\dir;")' <(printf 'r"C:\\dir;";\n')
+expect_query "a raw string with hashes holds a quote" '"say \"hi\"";' -e '#values' <(printf 'r#"say "hi""#;\n')
+expect_query_error "a raw string that is not closed is an error" 1 "" "ERROR: Unterminated string" \
+    -e '#values' <(printf 'r"oops;\n')
 expect_query "a pipe among the files is read whole" "1;" -e '#values.count()' <(printf '1;\n')
 expect_query "update" "{ a: 10, b: { c: 20 } };" -e '#values.map(|v| v.update(|v| v.a = 10).update(|v| v.b.c = 20))' \
     --stdin < <(printf '{ a: 1, b: { c: 2 } };\n')

@@ -7,7 +7,7 @@
 
 use crate::ast::ValueKind;
 use crate::diagnostics::Pos;
-use crate::lexer::{scan_fenced, scan_string};
+use crate::lexer::{scan_fenced, scan_raw_string, scan_string, starts_raw_string};
 
 /// The words that are keywords in a query, which cannot be the name of a variable.
 pub const KEYWORDS: [&str; 10] = [
@@ -116,6 +116,36 @@ pub fn lex(text: &str) -> Vec<Token> {
                 i += 1;
             }
             let word: String = chars[start..i].iter().collect();
+            if starts_raw_string(&word, &chars, i) {
+                match scan_raw_string(&chars, start) {
+                    Ok((text, end)) => {
+                        i = end;
+                        tokens.push(Token {
+                            tok: Tok::Str(text),
+                            pos: Pos { line, col },
+                            end: Pos {
+                                line,
+                                col: col + (end - start) as u32,
+                            },
+                        });
+                        col += (end - start) as u32;
+                    }
+                    Err((index, message, resume)) => {
+                        let at = Pos {
+                            line,
+                            col: col + (index - start) as u32,
+                        };
+                        col += (resume - start) as u32;
+                        i = resume;
+                        tokens.push(Token {
+                            tok: Tok::Error(message),
+                            pos: at,
+                            end: Pos { line, col },
+                        });
+                    }
+                }
+                continue;
+            }
             // An `@` after a lower-case name binds a pattern, as in `rest @ ..`, but after an upper-case one it can
             // only start a literal, which is read as one in a values file is.
             if c.is_ascii_uppercase() && chars.get(i) == Some(&'@') {
