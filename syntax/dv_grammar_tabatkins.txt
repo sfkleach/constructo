@@ -235,23 +235,33 @@ Diagram(
 // String
 Diagram(
     Comment('String'),
-    Sequence(
-        Terminal('"'),
-        ZeroOrMore(
-            Choice(0,
-                NonTerminal('any-char-except-quote-backslash-control'),
-                Sequence(
-                    Terminal('\\'),
-                    Choice(0,
-                        Terminal('"'), Terminal('\\'), Terminal('/'),
-                        Terminal('b'), Terminal('f'), Terminal('n'),
-                        Terminal('r'), Terminal('t'),
-                        Sequence(Terminal('u'), NonTerminal('4 hex digits'))
+    Choice(0,
+        Sequence(
+            Terminal('"'),
+            ZeroOrMore(
+                Choice(0,
+                    NonTerminal('any-char-except-quote-backslash-control'),
+                    Sequence(
+                        Terminal('\\'),
+                        Choice(0,
+                            Terminal('"'), Terminal('\\'), Terminal('/'),
+                            Terminal('b'), Terminal('f'), Terminal('n'),
+                            Terminal('r'), Terminal('t'),
+                            Sequence(Terminal('u'), NonTerminal('4 hex digits'))
+                        )
                     )
                 )
-            )
+            ),
+            Terminal('"')
         ),
-        Terminal('"')
+        Sequence(
+            Terminal('r'),
+            ZeroOrMore(Terminal('#'), Comment('n times')),
+            Terminal('"'),
+            ZeroOrMore(NonTerminal('any-char-except-control')),
+            Terminal('"'),
+            ZeroOrMore(Terminal('#'), Comment('n times'))
+        )
     )
 )
 

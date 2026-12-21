@@ -54,17 +54,62 @@ enum State {
     String,
     /// After a `\` in a string, whose next byte is part of the escape.
     Escape,
+    /// In a name, so that an `r` in it does not start a raw string.
+    Word,
+    /// After an `r` that starts a name, which starts a raw string if a `"` or a `#` follows it.
+    R,
+    /// In the `#`s that follow the `r` of a raw string, of which there have been this many.
+    RawHashes(u32),
+    /// In a raw string, which has no escapes, that is closed by a `"` and this many `#`s.
+    RawBody(u32),
+    /// After a `"` in a raw string, which closes it if the `#`s that it needs follow, of which this many have.
+    RawClose {
+        needed: u32,
+        seen: u32,
+    },
 }
 
 impl State {
     /// The state after `byte`, or `None` if the byte is the `;` that ends the value.
     fn next(self, byte: u8) -> Option<State> {
         Some(match (self, byte) {
-            (State::Normal | State::Slash, b';') => return None,
-            (State::Normal | State::Slash, b'"') => State::String,
-            (State::Normal, b'/') => State::Slash,
-            (State::Slash, b'/') => State::Comment,
-            (State::Normal | State::Slash, _) => State::Normal,
+            (State::RawHashes(n), b'#') => State::RawHashes(n.saturating_add(1)),
+            (State::RawHashes(n), b'"') => State::RawBody(n),
+            (State::R, b'"') => State::RawBody(0),
+            (State::R, b'#') => State::RawHashes(1),
+            // A raw string cannot span lines either, so the lexer ends it at a newline with an error.
+            (State::RawBody(_) | State::RawClose { .. }, b'\n') => State::Normal,
+            (State::RawBody(0), b'"') => State::Normal,
+            (State::RawBody(needed), b'"') => State::RawClose { needed, seen: 0 },
+            (State::RawBody(n), _) => State::RawBody(n),
+            (State::RawClose { needed, seen }, b'#') if seen + 1 >= needed => State::Normal,
+            (State::RawClose { needed, seen }, b'#') => State::RawClose { needed, seen: seen + 1 },
+            (State::RawClose { needed, .. }, b'"') => State::RawClose { needed, seen: 0 },
+            (State::RawClose { needed, .. }, _) => State::RawBody(needed),
+            // What is left is outside a string. A name, a lone `r` or the `#`s of a raw string that is not opened are
+            // treated as anything else outside a string once a byte that does not go on with them comes.
+            (State::Normal | State::Slash | State::Word | State::R | State::RawHashes(_), _) => {
+                let outside = if matches!(self, State::Slash) {
+                    State::Slash
+                } else {
+                    State::Normal
+                };
+                match byte {
+                    b';' => return None,
+                    b'"' => State::String,
+                    b'/' if outside == State::Slash => State::Comment,
+                    b'/' => State::Slash,
+                    b'r' if self == State::Normal => State::R,
+                    b if b.is_ascii_alphanumeric() || b == b'_' => {
+                        if self == State::Slash {
+                            State::Normal
+                        } else {
+                            State::Word
+                        }
+                    }
+                    _ => State::Normal,
+                }
+            }
             (State::Comment, b'\n') => State::Normal,
             (State::Comment, _) => State::Comment,
             // A string cannot span lines: the lexer ends it at a newline with an error, even after a `\`, and goes on
@@ -237,6 +282,11 @@ mod tests {
     }
 
     const TEXTS: &[&str] = &[
+        // A raw string has no escapes, so a backslash does not hide its closing quote, and a `;` in it ends nothing.
+        r#"r"C:\dir\"; r"a;b"; 3"#,
+        r###"r#"a "quoted"; and "# ;"#; r##"x"#; y"##; 4"###,
+        "r\"not closed; 1;\n2;",
+        r#"bar"x"; 1; r"y";"#,
         r#"Date@"2026-12-03"; TimeOfDay@"14:30"; [OffsetDateTime@"2026-12-03T14:30Z"]"#,
         r#"TimeOfDay@"09:00"; Date@"2026-02-30"; 1"#,
         "",

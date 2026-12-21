@@ -10,6 +10,13 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   `s.len()` is now an error that names the replacements. Use `char_count()` for the code points of a string and
   `byte_len()` for the bytes of its UTF-8, which are new. Arrays keep `len()`.
 
+### Added
+
+- Raw strings, `r"C:\dir"` and `r#"say "hi""#`, in values, types and queries. A backslash in one is only a backslash,
+  and the `#`s let it hold a quote. They are also allowed after the `@` of a date or time, as `Date@r"2026-12-03"`. A
+  raw string is only another spelling of the same string, so writing the values again uses escapes. The reader of
+  streams in `constructo-runtime` knows them, so a `;` in a raw string does not end a value.
+
 ## v0.2.1 - 2026-12-12
 
 ### Added

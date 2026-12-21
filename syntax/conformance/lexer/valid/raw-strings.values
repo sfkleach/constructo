@@ -1,0 +1,7 @@
+// A raw string has no escapes, and #s let it hold a quote. A ; or a backslash in it ends nothing.
+r"C:\dir\; \n \u00e9";
+r#"say "hi"; "#;
+r##"a"#b"##;
+r"";
+{ pattern: r"\p{Ll}+", date: Date@r"2026-12-03" };
+bar;

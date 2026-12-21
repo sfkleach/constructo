@@ -79,10 +79,19 @@ The diagrams are also available as a [PDF](dt_grammar.pdf).
 A values file is a sequence of values: numbers, strings, dates and times, arrays, records, tuples and constructors,
 written in the untagged or tagged forms shown above. A value may also be the name of a const.
 
+A `String` is written in quotes, with escapes, or as a raw string, which has none. A raw string is an `r`, then any
+number of `#`s, a `"`, the text, and a `"` followed by as many `#`s: `r"C:\dir"`, or `r#"say "hi""#`, where the `#`s let
+the text hold a quote. In a raw string a backslash is only a backslash, and a `;` or a `//` in it starts nothing, so a
+pattern such as `r"\p{Ll}[\p{Ll}\p{Nd}_]*"` is written as it is read. Like any string it ends on its line and has no
+control characters in it. A raw string is only another spelling: it is the same string as the one with escapes, so a
+tool that writes the values again writes it with escapes. Where a string is allowed, so is a raw one, including after
+the `@` of a `Temporal` literal, as in `Date@r"2026-12-03"`. The `r` is a raw string only when it stands alone, so
+`bar"x"` is not one.
+
 A `Temporal` literal is the name of one of the four date and time types, an `@` and a string, as in
 `Date@"2026-12-03"`, `TimeOfDay@"14:30:00"`, `DateTime@"2026-12-03T14:30:00"` and
-`OffsetDateTime@"2026-12-03T14:30:00Z"`, with no space anywhere in it. The string is read as any string is, and its
-text must then be a valid value of the type, by the rules of TOML 1.1.0, which take it from RFC 3339:
+`OffsetDateTime@"2026-12-03T14:30:00Z"`, with no space anywhere in it. The string is read as any string is, raw or
+not, and its text must then be a valid value of the type, by the rules of TOML 1.1.0, which take it from RFC 3339:
 
 - A date is `YYYY-MM-DD`, with a year of exactly four digits.
 - A time is `HH:MM`, `HH:MM:SS` or `HH:MM:SS.fraction`, with at most 9 digits in the fraction.

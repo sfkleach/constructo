@@ -1,0 +1,6 @@
+"C:\\dir\\; \\n \\u00e9";
+"say \"hi\"; ";
+"a\"#b";
+"";
+{ pattern: "\\p{Ll}+", date: Date@"2026-12-03" };
+bar;
