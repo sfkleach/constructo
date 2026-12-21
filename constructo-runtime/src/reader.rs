@@ -86,30 +86,19 @@ impl State {
             (State::RawClose { needed, seen }, b'#') => State::RawClose { needed, seen: seen + 1 },
             (State::RawClose { needed, .. }, b'"') => State::RawClose { needed, seen: 0 },
             (State::RawClose { needed, .. }, _) => State::RawBody(needed),
-            // What is left is outside a string. A name, a lone `r` or the `#`s of a raw string that is not opened are
-            // treated as anything else outside a string once a byte that does not go on with them comes.
-            (State::Normal | State::Slash | State::Word | State::R | State::RawHashes(_), _) => {
-                let outside = if matches!(self, State::Slash) {
-                    State::Slash
-                } else {
-                    State::Normal
-                };
-                match byte {
-                    b';' => return None,
-                    b'"' => State::String,
-                    b'/' if outside == State::Slash => State::Comment,
-                    b'/' => State::Slash,
-                    b'r' if self == State::Normal => State::R,
-                    b if b.is_ascii_alphanumeric() || b == b'_' => {
-                        if self == State::Slash {
-                            State::Normal
-                        } else {
-                            State::Word
-                        }
-                    }
-                    _ => State::Normal,
-                }
-            }
+            // What is left is outside a string. It is framed as the lexer reads it. A name is a letter or `_` and then
+            // letters, digits and `_`, so an `r` in the middle of one does not start a raw string. A number, and a
+            // lone `/`, are tokens of their own, so an `r` straight after one does.
+            (State::Normal | State::Slash | State::Word | State::R | State::RawHashes(_), _) => match byte {
+                b';' => return None,
+                b'"' => State::String,
+                b'/' if self == State::Slash => State::Comment,
+                b'/' => State::Slash,
+                b if matches!(self, State::Word | State::R) && (b.is_ascii_alphanumeric() || b == b'_') => State::Word,
+                b'r' => State::R,
+                b if b.is_ascii_alphabetic() || b == b'_' => State::Word,
+                _ => State::Normal,
+            },
             (State::Comment, b'\n') => State::Normal,
             (State::Comment, _) => State::Comment,
             // A string cannot span lines: the lexer ends it at a newline with an error, even after a `\`, and goes on
@@ -287,6 +276,11 @@ mod tests {
         r###"r#"a "quoted"; and "# ;"#; r##"x"#; y"##; 4"###,
         "r\"not closed; 1;\n2;",
         r#"bar"x"; 1; r"y";"#,
+        // The reader must frame as the lexer tokenises: a lone `/` is a token of its own, and so is a number, so an `r`
+        // after either of them starts a raw string, while the `r` of a name does not.
+        r#"/r"a\";2;"#,
+        r#"1r"a\";2;"#,
+        r#"/ar"\";x";2;"#,
         r#"Date@"2026-12-03"; TimeOfDay@"14:30"; [OffsetDateTime@"2026-12-03T14:30Z"]"#,
         r#"TimeOfDay@"09:00"; Date@"2026-02-30"; 1"#,
         "",
@@ -336,6 +330,39 @@ mod tests {
                         assert_eq!(error, Some(expected), "{text:?} with a buffer of {capacity}");
                     }
                 }
+            }
+        }
+    }
+
+    /// What the first few `read`s give for `text`, the errors included, since an error in a value does not end the
+    /// stream. A fatal error would repeat, so only a few are taken.
+    fn read_each(text: &str, capacity: usize) -> Vec<Result<Value, Error>> {
+        let mut reader = Reader::new(BufReader::with_capacity(capacity, text.as_bytes()));
+        let mut each = Vec::new();
+        for _ in 0..5 {
+            match reader.read() {
+                Ok(Some(value)) => each.push(Ok(value)),
+                Ok(None) => break,
+                Err(error) => each.push(Err(error)),
+            }
+        }
+        each
+    }
+
+    #[test]
+    fn a_bad_value_is_followed_by_the_values_after_it_as_the_lexer_frames_them() {
+        // Each of these has a bad value, then a good `2`. The reader frames values with a state machine, and it must end
+        // the bad one where the lexer ends it, which depends on where a raw string starts: after a lone `/` or a number,
+        // an `r` does, and in a name it does not.
+        for text in [r#"/r"a\";2;"#, r#"1r"a\";2;"#, r#"/ar"\";x";2;"#, r#"a1r"\";x";2;"#] {
+            for capacity in [1, 3, 8192] {
+                let each = read_each(text, capacity);
+                assert_eq!(each.len(), 2, "{text:?} with a buffer of {capacity}: {each:?}");
+                assert!(each[0].is_err(), "{text:?} with a buffer of {capacity}: {each:?}");
+                // Only what it is is compared, since the position of the `2` differs from one text to the next.
+                let kind = each[1].as_ref().map(|value| value.kind.clone());
+                let two = Ok(crate::ast::ValueKind::Nat("2".to_string()));
+                assert_eq!(kind, two, "{text:?} with a buffer of {capacity}");
             }
         }
     }
