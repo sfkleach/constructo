@@ -364,8 +364,33 @@ fn if_in_both_forms_and_match() {
 }
 
 #[test]
+fn len_of_a_string_is_refused_before_any_value_when_the_types_know_it() {
+    let types = "enum Account = Login { password: String };";
+    let named = "Strings have no len(); use char_count() for characters or byte_len() for bytes";
+    let e = typed_err(
+        types,
+        "Login { password: \"secret\" };",
+        "#values.filter_match(|Login { password }| password.len())",
+    );
+    assert!(e.starts_with("before any value") && e.contains(named), "{}", e);
+    let walk = "#values.filter_match(|Login { password }| password.char_count())";
+    assert_eq!(typed_ok(types, "Login { password: \"sécret\" };", walk), "6;");
+    let walk = "#values.filter_match(|Login { password }| password.byte_len())";
+    assert_eq!(typed_ok(types, "Login { password: \"sécret\" };", walk), "7;");
+}
+
+#[test]
 fn strings() {
-    assert_eq!(ok(r#""héllo";"#, "#values.map(|s| s.len())"), "6;");
+    // The length of a string is a count of characters or of bytes, and `len()` is refused, since it could mean either.
+    assert_eq!(ok(r#""héllo";"#, "#values.map(|s| s.char_count())"), "5;");
+    assert_eq!(ok(r#""héllo";"#, "#values.map(|s| s.byte_len())"), "6;");
+    let named = "Strings have no len(); use char_count() for characters or byte_len() for bytes";
+    // Where nothing fixes the receiver as a string it is refused as the value arrives, and where the text of the query
+    // does, it is refused before any value.
+    let e = err(r#""héllo";"#, "#values.map(|s| s.len())");
+    assert!(e.contains(named), "{}", e);
+    let e = err(r#""héllo";"#, r#"#values.map(|s| "abc".len())"#);
+    assert!(e.starts_with("before any value") && e.contains(named), "{}", e);
     assert_eq!(ok(r#""héllo";"#, "#values.map(|s| s.char_strings().count())"), "5;");
     assert!(err(r#""a";"#, "#values.map(|s| s.chars().count())").contains("char_strings"));
     assert_eq!(ok(r#""a,b";"#, "#values.flat_map(|s| s.split(\",\"))"), r#""a"; "b";"#);
@@ -638,11 +663,11 @@ fn dates_and_times_have_arithmetic_and_differences() {
     assert_eq!(ok(date, "#values.map(|d| d.add_weeks(-1))"), r#"Date@"2026-01-24";"#);
     // The amount may be a Nat however it is obtained, as well as an Int.
     assert_eq!(
-        ok(date, r#"#values.map(|d| d.add_days("xy".len()))"#),
+        ok(date, r#"#values.map(|d| d.add_days("xy".char_count()))"#),
         r#"Date@"2026-02-02";"#
     );
     assert_eq!(
-        ok(date, r#"#values.map(|d| d.add_days("xy".len() as Int))"#),
+        ok(date, r#"#values.map(|d| d.add_days("xy".char_count() as Int))"#),
         r#"Date@"2026-02-02";"#
     );
     assert_eq!(

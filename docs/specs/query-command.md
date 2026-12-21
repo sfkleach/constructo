@@ -98,11 +98,15 @@ own. How a query is written is given by the
   `is_empty`, `first`, `last` and `get(i)`, which give an `Option`, and `iter`,
   as an array is not an iterator. Options have `is_some`, `is_none` and
   `unwrap_or`.
-- **Strings** have `len` (in bytes, as in Rust), `is_empty`, `contains`,
+- **Strings** have `char_count` (the code points) and `byte_len` (the bytes of UTF-8), `is_empty`, `contains`,
   `starts_with`, `ends_with`, `trim`, `to_lowercase`, `to_uppercase`, `split`,
   and `char_strings`, which gives the characters as strings, since Constructo
   has no character type yet. `chars` is reserved for that type. `+` joins
-  strings.
+  strings. A string has no `len`, since it could mean either count, and `s.len()` is an error that names the two:
+  `Strings have no len(); use char_count() for characters or byte_len() for bytes`. It is reported before any value
+  where the query or the types show that the receiver is a string, and as the value arrives otherwise. Arrays keep
+  `len`. A character here is a code point, not a grapheme cluster, whose boundaries change between versions of
+  Unicode.
 - **Records and constructors** are written as values are: `{ x: 1, y: 2 }`,
   `Point { x: 1, y: 2 }`, `Write("hi")`, `Users[u1, u2]`. A bare record names
   its fields; field shorthand, `Point { x, y }`, is allowed only after a

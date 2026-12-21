@@ -52,6 +52,9 @@ of its own, so a Rust programmer is never misled by a familiar name with a new m
 - Records, bare or as a constructor's body: `v.x`. Tuples: `v.0` by position, `v.end` by name. Arrays, bare or as a
   body: `v[i]`, which is an error when out of range, `v.get(i)` and `v.first()`, which give an `Option`, `v.len()`,
   and `v.iter()`, since an array is not an iterator, as in Rust.
+- Strings have no `len()`, which was in bytes as in Rust but which many who write it expect to count characters. They
+  have `char_count()`, for code points, and `byte_len()`, and `s.len()` is an error that names the two. This amends the
+  string methods that this decision left to the implementation.
 - A missing field or argument, or the wrong shape (`Quit has no body`), is an error at the value.
 - Constructor tests use Rust's `match` and `matches!`, with patterns written in Constructo's value syntax
   plus `..`, `_` and bindings.

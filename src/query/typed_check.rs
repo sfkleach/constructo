@@ -406,7 +406,8 @@ impl Checker<'_> {
             TK::Val(ty) => match name {
                 "iter" => Ok(TK::Iter(ty.and_then(|t| self.element(&t)))),
                 "char_strings" | "split" => Ok(TK::Iter(Some(Ty::Str))),
-                "len" => Ok(TK::Val(Some(Ty::Nat))),
+                "len" if matches!(ty, Some(Ty::Str)) => fail(receiver.pos, super::check::STRING_LEN),
+                "len" | "char_count" | "byte_len" => Ok(TK::Val(Some(Ty::Nat))),
                 "update" => {
                     if let Some(c) = &closure {
                         self.update(c, ty.as_ref())?;

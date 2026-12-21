@@ -190,6 +190,10 @@ fn article(ty: TemporalType) -> &'static str {
     }
 }
 
+/// The error of `len()` on a string, which counts bytes as Rust does, though many who write it expect characters. It
+/// is refused with the names of the two counts instead, so that neither meaning is chosen silently.
+pub(super) const STRING_LEN: &str = "Strings have no len(); use char_count() for characters or byte_len() for bytes";
+
 /// The methods of a value, which the kind of the value decides when it arrives.
 fn value_method(name: &str) -> Option<(Arg, K)> {
     let nat = K::Fixed(Fixed::Num(NumKind::Nat, false));
@@ -197,7 +201,7 @@ fn value_method(name: &str) -> Option<(Arg, K)> {
     let option = K::Fixed(Fixed::Ctor);
     let string = K::Fixed(Fixed::Str);
     Some(match name {
-        "len" => (Arg::None, nat),
+        "len" | "char_count" | "byte_len" => (Arg::None, nat),
         "is_empty" | "is_some" | "is_none" => (Arg::None, boolean),
         "first" | "last" => (Arg::None, option),
         "get" => (Arg::Nat, option),
@@ -224,7 +228,9 @@ fn receiver_has(name: &str, kind: Fixed) -> bool {
     match name {
         "contains" | "starts_with" | "ends_with" | "trim" | "to_lowercase" | "to_uppercase" | "char_strings"
         | "split" => kind == Fixed::Str,
-        "len" | "is_empty" => matches!(kind, Fixed::Str | Fixed::Array | Fixed::Ctor),
+        "char_count" | "byte_len" => kind == Fixed::Str,
+        "len" => matches!(kind, Fixed::Array | Fixed::Ctor),
+        "is_empty" => matches!(kind, Fixed::Str | Fixed::Array | Fixed::Ctor),
         "first" | "last" | "get" | "iter" => matches!(kind, Fixed::Array | Fixed::Ctor),
         "is_some" | "is_none" | "unwrap_or" => kind == Fixed::Ctor,
         "update" => matches!(kind, Fixed::Record | Fixed::Ctor),
@@ -566,6 +572,9 @@ impl Checker {
         };
         // A receiver whose kind the expression fixes must be one that has the method.
         if let K::Fixed(f) = r {
+            if name == "len" && f == Fixed::Str {
+                return fail(pos, STRING_LEN);
+            }
             if !receiver_has(name, f) {
                 return fail(pos, format!("{} has no method {}", capitalise(&f.describe()), name));
             }
