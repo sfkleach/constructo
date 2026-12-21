@@ -116,7 +116,7 @@ pub fn lex(text: &str) -> Vec<Token> {
                 i += 1;
             }
             let word: String = chars[start..i].iter().collect();
-            if starts_raw_string(&word, &chars, i) {
+            if starts_raw_string(&word, &chars, start, i) {
                 match scan_raw_string(&chars, start) {
                     Ok((text, end)) => {
                         i = end;

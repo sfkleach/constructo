@@ -147,7 +147,7 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
                 col = col.saturating_add(1);
             }
             let word: String = chars[start..i].iter().collect();
-            if starts_raw_string(&word, &chars, i) {
+            if starts_raw_string(&word, &chars, start, i) {
                 let (tok, end, error_at) = match scan_raw_string(&chars, start) {
                     Ok((text, end)) => (Tok::Str(text), end, None),
                     Err((index, message, resume)) => (Tok::Error(message), resume, Some(index)),
@@ -238,7 +238,7 @@ pub fn scan_fenced(name: &str, chars: &[char], start: usize, at: usize) -> (Tok,
         let message = format!("Unknown literal type {}", name);
         return (Tok::Error(message), at + 1, Some(start));
     }
-    let raw = chars.get(at + 1) == Some(&'r') && starts_raw_string("r", chars, at + 2);
+    let raw = chars.get(at + 1) == Some(&'r') && starts_raw_string("r", chars, at + 1, at + 2);
     if chars.get(at + 1) != Some(&'"') && !raw {
         let message = "Expected a string after '@'".to_string();
         return (Tok::Error(message), at + 1, Some(at + 1));
@@ -304,11 +304,13 @@ fn scan_number(chars: &[char], start: usize) -> (Tok, usize, Option<(usize, Stri
     (Tok::Float(text(end)), end, None)
 }
 
-/// Whether the word that ends at `after` is the `r` that starts a raw string, which a `"` or a `#` follows at once.
-/// A word is only the `r` if it is all of it, so that `bar"x"` is not a raw string. The lexer of queries uses it too.
+/// Whether the word that starts at `start` and ends at `after` is the `r` that starts a raw string: it is all of the
+/// word, a `"` or a `#` follows it at once, and it does not touch a letter, a digit or `_` before it. So `bar"x"` and
+/// `1r"x"` are not raw strings: a raw string starts where a name could start. The lexer of queries uses it too.
 #[doc(hidden)]
-pub fn starts_raw_string(word: &str, chars: &[char], after: usize) -> bool {
-    word == "r" && matches!(chars.get(after), Some('"') | Some('#'))
+pub fn starts_raw_string(word: &str, chars: &[char], start: usize, after: usize) -> bool {
+    let after_name = start > 0 && (chars[start - 1].is_ascii_alphanumeric() || chars[start - 1] == '_');
+    word == "r" && !after_name && matches!(chars.get(after), Some('"') | Some('#'))
 }
 
 /// Scans a raw string, whose `r` is at `start`: `r"..."`, or `r#"..."#` with any number of `#`, which lets the
@@ -542,6 +544,14 @@ mod tests {
         // The text after the end is read as usual, and the `r` of another name is not the start of a raw string.
         assert_eq!(toks(r#"r"a" r"#)[1], Tok::Name("r".into()));
         assert_eq!(toks(r#"bar"a""#)[0], Tok::Name("bar".into()));
+        // A raw string starts where a name could, so an `r` that touches a name or a number does not start one.
+        assert_eq!(
+            toks(r#"1r"a""#)[..3],
+            [Tok::Nat("1".into()), Tok::Name("r".into()), Tok::Str("a".into())]
+        );
+        assert_eq!(toks(r#"1.5e1r"a""#)[1], Tok::Name("r".into()));
+        assert_eq!(toks(r#"_r"a""#)[0], Tok::Name("_r".into()));
+        assert_eq!(toks(r#"(r"a")"#)[1], Tok::Str("a".into()));
         // A literal of a basic type may be raw as well.
         assert!(matches!(toks(r#"Date@r"2026-12-03""#)[0], Tok::Temporal(_)));
     }
