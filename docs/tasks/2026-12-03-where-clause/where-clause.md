@@ -56,8 +56,7 @@ Regexp literals use the `⫽` as a quote character. Equivalently @re"..." using 
 Because the i-regexp syntax does not include leading/trailing anchors (`^`/`$`)
 we have a set of regexp operators:
 
-- `=~ REGEXP` for whole string match
-- `=~ full` also for whole string match
+- `=~ full REGEXP` for whole string match
 - `=~ substring REGEXP` for substring match
 - `=~ prefix REGEXP` for prefix match
 - `=~ suffix REGEXP` for suffix match
