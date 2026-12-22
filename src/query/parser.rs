@@ -473,8 +473,12 @@ impl Parser {
     }
 
     /// Whether the token that many places ahead starts an operand, as a name or a literal does, so that a `not` before
-    /// it is meant as the operator that there is not.
+    /// it is meant as the operator that there is not. The words `and`, `or` and `in` are the exception: they follow
+    /// an operand, so `not` before one of them is a variable that is being combined, as in `not and true`.
     fn starts_operand(&self, ahead: usize) -> bool {
+        if matches!(self.peek_at(ahead), Tok::Name(n) if matches!(n.as_str(), "and" | "or" | "in")) {
+            return false;
+        }
         matches!(
             self.peek_at(ahead),
             Tok::Name(_)
