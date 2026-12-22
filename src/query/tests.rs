@@ -444,6 +444,11 @@ fn and_or_and_not_are_the_words_of_the_boolean_operators() {
     // `not` is a function, so it needs its parentheses, and a negation shows on the page which side it covers.
     let e = err(numbers, "#values.filter(|n| not n == 2)");
     assert!(e.contains("not is a function"), "{}", e);
+    // `not` is not reserved, so a variable of that name works before the infix words, which cannot start an operand.
+    assert_eq!(ok("true; false;", "#values.map(|not| not and true)"), "true; false;");
+    assert_eq!(ok("true; false;", "#values.map(|not| not or false)"), "true; false;");
+    assert_eq!(ok("true; false;", "#values.map(|not| not in [true])"), "true; false;");
+    assert_eq!(ok("true; false;", "#values.map(|not| not && true)"), "true; false;");
     // `not(...)` is an ordinary operand, so what follows it compares with its result.
     assert_eq!(ok(numbers, "#values.filter(|n| not(n == 2) == true)"), "1; 3; 4;");
 }
