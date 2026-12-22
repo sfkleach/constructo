@@ -2105,7 +2105,14 @@ fn range_method(range: &Expr, name: &str, args: &[Expr], pos: Pos, env: &Env, va
             let ty = if kind == NumKind::Int { Ty::Int } else { Ty::Nat };
             let src = query_src();
             Ok(Val::Many(Box::new((from..to).map(move |n| {
-                let mut one = num_value(n.to_string(), pos, &src, false);
+                // An Int that is not negative is written with a plus sign, as the data format does, so that its kind
+                // survives being collected and read again, which keeps the text and not the type.
+                let text = if kind == NumKind::Int && n >= 0 {
+                    format!("+{}", n)
+                } else {
+                    n.to_string()
+                };
+                let mut one = num_value(text, pos, &src, false);
                 one.ty = Some(ty.clone());
                 Ok(one)
             }))))

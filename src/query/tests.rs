@@ -500,7 +500,12 @@ fn in_asks_whether_a_value_is_in_an_array_or_a_range() {
 fn a_range_of_whole_numbers_iterates_only_through_iter() {
     assert_eq!(ok("0;", "(0..4).iter().collect()"), "[0, 1, 2, 3];");
     assert_eq!(ok("0;", "(0..=4).iter().map(|n| n * n).collect()"), "[0, 1, 4, 9, 16];");
-    assert_eq!(ok("0;", "(-1..=1).iter().collect()"), "[-1, 0, 1];");
+    // An Int that is not negative is written with a plus sign, so it is still an Int when it is collected and read.
+    assert_eq!(ok("0;", "(-1..=1).iter().collect()"), "[-1, +0, +1];");
+    assert_eq!(
+        ok("0;", "(-1..=1).iter().collect().iter().map(|n| n + -1)"),
+        "-2; -1; +0;"
+    );
     assert_eq!(ok("0;", "(3..3).iter().count()"), "0;");
     assert_eq!(ok("0;", "(5..2).iter().count()"), "0;");
     assert_eq!(ok("3;", "#values.flat_map(|n| (0..n).iter())"), "0; 1; 2;");
