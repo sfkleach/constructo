@@ -216,7 +216,7 @@ cascades of messages from a single mistake.
     names it uses, cut short if long:
 
     ```
-    quiz.values:12:5: Account fails its where clause: password.len() >= 12, with password.len() = 9
+    quiz.values:12:5: Account fails its where clause: password.char_count() >= 12, with password.char_count() = 9
         (types/account.types:6:9)
     ```
 
