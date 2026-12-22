@@ -78,7 +78,7 @@ The file is in [TOML](https://toml.io).
     `com.example.ids::Uuid`, in quotes, since it holds `.` and `::`. For types files without a project, a name has no
     project, and is the bare name, as `Uuid`.
   - Under `basic`, the name is that of a basic type, which is one of `Nat`, `Int`, `Float`, `String`, `Date`,
-    `TimeOfDay`, `DateTime` and `OffsetDateTime`, without quotes or a project. `Bool` and `Option` are Rust's own, and
+    `TimeOfDay`, `DateTime`, `OffsetDateTime` and `Regex`, without quotes or a project. `Bool` and `Option` are Rust's own, and
     are not basic types.
 - **Each adopted name has the keys `type`, `from` and `to`,** which are strings, all required, and no other:
   - `type` is the Rust type that holds the values, as a path without generic arguments;
@@ -144,8 +144,8 @@ not only what fits a Rust type: a `Nat` of any size, and a `Float` with its exac
 - **Widening is the codec's.** A `Nat` that is read where an `Int` is expected is a `Literal<kind::Int>`, whose text is
   still `5`, and which is written `+5` if `to` gives it back.
 - **The default is made by `from` from the literal of the basic type's default,** which is `0` for a `Nat`, `+0` for an
-  `Int`, `0.0` for a `Float`, `""` for a `String` and `00:00:00` for a `TimeOfDay`. `Date`, `DateTime` and
-  `OffsetDateTime` have no default, and have none when adopted.
+  `Int`, `0.0` for a `Float`, `""` for a `String` and `00:00:00` for a `TimeOfDay`. `Date`, `DateTime`,
+  `OffsetDateTime` and `Regex` have no default, and have none when adopted.
 - **Refusals are those of the other adoptions:** of reading at the value, as `id: 5000000000 does not fit a u32`, and
   of writing with the path of the value. A const whose value `from` refuses is an error of the generated code, in the
   value of the const, as for an adopted constructor.
@@ -228,7 +228,7 @@ reported, in the order of the file:
   com.example.shapes::Red has no arguments to convert, so it cannot be adopted on its own; adopt its enum
   com.example.shapes::Colour`;
 - a name under `basic` that is not a basic type: `Bool is not a basic type, which is one of Nat, Int, Float, String,
-  Date, TimeOfDay, DateTime and OffsetDateTime`;
+  Date, TimeOfDay, DateTime, OffsetDateTime and Regex`;
 - two adoptions that would give one Rust type two impls of the codec, which are two enums, enums of one constructor or
   basic types, with the same `type`, at the later of the two: `com.example.ids::Uuid and com.example.shapes::Colour are
   both adopted as crate::Same, which would give it two impls of the codec`. The paths are compared as they are written,

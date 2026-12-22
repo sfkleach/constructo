@@ -118,6 +118,7 @@ values: comments, layout, and the spelling of a string, since `"a"`, `"\u0061"` 
 | `1.50`              | `{"float": "1.50"}`                                                                |
 | `"hi"`              | `{"string": "hi"}`                                                                 |
 | `Date@"2026-12-03"` | `{"date": "2026-12-03"}`                                                           |
+| `⫽a+⫽`              | `{"regex": "a+"}`                                                                  |
 | `TimeOfDay@"14:30"` | `{"time_of_day": "14:30"}`                                                         |
 | `[1, 2]`            | `{"array": [{"nat": "1"}, {"nat": "2"}]}`                                          |
 | `{ b: 1, a: 2 }`    | `{"record": {"b": {"nat": "1"}, "a": {"nat": "2"}}}`                               |
@@ -136,6 +137,9 @@ values: comments, layout, and the spelling of a string, since `"a"`, `"\u0061"` 
 - **A date or a time keeps its text,** as a number does: the decoded content of its string, exactly as it was written,
   with a lower-case `t` or a missing `:SS` kept, so that it is read back as the same value. The keys are `date`,
   `time_of_day`, `date_time` and `offset_date_time`.
+- **A regex** is its pattern, under the key `regex`, however it was written, and so it is read back as
+  `Regex@r"a+"` even if it was `⫽a+⫽`. In `json-typed` it is a string, and in `xml` the element `regex`. A pattern is
+  checked when it is read back, from any of them.
 - **A name** is kept as it was written, and a qualifier is part of it: `shapes::Circle` and `a.b::red`. A name is a
   `constructor` if the last part of it starts with a capital letter, and a `const` if it starts with a lower-case letter
   or `_`. A const has no body.
@@ -219,6 +223,7 @@ for the check command.
 | `5`, `+5`, `-5`, `1.50`                   | `5`, `5`, `-5`, `1.50`                  |
 | `"hi"`                                    | `"hi"`                                  |
 | `Date@"2026-12-03"`                       | `"2026-12-03"`                          |
+| `⫽a+⫽`                                    | `"a+"`                                  |
 | `TimeOfDay@"14:30"`                       | `"14:30:00"`                            |
 | `OffsetDateTime@"2026-12-03t14:30+01:00"` | `"2026-12-03T14:30:00+01:00"`           |
 | `[1, 2]`                                  | `[1, 2]`                                |
@@ -319,6 +324,7 @@ name, since a qualified name such as `shapes::Circle` is not a valid XML name. A
 | `1.50`              | `<float value="1.50"/>`                                                       |
 | `"hi"`              | `<string value="hi"/>`                                                        |
 | `Date@"2026-12-03"` | `<date value="2026-12-03"/>`                                                  |
+| `⫽a+⫽`              | `<regex value="a+"/>`                                                         |
 | `TimeOfDay@"14:30"` | `<time-of-day value="14:30"/>`                                                |
 | `[1, 2]`            | `<array><nat value="1"/><nat value="2"/></array>`                             |
 | `{ b: 1, a: 2 }`    | `<record><field name="b">...</field><field name="a">...</field></record>`     |

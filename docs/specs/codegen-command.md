@@ -117,6 +117,7 @@ is the only name that is written bare.
 | `String`                              | `String`                                                               |
 | `Date`, `TimeOfDay`                   | `constructo_runtime::temporal::Date`, `...::TimeOfDay`                 |
 | `DateTime`, `OffsetDateTime`          | `constructo_runtime::temporal::DateTime`, `...::OffsetDateTime`        |
+| `Regex`                               | `constructo_runtime::regex::Regex`                                     |
 | `[T]`                                 | `Vec<T>`                                                               |
 | `Bool`                                | `bool`                                                                 |
 | `Option<T>`, `T?`                     | `Option<T>`                                                            |
@@ -170,6 +171,16 @@ as [the file of adoptions](adopt-file-format.md) says.
   zero written `Z`. So `TimeOfDay@"07:00"` is read and written back as `TimeOfDay@"07:00:00"`.
 - **Two `OffsetDateTime`s are equal if they are the same instant,** as `2026-12-03T14:30:00+01:00` and
   `2026-12-03T13:30:00Z`, and each keeps its own offset, which it is written with.
+
+### Regexes
+
+A `Regex` is the runtime's `regex::Regex`, which holds the pattern as written and the compiled form of it.
+
+- **It is compiled when it is read,** so a value that holds a bad pattern is refused, and matching cannot fail.
+  `is_match` takes how much of the text has to match, `Match::Full`, `Substring`, `Prefix` or `Suffix`, and the text.
+- **Two are equal if their patterns are the same text.**
+- **It is written as `Regex@r"…"`,** with as many `#` as it needs, and with escapes only where a raw string cannot hold
+  the pattern, such as one with a new line.
 
 ### Recursion
 
@@ -326,7 +337,7 @@ position of the constructor, and the messages of `check`:
 
 - a type whose default would expand for ever, as an enum whose first constructor leads back to it:
   `Type List has no default value`;
-- a `Date`, a `DateTime` or an `OffsetDateTime`, which have no default: `Type Date has no default value`;
+- a `Date`, a `DateTime`, an `OffsetDateTime` or a `Regex`, which have no default: `Type Date has no default value`;
 - a default with more nodes than the setting `default_limit`: `The default value of argument items has more than 10000
   nodes, which is too large; give argument items`;
 - a default of an adopted type that its function refuses: `The default value of argument id is refused: "" is not a

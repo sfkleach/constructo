@@ -82,6 +82,16 @@ Diagram(
                             Terminal('suffix')
                         ),
                         NonTerminal('Sum')
+                    ),
+                    Sequence(
+                        Terminal('in'),
+                        NonTerminal('Sum'),
+                        Optional(
+                            Sequence(
+                                Choice(0, Terminal('..'), Terminal('..=')),
+                                NonTerminal('Sum')
+                            )
+                        )
                     )
                 ),
                 Comment('comparisons do not chain')

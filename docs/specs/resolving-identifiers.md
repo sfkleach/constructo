@@ -21,7 +21,7 @@ declares a name in its own project.
 
 A qualifier is allowed wherever a type, a constructor or a const is used, in a types file and in a values file. Its
 parts are identifiers of either case separated by dots. A part may be `enum` or `const`. The basic types `Nat`, `Int`,
-`Float`, `String`, `Date`, `TimeOfDay`, `DateTime` and `OffsetDateTime` are always written bare and are never
+`Float`, `String`, `Date`, `TimeOfDay`, `DateTime`, `OffsetDateTime` and `Regex` are always written bare and are never
 qualified.
 
 ## Groups
