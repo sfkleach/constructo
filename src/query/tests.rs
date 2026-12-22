@@ -454,6 +454,42 @@ fn and_or_and_not_are_the_words_of_the_boolean_operators() {
 }
 
 #[test]
+fn typed_in_and_ranges_are_checked_from_the_types_before_any_value() {
+    let types = "enum E = E { s: String, low: Float, high: Float, d: Date };";
+    // The type of every value is given, so that the closure parameters have a type.
+    let typed_err = |text: &str| match typed(types, "", text, Some("E")) {
+        Ok(out) => panic!("{} gave {}", text, out),
+        Err(e) => e,
+    };
+    let typed_ok = |text: &str| typed(types, "", text, Some("E")).unwrap_or_else(|e| panic!("{} failed: {}", text, e));
+    // A date is not in a range of times, nor of numbers, whether it is asked by `in` or by `contains`.
+    let e = typed_err(r#"#values.filter(|e| e.d in TimeOfDay@"10:00"..TimeOfDay@"11:00")"#);
+    assert!(e.contains("in compares a Date with a TimeOfDay"), "{}", e);
+    let e = typed_err(r#"#values.filter(|e| (TimeOfDay@"10:00"..TimeOfDay@"11:00").contains(e.d))"#);
+    assert!(e.contains("contains compares a Date with a TimeOfDay"), "{}", e);
+    let e = typed_err("#values.filter(|e| e.d in 1..5)");
+    assert!(e.contains("in compares a Date with a number"), "{}", e);
+    typed_ok(r#"#values.filter(|e| e.d in Date@"2026-01-01"..Date@"2026-12-31")"#);
+    // A string is not an array, so it cannot be on the right of `in`.
+    let e = typed_err("#values.filter(|e| 1 in e.s)");
+    assert!(
+        e.contains("in needs an array or a range on its right, and was given a String"),
+        "{}",
+        e
+    );
+    // Only a range of whole numbers is iterated, and the types show that a range of Floats or of Strings is not.
+    let e = typed_err("#values.flat_map(|e| (e.low..e.high).iter())");
+    assert!(e.contains("A Float range cannot be iterated"), "{}", e);
+    let e = typed_err("#values.flat_map(|e| (e.s..e.s).iter())");
+    assert!(
+        e.contains("Only a range of whole numbers can be iterated, and this is String"),
+        "{}",
+        e
+    );
+    typed_ok("#values.flat_map(|e| (1..3).iter())");
+}
+
+#[test]
 fn in_asks_whether_a_value_is_in_an_array_or_a_range() {
     let numbers = "1; 2; 3; 4;";
     assert_eq!(ok(numbers, "#values.filter(|n| n in [2, 4])"), "2; 4;");

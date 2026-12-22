@@ -264,14 +264,27 @@ impl Checker<'_> {
             }
             ExprKind::Range { .. } => fail(pos, super::check::RANGE_NOT_A_VALUE),
             ExprKind::Binary(BinOp::In, x, set) => {
-                self.value(x)?;
+                let of = self.value(x)?;
                 match &set.kind {
                     ExprKind::Range { start, end, .. } => {
-                        self.value(start)?;
-                        self.value(end)?;
+                        for bound in [start, end] {
+                            let ty = self.value(bound)?;
+                            comparable("in", pos, (x, &of), (bound, &ty))?;
+                        }
                     }
                     _ => {
-                        self.value(set)?;
+                        // Only an array or a constructor, which can hold the value, is on the right of an `in`.
+                        if let Some(ty) = self.value(set)? {
+                            if !matches!(ty, Ty::Array(_) | Ty::Record(_) | Ty::Enum(..)) {
+                                return fail(
+                                    set.pos,
+                                    format!(
+                                        "in needs an array or a range on its right, and was given a {}",
+                                        ty_text(&ty)
+                                    ),
+                                );
+                            }
+                        }
                     }
                 }
                 val(None)
@@ -282,36 +295,7 @@ impl Checker<'_> {
                 // A date or time is only ever compared with another of its own type, so a mismatch that the types
                 // show is refused before the query runs.
                 if matches!(op, BinOp::Eq | BinOp::Ne) || op.is_ordering() {
-                    // A number whose kind is left open, such as a literal, has no type here, but no number is ever
-                    // compared with a date or time, whatever its kind.
-                    for (ty, other) in [(&left, b), (&right, a)] {
-                        if let Some(ty @ Ty::Temporal(_)) = ty {
-                            if certainly_number(other) {
-                                return fail(
-                                    pos,
-                                    format!(
-                                        "{} compares a {} with a number, and they have no common type",
-                                        op.symbol(),
-                                        ty_text(ty)
-                                    ),
-                                );
-                            }
-                        }
-                    }
-                    if let (Some(left), Some(right)) = (&left, &right) {
-                        let temporal = matches!(left, Ty::Temporal(_)) || matches!(right, Ty::Temporal(_));
-                        if temporal && known(left) && known(right) && !same(left, right) {
-                            return fail(
-                                pos,
-                                format!(
-                                    "{} compares a {} with a {}, and they have no common type",
-                                    op.symbol(),
-                                    ty_text(left),
-                                    ty_text(right)
-                                ),
-                            );
-                        }
-                    }
+                    comparable(op.symbol(), pos, (a, &left), (b, &right))?;
                 }
                 val(None)
             }
@@ -391,7 +375,16 @@ impl Checker<'_> {
             let low = self.value(start)?;
             let high = self.value(end)?;
             for a in args {
-                self.value(a)?;
+                let ty = self.value(a)?;
+                if name == "contains" {
+                    for (bound, bound_ty) in [(start, &low), (end, &high)] {
+                        comparable("contains", a.pos, (a, &ty), (bound, bound_ty))?;
+                    }
+                }
+            }
+            if name == "iter" {
+                iterable(start, &low)?;
+                iterable(end, &high)?;
             }
             return Ok(match name {
                 // The elements of a range of whole numbers are of the kind of its bounds, when they say.
@@ -897,6 +890,61 @@ fn covers(pattern: &Pattern, covered: &mut Vec<String>) -> bool {
             false
         }
         _ => false,
+    }
+}
+
+/// Refuses a comparison, by `symbol`, of a date or time with a value that the types show to be of another type, or
+/// with a number. A number whose kind is left open, such as a literal, has no type here, but no number is ever
+/// compared with a date or time, whatever its kind.
+fn comparable(symbol: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty>)) -> R<()> {
+    let (a, left) = a;
+    let (b, right) = b;
+    for (ty, other) in [(left, b), (right, a)] {
+        if let Some(ty @ Ty::Temporal(_)) = ty {
+            if certainly_number(other) {
+                return fail(
+                    pos,
+                    format!(
+                        "{} compares a {} with a number, and they have no common type",
+                        symbol,
+                        ty_text(ty)
+                    ),
+                );
+            }
+        }
+    }
+    if let (Some(left), Some(right)) = (left, right) {
+        let temporal = matches!(left, Ty::Temporal(_)) || matches!(right, Ty::Temporal(_));
+        if temporal && known(left) && known(right) && !same(left, right) {
+            return fail(
+                pos,
+                format!(
+                    "{} compares a {} with a {}, and they have no common type",
+                    symbol,
+                    ty_text(left),
+                    ty_text(right)
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a range of bounds that the types show cannot be iterated, as the untyped check does for literal bounds.
+fn iterable(bound: &Expr, ty: &Option<Ty>) -> R<()> {
+    match ty {
+        Some(Ty::Float) => fail(
+            bound.pos,
+            "A Float range cannot be iterated; use in or contains to ask whether a value is inside it",
+        ),
+        Some(ty) if !matches!(ty, Ty::Nat | Ty::Int) => fail(
+            bound.pos,
+            format!(
+                "Only a range of whole numbers can be iterated, and this is {}",
+                ty_text(ty)
+            ),
+        ),
+        _ => Ok(()),
     }
 }
 
