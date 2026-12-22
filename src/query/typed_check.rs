@@ -381,9 +381,11 @@ impl Checker<'_> {
             ExprKind::Closure(c) => Some(c.clone()),
             _ => None,
         });
+        // The types of the arguments, so that `unwrap_or` can tell whether its fallback is of the type of what it unwraps.
+        let mut given = Vec::new();
         if closure.is_none() {
             for a in args {
-                self.value(a)?;
+                given.push(self.value(a)?);
             }
         }
         match r {
@@ -410,9 +412,14 @@ impl Checker<'_> {
                 "iter" => Ok(TK::Iter(ty.and_then(|t| self.element(&t)))),
                 "char_strings" | "split" => Ok(TK::Iter(Some(Ty::Str))),
                 "first" | "last" | "get" => Ok(TK::Val(ty.and_then(|t| self.element(&t)).map(option_of))),
-                // The inner type of an `Option` stays known, so that what is made of it is still checked.
-                "unwrap_or" => Ok(TK::Val(match ty {
-                    Some(Ty::Enum(name, args)) if is_option(&name) && args.len() == 1 => Some(args[0].clone()),
+                // The inner type of an `Option` stays known, so that what is made of it is still checked. But `unwrap_or`
+                // gives its fallback as it is, so the result has that type only if the fallback is known to have it.
+                "unwrap_or" => Ok(TK::Val(match (ty, given.first()) {
+                    (Some(Ty::Enum(name, args)), Some(Some(fallback)))
+                        if is_option(&name) && args.len() == 1 && same(&args[0], fallback) =>
+                    {
+                        Some(args[0].clone())
+                    }
                     _ => None,
                 })),
                 "len" if matches!(ty, Some(Ty::Str)) => fail(receiver.pos, super::check::STRING_LEN),

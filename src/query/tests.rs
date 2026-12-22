@@ -401,6 +401,16 @@ fn len_of_a_string_is_refused_before_any_value_when_the_types_know_it() {
             e
         );
     }
+    // `unwrap_or` gives its fallback as it is, so a fallback that is not a String leaves the result open, and the
+    // fallback is counted if the Option is empty. A fallback that is not known to be a String does the same.
+    let empty = "Login { password: None, names: [\"a\", \"b\"], nick: \"n\", alias: \"m\" };";
+    let fallback = "#values.filter_match(|Login { password, names, .. }| password.unwrap_or(names).len())";
+    assert_eq!(typed_ok(types, empty, fallback), "2;");
+    let first = "#values.filter_match(|Login { names, .. }| names.first().unwrap_or(names).len())";
+    let none = "Login { password: None, names: [], nick: \"n\", alias: \"m\" };";
+    assert_eq!(typed_ok(types, none, first), "0;");
+    let unknown = "#values.filter_match(|Login { password, names, .. }| password.unwrap_or(names.len() + 1).len())";
+    assert!(typed_err(types, empty, unknown).contains("len"));
     // An array keeps its `len()`, and branches that differ in type are left to the values.
     let ok_query = "#values.filter_match(|Login { names, .. }| (if true then names else names endif).len())";
     assert_eq!(typed_ok(types, value, ok_query), "1;");
