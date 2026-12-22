@@ -24,6 +24,7 @@ pub enum Fixed {
     Bool,
     /// A date or time literal, with the name of its type.
     Temporal(&'static str),
+    Regex,
     Record,
     Array,
     /// A constructor, which cannot be told from another without the types.
@@ -39,6 +40,7 @@ impl Fixed {
             | ValueKind::TimeOfDay { .. }
             | ValueKind::DateTime { .. }
             | ValueKind::OffsetDateTime { .. } => Fixed::temporal(&value.kind),
+            ValueKind::Regex(_) => Fixed::Regex,
             ValueKind::Array(_) => Fixed::Array,
             ValueKind::Record(_) => Fixed::Record,
             ValueKind::Tagged { name, body: None } if matches!(canonical(name), "true" | "false") => Fixed::Bool,
@@ -66,6 +68,7 @@ impl Fixed {
             Fixed::Str => "a String".to_string(),
             Fixed::Bool => "a Bool".to_string(),
             Fixed::Temporal(name) => name.to_string(),
+            Fixed::Regex => "a Regex".to_string(),
             Fixed::Record => "a record".to_string(),
             Fixed::Array => "an array".to_string(),
             Fixed::Ctor => "a constructor".to_string(),
@@ -209,6 +212,19 @@ fn article(ty: TemporalType) -> &'static str {
         TemporalType::DateTime => "a DateTime",
         TemporalType::OffsetDateTime => "an OffsetDateTime",
     }
+}
+
+/// The error of a left side of `=~` that is not a string, where `found` says what it is, as `a Nat`.
+pub(super) fn needs_string(found: &str) -> String {
+    format!("=~ needs a String on its left, and was given {}", found)
+}
+
+/// The error of a right side of `=~` that is not a regex.
+pub(super) fn needs_regex(found: &str) -> String {
+    format!(
+        "=~ needs a Regex on its right, and was given {}; write Regex@\"…\" or ⫽…⫽",
+        found
+    )
 }
 
 /// The error of `len()` on a string, which counts bytes as Rust does, though many who write it expect characters. It
@@ -384,7 +400,8 @@ impl Checker {
                 Lit::Int(_) => Fixed::Num(NumKind::Int, true),
                 Lit::Float(_) => Fixed::Num(NumKind::Float, true),
                 Lit::Str(_) => Fixed::Str,
-                Lit::Temporal(kind) => Fixed::temporal(kind),
+                Lit::Fenced(ValueKind::Regex(_)) => Fixed::Regex,
+                Lit::Fenced(kind) => Fixed::temporal(kind),
             }),
             ExprKind::Ctor { name, body } => {
                 match body {
@@ -526,6 +543,9 @@ impl Checker {
         if op == BinOp::In {
             return self.membership(left, right);
         }
+        if matches!(op, BinOp::Regex(_)) {
+            return self.regex_match(left, right);
+        }
         if matches!(op, BinOp::And | BinOp::Or) {
             self.expect(left, Fixed::Bool, op.symbol())?;
             self.expect(right, Fixed::Bool, op.symbol())?;
@@ -560,6 +580,21 @@ impl Checker {
         if op.is_ordering() {
             for (k, e) in [(a, left), (b, right)] {
                 ordered(op.symbol(), k, e)?;
+            }
+        }
+        Ok(K::Fixed(Fixed::Bool))
+    }
+
+    /// `s =~ full r`, whose left side is a string and whose right side is a regex.
+    fn regex_match(&mut self, left: &Expr, right: &Expr) -> R<K> {
+        if let K::Fixed(f) = self.value(left)? {
+            if f != Fixed::Str {
+                return fail(left.pos, needs_string(&f.describe()));
+            }
+        }
+        if let K::Fixed(f) = self.value(right)? {
+            if f != Fixed::Regex {
+                return fail(right.pos, needs_regex(&f.describe()));
             }
         }
         Ok(K::Fixed(Fixed::Bool))

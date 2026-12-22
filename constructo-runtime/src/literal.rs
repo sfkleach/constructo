@@ -1,5 +1,5 @@
 //! A [`Literal`] is a value of one of the basic types, whose type is known: `Nat`, `Int`, `Float`, `String`, `Date`,
-//! `TimeOfDay`, `DateTime` or `OffsetDateTime`. The types are named by the markers in [`kind`], as `Literal<kind::Nat>`.
+//! `TimeOfDay`, `DateTime`, `OffsetDateTime` or `Regex`. The types are named by the markers in [`kind`], as `Literal<kind::Nat>`.
 //!
 //! A literal holds the whole of the value, as its text, and not only what fits a Rust type: a `Nat` of any size, and a
 //! `Float` with its exact decimal digits. So a program that holds a value in a type of its own, such as an exact
@@ -14,6 +14,7 @@
 use crate::ast::{Value, ValueKind};
 use crate::codec;
 use crate::lexer::{lex, Tok};
+use crate::regex;
 use crate::temporal;
 use std::borrow::Cow;
 use std::fmt;
@@ -99,6 +100,11 @@ pub mod kind {
     marker!(
         /// `OffsetDateTime`, whose narrow value is a [`temporal::OffsetDateTime`].
         OffsetDateTime
+    );
+
+    marker!(
+        /// `Regex`, whose narrow value is a [`regex::Regex`].
+        Regex
     );
 
     /// The one token of a text that is a number and nothing else, so that surrounding space or a comment is refused.
@@ -241,6 +247,32 @@ pub mod kind {
         }
     }
 
+    impl Kind for Regex {
+        const NAME: &'static str = "Regex";
+        type Value<'v> = regex::Regex;
+
+        fn accepts(kind: &ValueKind, _widening: bool) -> bool {
+            matches!(kind, ValueKind::Regex(_))
+        }
+
+        /// A clone of a regex shares what has been compiled, so it is cheap.
+        fn value(kind: &ValueKind) -> Option<regex::Regex> {
+            match kind {
+                ValueKind::Regex(value) => Some(value.clone()),
+                _ => None,
+            }
+        }
+
+        fn parse(text: &str) -> Option<ValueKind> {
+            ValueKind::literal(Self::NAME, text.to_string())?.ok()
+        }
+
+        /// No pattern is a better default than any other.
+        fn default() -> Option<ValueKind> {
+            None
+        }
+    }
+
     macro_rules! temporal_kind {
         ($name:ident, $default:expr) => {
             impl Kind for $name {
@@ -374,6 +406,7 @@ impl<'a, K: Kind> Literal<'a, K> {
             | ValueKind::TimeOfDay { text, .. }
             | ValueKind::DateTime { text, .. }
             | ValueKind::OffsetDateTime { text, .. } => text,
+            ValueKind::Regex(value) => value.as_str(),
             // A literal is only ever made of one of the kinds above, so this is a defensive check.
             _ => unreachable!("a literal holds a literal"),
         }
@@ -471,6 +504,13 @@ temporal_new!(Date, date);
 temporal_new!(TimeOfDay, time_of_day);
 temporal_new!(DateTime, date_time);
 temporal_new!(OffsetDateTime, offset_date_time);
+
+impl Literal<'static, kind::Regex> {
+    /// The `Regex` of a [`regex::Regex`].
+    pub fn new(value: regex::Regex) -> Self {
+        Literal::of(Cow::Owned(codec::regex(value).kind))
+    }
+}
 
 /// A `Nat` is an `Int` with the same value, as widening reads it.
 impl<'a> From<Literal<'a, kind::Nat>> for Literal<'a, kind::Int> {

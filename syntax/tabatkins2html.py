@@ -33,6 +33,7 @@ mustache_template = """
 <!DOCTYPE html>
 <html>
 <head>
+<meta charset="utf-8">
 <style type="text/css">
 body {
     background-color: hsl(30,20%,95%);

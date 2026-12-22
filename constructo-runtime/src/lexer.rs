@@ -1,6 +1,6 @@
 //! Converts the text of a types file into tokens.
 
-use crate::ast::ValueKind;
+use crate::ast::{LiteralError, ValueKind, FENCED_TYPES};
 use crate::diagnostics::Pos;
 
 /// The words that the lexer gives their own tokens, so that they cannot be the name of anything.
@@ -56,7 +56,7 @@ pub enum Tok {
     /// A string literal, with its escapes decoded.
     Str(String),
     /// A date or time literal, such as `Date@"2026-12-03"`, as the kind of value that it is.
-    Temporal(ValueKind),
+    Fenced(ValueKind),
     /// A character that cannot start any token. The parser reports it as a syntax error.
     Invalid(char),
     /// A malformed literal. The token's position is that of the offending character.
@@ -130,6 +130,18 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
                 Ok((text, end)) => (Tok::Str(text), end, None),
                 Err((index, message, resume)) => (Tok::Error(message), resume, Some(index)),
             };
+            let pos = match error_at {
+                Some(index) => Pos {
+                    line,
+                    col: col.saturating_add((index - i) as u32),
+                },
+                None => pos,
+            };
+            tokens.push(Token { tok, pos });
+            col = col.saturating_add((end - i) as u32);
+            i = end;
+        } else if c == REGEX_QUOTE {
+            let (tok, end, error_at) = scan_slashed_regex(&chars, i);
             let pos = match error_at {
                 Some(index) => Pos {
                     line,
@@ -233,8 +245,7 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
 /// as it does `scan_string`, and it is hidden from the documentation for the same reason.
 #[doc(hidden)]
 pub fn scan_fenced(name: &str, chars: &[char], start: usize, at: usize) -> (Tok, usize, Option<usize>) {
-    // The empty text is not a value of any of the types, so this only asks whether the name is one of theirs.
-    if ValueKind::literal(name, String::new()).is_none() {
+    if !FENCED_TYPES.contains(&name) {
         let message = format!("Unknown literal type {}", name);
         return (Tok::Error(message), at + 1, Some(start));
     }
@@ -249,12 +260,57 @@ pub fn scan_fenced(name: &str, chars: &[char], start: usize, at: usize) -> (Tok,
         scan_string(chars, at + 1)
     };
     match scanned {
-        Ok((text, end)) => match ValueKind::literal(name, text).expect("the name was checked above") {
-            Ok(kind) => (Tok::Temporal(kind), end, None),
-            Err(error) => (Tok::Error(error.to_string()), end, Some(start)),
-        },
+        Ok((text, end)) => {
+            // The text of a raw string starts after the `@`, the `r`, the `#`s and the quote.
+            let text_start = raw.then(|| at + 3 + chars[at + 2..].iter().take_while(|&&c| c == '#').count());
+            let (tok, error_at) = fenced_token(name, text, start, text_start);
+            (tok, end, error_at)
+        }
         Err((index, message, resume)) => (Tok::Error(message), resume, Some(index)),
     }
+}
+
+/// The token of the literal of the type `name` whose string holds `text`, and if it is malformed the index of the
+/// error, which is `start`, that of the literal. Where each character of the source from `text_start` is one of the
+/// text, as in a raw string, what is wrong in a pattern is shown where it is. Escapes would move it.
+fn fenced_token(name: &str, text: String, start: usize, text_start: Option<usize>) -> (Tok, Option<usize>) {
+    match ValueKind::literal(name, text).expect("the caller gives the name of one of the types") {
+        Ok(kind) => (Tok::Fenced(kind), None),
+        Err(error) => {
+            let in_text = match &error {
+                LiteralError::Regex(error) => error.offset().zip(text_start).map(|(offset, from)| from + offset),
+                LiteralError::Temporal(_) => None,
+            };
+            (Tok::Error(error.to_string()), Some(in_text.unwrap_or(start)))
+        }
+    }
+}
+
+/// The character that starts and ends the short form of a `Regex`, as in `⫽a+b⫽`.
+#[doc(hidden)]
+pub const REGEX_QUOTE: char = '\u{2afd}';
+
+/// Scans the short form of a `Regex`, whose first `⫽` is at `start`. Nothing is an escape in it, as in a raw string,
+/// and like a string it ends on its line and has no control characters in it.
+///
+/// Returns the token, the index after the text that was consumed, and for a malformed literal the index of the error.
+/// The lexer of queries uses it too.
+#[doc(hidden)]
+pub fn scan_slashed_regex(chars: &[char], start: usize) -> (Tok, usize, Option<usize>) {
+    let mut i = start + 1;
+    loop {
+        match chars.get(i) {
+            None | Some('\n') => return (Tok::Error("Unterminated Regex".to_string()), i, Some(start)),
+            Some(&REGEX_QUOTE) => break,
+            Some(c) if c.is_control() => {
+                return (Tok::Error("Control character in Regex".to_string()), i + 1, Some(i));
+            }
+            Some(_) => i += 1,
+        }
+    }
+    let text = chars[start + 1..i].iter().collect();
+    let (tok, error_at) = fenced_token("Regex", text, start, Some(start + 1));
+    (tok, i + 1, error_at)
 }
 
 /// Scans a number starting at `start`, which holds a digit or a sign.
@@ -553,7 +609,7 @@ mod tests {
         assert_eq!(toks(r#"_r"a""#)[0], Tok::Name("_r".into()));
         assert_eq!(toks(r#"(r"a")"#)[1], Tok::Str("a".into()));
         // A literal of a basic type may be raw as well.
-        assert!(matches!(toks(r#"Date@r"2026-12-03""#)[0], Tok::Temporal(_)));
+        assert!(matches!(toks(r#"Date@r"2026-12-03""#)[0], Tok::Fenced(_)));
     }
 
     #[test]
@@ -569,6 +625,53 @@ mod tests {
         assert_eq!(error("r#\"a\"\nb\"#"), (1, "Unterminated string".to_string()));
         assert_eq!(error("r#a"), (3, "Expected a '\"' to open the raw string".to_string()));
         assert_eq!(error("r\"a\u{1}b\""), (4, "Control character in string".to_string()));
+    }
+
+    #[test]
+    fn a_bad_regex_is_shown_where_it_is_wrong_in_a_raw_string() {
+        let col = |text: &str| {
+            let t = lex(text).remove(0);
+            assert!(
+                matches!(&t.tok, Tok::Error(m) if m.starts_with("Invalid Regex: ")),
+                "{:?}",
+                t.tok
+            );
+            t.pos.col
+        };
+        assert_eq!(col(r#"Regex@r"ab\d""#), 11);
+        assert_eq!(col(r##"Regex@r#"ab\d"#"##), 12);
+        // Escapes would move the place, and a pattern that is too large is wrong in no one place.
+        assert_eq!(col(r#"Regex@"ab\\d""#), 1);
+        assert_eq!(col(r#"Regex@r"(a{1000}){1000}""#), 1);
+    }
+
+    #[test]
+    fn a_regex_between_slashed_quotes_is_raw() {
+        let pattern = |text: &str| match lex(text).remove(0).tok {
+            Tok::Fenced(ValueKind::Regex(regex)) => regex.as_str().to_string(),
+            other => panic!("expected a regex, got {:?}", other),
+        };
+        assert_eq!(pattern(r#"⫽\p{L}"//;⫽"#), r#"\p{L}"//;"#);
+        assert_eq!(pattern("⫽⫽"), "");
+        // The text after it is read as usual, and columns count it in characters.
+        let tokens = lex("⫽é⫽;");
+        assert_eq!((&tokens[1].tok, tokens[1].pos.col), (&Tok::Semi, 4));
+    }
+
+    #[test]
+    fn reports_a_malformed_regex_between_slashed_quotes() {
+        let error = |text: &str| {
+            let t = lex(text).remove(0);
+            match t.tok {
+                Tok::Error(m) => (t.pos.col, m),
+                other => panic!("expected an error, got {:?}", other),
+            }
+        };
+        assert_eq!(error("⫽abc"), (1, "Unterminated Regex".to_string()));
+        assert_eq!(error("⫽a\nb⫽"), (1, "Unterminated Regex".to_string()));
+        assert_eq!(error("⫽a\tb⫽"), (3, "Control character in Regex".to_string()));
+        assert_eq!(error(r"⫽ab\d⫽").0, 4);
+        assert_eq!(error("Regex@⫽a⫽"), (7, "Expected a string after '@'".to_string()));
     }
 
     #[test]

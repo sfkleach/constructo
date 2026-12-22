@@ -5,14 +5,14 @@
 //! the process crashes, or a small input expanding into an excessive amount of work. A limit is not added for any
 //! other reason.
 //!
-//! The depth limit of the parser of data-values, `MAX_DEPTH`, is defined in `constructo-runtime`, which the parser is
-//! part of, and is shown here with the rest.
+//! The depth limit of the parser of data-values, `MAX_DEPTH`, and that of the groups of a pattern, `MAX_GROUP_DEPTH`,
+//! are defined in `constructo-runtime`, which the parsers are part of, and are shown here with the rest.
 //!
 //! The depths are related. The JSON and XML parsers spend more than one level on a value, so their limits are derived
 //! from `MAX_DEPTH`, so that they do not refuse a document that `convert` writes from a value that the parser
 //! accepted. See `docs/decisions/0043-depth-limits-are-aligned-across-formats.md`.
 
-pub use constructo_runtime::limits::MAX_DEPTH;
+pub use constructo_runtime::limits::{MAX_DEPTH, MAX_GROUP_DEPTH};
 
 /// The deepest nesting of arrays and objects that the JSON parser accepts, which keeps the stacks of the parser and of
 /// the readers bounded. `json-exact` spends at most two levels on a value, as in `{"array": [...]}`, and a document of

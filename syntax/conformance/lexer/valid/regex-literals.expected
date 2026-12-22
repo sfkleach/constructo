@@ -1,0 +1,1 @@
+[Regex@r"\p{Nd}{2}", Regex@r"a\.b", Regex@r#""x""#, Regex@"a\nb", Regex@r""];

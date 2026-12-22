@@ -76,7 +76,7 @@ The diagrams are also available as a [PDF](dt_grammar.pdf).
 
 ## Data-values grammar
 
-A values file is a sequence of values: numbers, strings, dates and times, arrays, records, tuples and constructors,
+A values file is a sequence of values: numbers, strings, dates and times, regexes, arrays, records, tuples and constructors,
 written in the untagged or tagged forms shown above. A value may also be the name of a const.
 
 A `String` is written in quotes, with escapes, or as a raw string, which has none. A raw string is an `r`, then any
@@ -103,6 +103,18 @@ of more than 9 digits. A malformed literal is an error of the syntax, at its nam
 malformed. An `@` after any other name is an error, `Unknown literal type Foo`: it is reserved for the language. See
 [decision 64](../docs/decisions/0064-a-date-or-time-is-written-as-a-type-name-and-a-string.md).
 
+A `Regex` literal is a regular expression, written `Regex@` and a string, or between two `⫽` (U+2AFD), as in
+`Regex@r"\p{Lu}+"` or `⫽\p{Lu}+⫽`. Between `⫽` nothing is an escape, as in a raw string, and the pattern ends on its
+line and has no control characters in it. A pattern that holds a `⫽` is written with `Regex@`. The pattern must be an
+I-Regexp, [RFC 9485](https://www.rfc-editor.org/rfc/rfc9485.txt), with groups nested at most 50 deep, and compiled it
+must not be over 10 MiB, or it is an error of the syntax. It is at its place in the pattern where each character of the
+source is one of the pattern's, and otherwise at the start of the literal. A tool that writes the values again writes
+`Regex@r"…"`, or `Regex@"…"` with escapes where a raw string cannot hold the pattern.
+
+In a query, `s =~ full r` asks whether the string `s` matches the regex `r`. The word after `=~` says how much of the
+string has to match: `full`, `substring`, `prefix` or `suffix`, and there is no `=~` without one. The words are not
+reserved. `=~` binds as the comparisons do, and does not chain with them.
+
 A `Tagged` value or a `ConstRef` may have a `Qualifier` in front, as in `bundle::Circle { radius: 1.0 }` or
 `com.example.shapes::origin`, which is described with the types grammar above.
 
@@ -119,7 +131,7 @@ declared.
 The rules are:
 
 `Data_Values`, `Value`, `Tagged`, `ConstRef`, `Qualifier`, `Part`, `Record`, `Member`, `Tuple`, `NamedArgument`,
-`Array`, `Number`, `Nat`, `Int`, `Float`, `String`, `Temporal`, `TypeName`, `field-name`, `Comment`.
+`Array`, `Number`, `Nat`, `Int`, `Float`, `String`, `Temporal`, `Regex`, `TypeName`, `field-name`, `Comment`.
 
 ![Data-values grammar](dv_grammar.svg)
 
@@ -192,7 +204,7 @@ The diagrams allow some things that are refused after parsing, and say less than
 The rules are:
 
 `Query`, `Expression`, `Disjunction`, `Conjunction`, `Comparison`, `Sum`, `Product`, `Cast`, `Unary`, `Postfix`,
-`Arguments`, `Primary`, `Literal`, `ConstructorName`, `ConstructorExpr`, `RecordExpr`, `FieldInit`, `Base`,
+`Arguments`, `Primary`, `Literal`, `Regex`, `ConstructorName`, `ConstructorExpr`, `RecordExpr`, `FieldInit`, `Base`,
 `ConstructorRecord`, `FieldOrShorthand`, `ConstructorTuple`, `NamedArgInit`, `ArrayExpr`, `Closure`, `If`, `Branch`,
 `Match`, `Arms`, `Arm`, `Matches`, `Pattern`, `SinglePattern`, `RecordPattern`, `FieldPattern`, `TuplePattern`,
 `ArgPattern`, `ArrayPattern`, `ArrayRest`, `name`, `Comment`.

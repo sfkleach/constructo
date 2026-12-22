@@ -10,7 +10,7 @@ use crate::json::{Kind, Member as JsonMember, Node};
 use crate::parser::{parse_values_with, Experimental};
 
 /// The keys that say what kind of value an object is, when it is not a constructor.
-const KINDS: [&str; 11] = [
+const KINDS: [&str; 12] = [
     "nat",
     "int",
     "float",
@@ -19,6 +19,7 @@ const KINDS: [&str; 11] = [
     "time_of_day",
     "date_time",
     "offset_date_time",
+    "regex",
     "array",
     "record",
     "const",
@@ -80,6 +81,7 @@ impl Reader<'_> {
             "time_of_day" => self.literal(first, "time_of_day", "TimeOfDay")?,
             "date_time" => self.literal(first, "date_time", "DateTime")?,
             "offset_date_time" => self.literal(first, "offset_date_time", "OffsetDateTime")?,
+            "regex" => self.literal(first, "regex", "Regex")?,
             "array" => ValueKind::Array(self.values(&first.value, "array")?),
             "record" => ValueKind::Record(self.members(&first.value, "record")?),
             _ => {
@@ -91,11 +93,11 @@ impl Reader<'_> {
         Ok(Value { pos, kind })
     }
 
-    /// A date or time literal, whose text must be valid for its type.
+    /// A date, time or regex literal, whose text must be valid for its type.
     fn literal(&self, member: &JsonMember, key: &str, type_name: &str) -> Result<ValueKind, Diagnostic> {
         let text = self.string(&member.value, key)?;
         ValueKind::literal(type_name, text)
-            .expect("the name is of a date or time type")
+            .expect("the name is of a type whose literals are strings")
             .map_err(|e| self.fail(member.value.pos, e.to_string()))
     }
 
@@ -345,6 +347,7 @@ mod tests {
         reads_as(r#"{"date": "2026-12-05"}"#, r#"Date@"2026-12-05""#);
         reads_as(r#"{"time_of_day": "10:00"}"#, r#"TimeOfDay@"10:00""#);
         reads_as(r#"{"date_time": "2026-12-05 10:00"}"#, r#"DateTime@"2026-12-05 10:00""#);
+        reads_as(r#"{"regex": "\\p{L}+"}"#, r#"Regex@r"\p{L}+""#);
         reads_as(
             r#"{"offset_date_time": "2026-12-05t10:00z"}"#,
             r#"OffsetDateTime@"2026-12-05t10:00z""#,

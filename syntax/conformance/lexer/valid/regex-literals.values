@@ -1,0 +1,2 @@
+// The literals of a Regex. One is written raw, with as many "#" as it needs, where a raw string can hold it.
+[Regex@"\\p{Nd}{2}", Regex@r"a\.b", Regex@r#""x""#, Regex@"a\nb", Regex@""];

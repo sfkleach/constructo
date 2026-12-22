@@ -144,6 +144,7 @@ pub fn encode_xml(file: &str, value: &Value) -> Result<Element, Diagnostic> {
         ValueKind::TimeOfDay { text, .. } => Element::leaf("time-of-day", "value", text),
         ValueKind::DateTime { text, .. } => Element::leaf("date-time", "value", text),
         ValueKind::OffsetDateTime { text, .. } => Element::leaf("offset-date-time", "value", text),
+        ValueKind::Regex(regex) => Element::leaf("regex", "value", regex.as_str()),
         ValueKind::Array(items) => Element::container("array", encode_all(file, items)?),
         ValueKind::Record(members) => Element::container("record", encode_members(file, members)?),
         ValueKind::Tagged { name, body } => {

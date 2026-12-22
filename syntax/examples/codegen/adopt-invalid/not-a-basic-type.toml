@@ -1,4 +1,4 @@
-# expect: Bool is not a basic type, which is one of Nat, Int, Float, String, Date, TimeOfDay, DateTime and OffsetDateTime
+# expect: Bool is not a basic type, which is one of Nat, Int, Float, String, Date, TimeOfDay, DateTime, OffsetDateTime and Regex
 [rust.basic.Bool]
 type = "crate::Flag"
 from = "crate::adopt::flag_from"

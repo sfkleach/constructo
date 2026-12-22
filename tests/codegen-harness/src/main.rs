@@ -134,6 +134,7 @@ fn valid() -> Vec<(&'static str, Vec<Entry>)> {
             "qualified-names.values",
             vec![read!(Shape), read!(Shape), read!(Shape), read!(f64), read!(List<u64>)],
         ),
+        ("regexes.values", vec![read!(schema::Patterns), read!(schema::Patterns)]),
         (
             "shapes.values",
             vec![read!(Shape), read!(Shape), read!(Shape), read!(Shape), read!(Shape)],
@@ -187,6 +188,7 @@ fn invalid() -> Vec<(&'static str, Vec<Entry>)> {
         ),
         ("omitted-unnamed-parameter.values", vec![refused!(Image)]),
         ("record-for-array-variant.values", vec![refused!(schema::Names)]),
+        ("string-for-regex.values", vec![refused!(schema::Patterns)]),
         ("tuple-for-array-variant.values", vec![refused!(schema::Names)]),
         ("unknown-argument.values", vec![refused!(Image)]),
         ("unknown-const-in-local.values", vec![refused!(Shape)]),

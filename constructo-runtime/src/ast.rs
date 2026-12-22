@@ -2,6 +2,7 @@
 
 use crate::codec;
 use crate::diagnostics::Pos;
+use crate::regex;
 use crate::temporal;
 use std::fmt;
 
@@ -168,6 +169,8 @@ pub enum ValueKind {
         /// What it says.
         value: temporal::OffsetDateTime,
     },
+    /// A regex literal, such as `Regex@r"\p{Lu}+"`. It holds the pattern, checked and compiled.
+    Regex(regex::Regex),
     /// An array, such as `[1, 2]`.
     Array(Vec<Value>),
     /// A record without a constructor, such as `{ x: 1 }`.
@@ -184,15 +187,52 @@ pub enum ValueKind {
     },
 }
 
+/// The names of the types whose literals are written as a string after the name, as `Date@"2026-12-03"`.
+pub(crate) const FENCED_TYPES: [&str; 5] = ["Date", "TimeOfDay", "DateTime", "OffsetDateTime", "Regex"];
+
+/// Why a text is not the text of a literal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiteralError {
+    /// The text is not a date or a time of the type that was asked for.
+    Temporal(temporal::ParseError),
+    /// The text cannot be a `Regex`.
+    Regex(regex::Error),
+}
+
+impl fmt::Display for LiteralError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LiteralError::Temporal(error) => error.fmt(f),
+            LiteralError::Regex(error) => write!(f, "Invalid Regex: {}", error),
+        }
+    }
+}
+
+impl std::error::Error for LiteralError {}
+
 impl ValueKind {
     /// The literal of the type called `type_name` whose string holds `text`, as in `Date@"2026-12-03"`. `None` if
-    /// the name is not that of a date or time type, and an error if the text is not a value of the type.
-    pub fn literal(type_name: &str, text: String) -> Option<Result<ValueKind, temporal::ParseError>> {
+    /// the name is not that of a date or time type or `Regex`, and an error if the text is not a value of the type.
+    pub fn literal(type_name: &str, text: String) -> Option<Result<ValueKind, LiteralError>> {
+        let temporal = LiteralError::Temporal;
         Some(match type_name {
-            "Date" => text.parse().map(|value| ValueKind::Date { text, value }),
-            "TimeOfDay" => text.parse().map(|value| ValueKind::TimeOfDay { text, value }),
-            "DateTime" => text.parse().map(|value| ValueKind::DateTime { text, value }),
-            "OffsetDateTime" => text.parse().map(|value| ValueKind::OffsetDateTime { text, value }),
+            "Date" => text
+                .parse()
+                .map(|value| ValueKind::Date { text, value })
+                .map_err(temporal),
+            "TimeOfDay" => text
+                .parse()
+                .map(|value| ValueKind::TimeOfDay { text, value })
+                .map_err(temporal),
+            "DateTime" => text
+                .parse()
+                .map(|value| ValueKind::DateTime { text, value })
+                .map_err(temporal),
+            "OffsetDateTime" => text
+                .parse()
+                .map(|value| ValueKind::OffsetDateTime { text, value })
+                .map_err(temporal),
+            "Regex" => text.parse().map(ValueKind::Regex).map_err(LiteralError::Regex),
             _ => return None,
         })
     }
@@ -367,6 +407,14 @@ impl Value {
         }
     }
 
+    /// The regex of a regex literal.
+    pub fn as_regex(&self) -> Result<regex::Regex, codec::Error> {
+        match &self.kind {
+            ValueKind::Regex(value) => Ok(value.clone()),
+            _ => Err(codec::expected("Regex", self)),
+        }
+    }
+
     /// The elements of an array, either untagged, as in `[1, 2]`, or after a tag, as in `Users[u1, u2]`.
     pub fn as_array(&self) -> Result<&[Value], codec::Error> {
         match &self.kind {
@@ -477,7 +525,8 @@ impl Value {
             | ValueKind::Date { .. }
             | ValueKind::TimeOfDay { .. }
             | ValueKind::DateTime { .. }
-            | ValueKind::OffsetDateTime { .. } => {}
+            | ValueKind::OffsetDateTime { .. }
+            | ValueKind::Regex(_) => {}
         }
     }
 }

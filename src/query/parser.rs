@@ -6,8 +6,10 @@
 
 use super::lexer::{lex, Tok, Token};
 use super::syntax::*;
+use crate::ast::ValueKind;
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::limits::MAX_DEPTH;
+use constructo_runtime::regex::Match;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -66,6 +68,19 @@ fn join(op: BinOp, pos: Pos, left: Expr, right: Expr) -> Expr {
 
 /// The operators of addition and subtraction.
 const ADDITIVE: &[(&str, BinOp)] = &[("+", BinOp::Add), ("-", BinOp::Sub)];
+
+/// The comparisons, which do not chain.
+const COMPARISONS: &[(&str, BinOp)] = &[
+    ("==", BinOp::Eq),
+    ("!=", BinOp::Ne),
+    ("<=", BinOp::Le),
+    (">=", BinOp::Ge),
+    ("<", BinOp::Lt),
+    (">", BinOp::Gt),
+    ("in", BinOp::In),
+    // The word that follows says how much has to match, and takes the place of this one.
+    ("=~", BinOp::Regex(Match::Full)),
+];
 
 impl Parser {
     fn peek(&self) -> &Tok {
@@ -143,7 +158,8 @@ impl Parser {
             Tok::Sigil(s) => format!("'#{}'", s),
             Tok::Nat(s) | Tok::Float(s) => format!("'{}'", s),
             Tok::Str(_) => "a string".to_string(),
-            Tok::Temporal(_) => "a date or time".to_string(),
+            Tok::Fenced(ValueKind::Regex(_)) => "a Regex".to_string(),
+            Tok::Fenced(_) => "a date or time".to_string(),
             Tok::Punct(p) => format!("'{}'", p),
         };
         Err(Diagnostic::new(
@@ -230,6 +246,10 @@ impl Parser {
             self.deeper()?;
             let pos = self.pos();
             self.bump();
+            let op = match self.completed(op) {
+                Ok(op) => op,
+                Err(e) => return Err(*e),
+            };
             let mut right = next(self)?;
             if let Err(e) = self.range_rest(&mut right, ranges) {
                 return Err(*e);
@@ -245,6 +265,23 @@ impl Parser {
         }
         self.depth = start;
         Ok(left)
+    }
+
+    /// The operator that has just been read, with the word after it if it is `=~`. The error is boxed, and this is not
+    /// inlined, for the reason that `range_rest` gives.
+    #[inline(never)]
+    fn completed(&mut self, op: BinOp) -> std::result::Result<BinOp, Box<Diagnostic>> {
+        if !matches!(op, BinOp::Regex(_)) {
+            return Ok(op);
+        }
+        if let Some(&(_, how)) = ADVERBS.iter().find(|(word, _)| self.is_word(word)) {
+            self.bump();
+            return Ok(BinOp::Regex(how));
+        }
+        let words = ADVERBS.map(|(word, _)| word);
+        let (last, others) = words.split_last().expect("there are words that may follow =~");
+        let message = format!("=~ needs {} or {} after it", others.join(", "), last);
+        self.fail(self.pos(), message).map_err(Box::new)
     }
 
     /// The operator of `ops` that comes next, whether it is written as punctuation or as a word.
@@ -268,16 +305,7 @@ impl Parser {
     }
 
     fn comparison(&mut self) -> Result<Expr> {
-        let ops = [
-            ("==", BinOp::Eq),
-            ("!=", BinOp::Ne),
-            ("<=", BinOp::Le),
-            (">=", BinOp::Ge),
-            ("<", BinOp::Lt),
-            (">", BinOp::Gt),
-            ("in", BinOp::In),
-        ];
-        self.binary(&ops, Self::additive, false, true)
+        self.binary(COMPARISONS, Self::additive, false, true)
     }
 
     fn additive(&mut self) -> Result<Expr> {
@@ -486,7 +514,7 @@ impl Parser {
                 | Tok::Nat(_)
                 | Tok::Float(_)
                 | Tok::Str(_)
-                | Tok::Temporal(_)
+                | Tok::Fenced(_)
                 | Tok::Sigil(_)
         ) || self.peek_at(ahead) == &Tok::Punct("!")
     }
@@ -570,7 +598,7 @@ impl Parser {
             Tok::Nat(digits) => Lit::Nat(digits),
             Tok::Float(text) => Lit::Float(format!("{}{}", sign, text)),
             Tok::Str(text) => Lit::Str(text),
-            Tok::Temporal(kind) => Lit::Temporal(kind),
+            Tok::Fenced(kind) => Lit::Fenced(kind),
             _ => return None,
         };
         self.bump();

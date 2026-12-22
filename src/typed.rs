@@ -111,6 +111,7 @@ impl Encoder {
             ValueKind::TimeOfDay { value, .. } => Json::Str(value.to_string()),
             ValueKind::DateTime { value, .. } => Json::Str(value.to_string()),
             ValueKind::OffsetDateTime { value, .. } => Json::Str(value.to_string()),
+            ValueKind::Regex(regex) => Json::Str(regex.as_str().to_string()),
             ValueKind::Array(items) => self.array(typed, items, depth)?,
             ValueKind::Record(members) => {
                 // The order is that of the type, which is the declaration for a field that has a declared type and the

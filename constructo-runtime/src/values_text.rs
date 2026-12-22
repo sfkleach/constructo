@@ -81,6 +81,7 @@ impl Flat {
             ValueKind::TimeOfDay { text, .. } => self.push(&fenced("TimeOfDay", text)),
             ValueKind::DateTime { text, .. } => self.push(&fenced("DateTime", text)),
             ValueKind::OffsetDateTime { text, .. } => self.push(&fenced("OffsetDateTime", text)),
+            ValueKind::Regex(value) => self.push(&fenced_regex(value.as_str())),
             ValueKind::Array(items) => self.list("[", "]", items, |f, v| f.value(v)),
             ValueKind::Record(members) => self.record("", members),
             ValueKind::Tagged { name, body } => match body {
@@ -128,6 +129,20 @@ impl Flat {
 /// A literal that is a string after the name of its type, such as `Date@"2026-12-03"`.
 fn fenced(type_name: &str, text: &str) -> String {
     format!("{}@{}", type_name, quoted(text))
+}
+
+/// A regex literal, which is written raw, as `Regex@r"\d"`, so that its backslashes are not doubled. There are as
+/// many `#`s as it takes for no quote in the pattern to end the string. A raw string cannot hold a control character,
+/// such as a new line, so a pattern that has one is written with escapes.
+fn fenced_regex(pattern: &str) -> String {
+    if pattern.chars().any(char::is_control) {
+        return fenced("Regex", pattern);
+    }
+    let mut hashes = String::new();
+    while pattern.contains(&format!("\"{}", hashes)) {
+        hashes.push('#');
+    }
+    format!("Regex@r{}\"{}\"{}", hashes, pattern, hashes)
 }
 
 /// The value on one line, if that is at most `WIDTH` characters wide.
@@ -181,6 +196,7 @@ fn spread(value: &Value, level: usize, out: &mut String) {
         ValueKind::TimeOfDay { text, .. } => out.push_str(&fenced("TimeOfDay", text)),
         ValueKind::DateTime { text, .. } => out.push_str(&fenced("DateTime", text)),
         ValueKind::OffsetDateTime { text, .. } => out.push_str(&fenced("OffsetDateTime", text)),
+        ValueKind::Regex(value) => out.push_str(&fenced_regex(value.as_str())),
     }
 }
 
@@ -415,5 +431,23 @@ mod tests {
             }
         }
         assert!(seen > 10);
+    }
+
+    #[test]
+    fn a_regex_is_written_raw_if_a_raw_string_can_hold_it() {
+        for (pattern, written) in [
+            (r"\p{L}\.", r#"Regex@r"\p{L}\.""#),
+            ("", r#"Regex@r"""#),
+            (r#"a"b"#, r##"Regex@r#"a"b"#"##),
+            (r##"a"#b"##, r###"Regex@r##"a"#b"##"###),
+            // A raw string cannot hold a control character, so these are escaped.
+            ("a\nb", r#"Regex@"a\nb""#),
+            ("a\tb", r#"Regex@"a\tb""#),
+        ] {
+            let text = fenced_regex(pattern);
+            assert_eq!(text, written, "{pattern:?}");
+            let read = crate::parser::parse_values(&text).unwrap().remove(0);
+            assert_eq!(read.as_regex().unwrap().as_str(), pattern);
+        }
     }
 }
