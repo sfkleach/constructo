@@ -231,6 +231,7 @@ pub fn describe(value: &Value) -> String {
         ValueKind::TimeOfDay { .. } => "a TimeOfDay".to_string(),
         ValueKind::DateTime { .. } => "a DateTime".to_string(),
         ValueKind::OffsetDateTime { .. } => "an OffsetDateTime".to_string(),
+        ValueKind::Regex(_) => "a Regex".to_string(),
         ValueKind::Array(_) => "an array".to_string(),
         ValueKind::Record(_) => "a record".to_string(),
         ValueKind::Tagged { name, .. } if matches!(canonical(name), "true" | "false") => "a Bool".to_string(),
@@ -355,7 +356,7 @@ pub fn eval(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Val> {
                 Lit::Int(t) => ValueKind::Int(t.clone()),
                 Lit::Float(t) => ValueKind::Float(t.clone()),
                 Lit::Str(t) => ValueKind::Str(t.clone()),
-                Lit::Temporal(kind) => kind.clone(),
+                Lit::Fenced(kind) => kind.clone(),
             };
             one(made(kind, pos, &query_src(), true))
         }
@@ -1867,6 +1868,7 @@ fn fits(ty: &Ty, value: &Value) -> bool {
         (Ty::Float, ValueKind::Float(_) | ValueKind::Int(_) | ValueKind::Nat(_)) => true,
         (Ty::Str, ValueKind::Str(_)) => true,
         (Ty::Temporal(temporal), kind) => TemporalType::of(kind) == Some(*temporal),
+        (Ty::Regex, ValueKind::Regex(_)) => true,
         (Ty::Array(element), ValueKind::Array(items)) => items.iter().all(|item| fits(element, item)),
         (Ty::Record(fields), ValueKind::Record(members)) => {
             members.len() == fields.len()
@@ -1994,6 +1996,15 @@ fn binary(op: BinOp, left: &Expr, right: &Expr, pos: Pos, env: &Env, values: &mu
     }
     let b = deref(&item(right, env, values)?)?;
     let a = deref(&a)?;
+    if let BinOp::Regex(how) = op {
+        let Some(text) = string(&a) else {
+            return at_item(&a, super::check::needs_string(&describe(&a.value)));
+        };
+        let ValueKind::Regex(regex) = &b.value.kind else {
+            return at_item(&b, super::check::needs_regex(&describe(&b.value)));
+        };
+        return Ok(Val::One(boolean(regex.is_match(how, text), pos)));
+    }
     if op.is_arithmetic() {
         return Ok(Val::One(arithmetic(op, &a, &b, pos)?));
     }
@@ -2194,6 +2205,7 @@ fn equal(a: &Item, b: &Item) -> R<bool> {
             Ok(number::compare(&p, &q).map_err(num_error(a))?.is_eq())
         }
         (ValueKind::Str(p), ValueKind::Str(q)) => Ok(p == q),
+        (ValueKind::Regex(p), ValueKind::Regex(q)) => Ok(p == q),
         // Two dates or times of one type are equal by what they say, however they are spelt.
         (p, q) if temporal_order(p, q).is_some() => Ok(temporal_order(p, q) == Some(Ordering::Equal)),
         (ValueKind::Array(p), ValueKind::Array(q)) => sequence(a, p, b, q),
@@ -2310,7 +2322,7 @@ pub fn bind(pattern: &Pattern, of: &Item, env: &Env) -> R<Option<Env>> {
                 Lit::Int(t) => ValueKind::Int(t.clone()),
                 Lit::Float(t) => ValueKind::Float(t.clone()),
                 Lit::Str(t) => ValueKind::Str(t.clone()),
-                Lit::Temporal(kind) => kind.clone(),
+                Lit::Fenced(kind) => kind.clone(),
             };
             let lit_item = made(kind, pattern.pos, &query_src(), true);
             Ok(equal(of, &lit_item)?.then(|| env.clone()))

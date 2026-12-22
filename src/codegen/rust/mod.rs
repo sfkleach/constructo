@@ -102,6 +102,7 @@ fn basic_name(ty: &TypeRef) -> Option<&'static str> {
         TypeRef::Float => Some("Float"),
         TypeRef::String => Some("String"),
         TypeRef::Temporal(temporal) => Some(temporal.name()),
+        TypeRef::Regex => Some("Regex"),
         _ => None,
     }
 }
@@ -358,6 +359,7 @@ impl<'m> Writer<'m> {
         }
         match ty {
             TypeRef::Temporal(temporal) => format!("::constructo_runtime::temporal::{}", temporal.name()),
+            TypeRef::Regex => "::constructo_runtime::regex::Regex".to_string(),
             TypeRef::Nat => "::std::primitive::u64".to_string(),
             TypeRef::Int => "::std::primitive::i64".to_string(),
             TypeRef::Float => "::std::primitive::f64".to_string(),

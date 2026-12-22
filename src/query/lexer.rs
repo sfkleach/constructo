@@ -7,7 +7,7 @@
 
 use crate::ast::ValueKind;
 use crate::diagnostics::Pos;
-use crate::lexer::{scan_fenced, scan_raw_string, scan_string, starts_raw_string};
+use crate::lexer::{scan_fenced, scan_raw_string, scan_slashed_regex, scan_string, starts_raw_string, REGEX_QUOTE};
 
 /// The words that are keywords in a query, which cannot be the name of a variable.
 pub const KEYWORDS: [&str; 10] = [
@@ -30,8 +30,8 @@ pub enum Tok {
     Float(String),
     /// A string literal, with its escapes decoded.
     Str(String),
-    /// A date or time literal, such as `Date@"2026-12-03"`, as the kind of value that it is.
-    Temporal(ValueKind),
+    /// A date, time or regex literal, such as `Date@"2026-12-03"`, as the kind of value that it is.
+    Fenced(ValueKind),
     /// Punctuation and operators, such as `(`, `..`, `=>` or `+=`.
     Punct(&'static str),
     /// A character that cannot start any token.
@@ -50,9 +50,9 @@ pub struct Token {
 }
 
 /// The operators and punctuation, longest first so that `..=` and `..` are found before `.`.
-const PUNCTUATION: [&str; 37] = [
-    "..=", "..", "::", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "(", ")", "[", "]", "{",
-    "}", ",", ";", ":", ".", "=", "<", ">", "+", "-", "*", "/", "%", "!", "|", "?", "@",
+const PUNCTUATION: [&str; 38] = [
+    "..=", "..", "::", "=>", "=~", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "(", ")", "[",
+    "]", "{", "}", ",", ";", ":", ".", "=", "<", ">", "+", "-", "*", "/", "%", "!", "|", "?", "@",
 ];
 
 /// Splits `text` into tokens, always ending with a single `Tok::Eof`.
@@ -111,6 +111,20 @@ pub fn lex(text: &str) -> Vec<Token> {
                     continue;
                 }
             }
+        } else if c == REGEX_QUOTE {
+            let (tok, end, error_at) = scan_slashed_regex(&chars, i);
+            let at = Pos {
+                line,
+                col: col + (error_at.unwrap_or(start) - start) as u32,
+            };
+            col += (end - start) as u32;
+            i = end;
+            tokens.push(Token {
+                tok: fenced(tok),
+                pos: at,
+                end: Pos { line, col },
+            });
+            continue;
         } else if c.is_ascii_alphabetic() || c == '_' {
             while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
                 i += 1;
@@ -150,11 +164,7 @@ pub fn lex(text: &str) -> Vec<Token> {
             // only start a literal, which is read as one in a values file is.
             if c.is_ascii_uppercase() && chars.get(i) == Some(&'@') {
                 let (tok, end, error_at) = scan_fenced(&word, &chars, start, i);
-                let tok = match tok {
-                    crate::lexer::Tok::Temporal(kind) => Tok::Temporal(kind),
-                    crate::lexer::Tok::Error(message) => Tok::Error(message),
-                    _ => unreachable!("a literal is scanned as itself or as an error"),
-                };
+                let tok = fenced(tok);
                 let at = Pos {
                     line,
                     col: col + (error_at.unwrap_or(start) - start) as u32,
@@ -208,6 +218,15 @@ pub fn lex(text: &str) -> Vec<Token> {
         end,
     });
     tokens
+}
+
+/// The token of a query for what the lexer of values scanned as a literal.
+fn fenced(tok: crate::lexer::Tok) -> Tok {
+    match tok {
+        crate::lexer::Tok::Fenced(kind) => Tok::Fenced(kind),
+        crate::lexer::Tok::Error(message) => Tok::Error(message),
+        _ => unreachable!("a literal is scanned as itself or as an error"),
+    }
 }
 
 /// Scans an unsigned number at `start`, returning the token and the index after it. A number is a `Float` if it has a

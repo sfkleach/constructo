@@ -1,0 +1,1 @@
+ERROR: Invalid Regex: '\d' is not in I-Regexp; write '[0-9]' or '\p{Nd}' (regex-not-i-regexp.values, line 2, col 11)

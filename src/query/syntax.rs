@@ -3,6 +3,7 @@
 
 use crate::ast::ValueKind;
 use crate::diagnostics::Pos;
+use constructo_runtime::regex::Match;
 use std::rc::Rc;
 
 /// The kinds of number, as `as` names them.
@@ -30,9 +31,24 @@ pub enum Lit {
     Int(String),
     Float(String),
     Str(String),
-    /// A date or time literal.
-    Temporal(ValueKind),
+    /// A date, time or regex literal.
+    Fenced(ValueKind),
 }
+
+/// The words that may follow `=~`. They are not reserved anywhere else. They may change after trials with users, and
+/// this is the only place that they are spelt in the code of the program.
+pub const FULL: &str = "full";
+pub const SUBSTRING: &str = "substring";
+pub const PREFIX: &str = "prefix";
+pub const SUFFIX: &str = "suffix";
+
+/// Each word after `=~` with how much of a string it asks the regex to match.
+pub const ADVERBS: [(&str, Match); 4] = [
+    (FULL, Match::Full),
+    (SUBSTRING, Match::Substring),
+    (PREFIX, Match::Prefix),
+    (SUFFIX, Match::Suffix),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
@@ -51,6 +67,8 @@ pub enum BinOp {
     Or,
     /// `x in xs`, whose right side is an array or a range.
     In,
+    /// `s =~ full r`, which matches a string against a regex, with the word that says how much of it has to match.
+    Regex(Match),
 }
 
 impl BinOp {
@@ -70,6 +88,7 @@ impl BinOp {
             BinOp::And => "&&",
             BinOp::Or => "||",
             BinOp::In => "in",
+            BinOp::Regex(_) => "=~",
         }
     }
 

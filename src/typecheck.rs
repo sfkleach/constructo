@@ -370,6 +370,7 @@ pub enum Ty {
     Str,
     /// One of the date and time types.
     Temporal(TemporalType),
+    Regex,
     Array(Rc<Ty>),
     Enum(String, Rc<Vec<Ty>>),
     Record(Rc<Vec<(String, Ty)>>),
@@ -608,6 +609,7 @@ impl Checker<'_, '_> {
             Ty::Float => combine(b'F', "", &[]),
             Ty::Str => combine(b'S', "", &[]),
             Ty::Temporal(temporal) => combine(b'T', temporal.name(), &[]),
+            Ty::Regex => combine(b'R', "", &[]),
             Ty::Var(id) => combine(b'V', &id.to_string(), &[]),
             Ty::Param(name) => combine(b'P', name, &[]),
             Ty::Gen(id) => combine(b'G', &id.to_string(), &[]),
@@ -646,6 +648,7 @@ impl Checker<'_, '_> {
             Ty::Float => out.push_str("Float"),
             Ty::Str => out.push_str("String"),
             Ty::Temporal(temporal) => out.push_str(temporal.name()),
+            Ty::Regex => out.push_str("Regex"),
             Ty::Array(elem) => {
                 out.push('[');
                 self.show_into(&elem, out);
@@ -719,6 +722,14 @@ impl Checker<'_, '_> {
                     _ => self.mismatch(pos, &expected, found.name()),
                 }
             }
+            ValueKind::Regex(_) => match expected {
+                Ty::Regex => Ok(()),
+                Ty::Var(_) => {
+                    self.bind(&expected, Ty::Regex, false);
+                    Ok(())
+                }
+                _ => self.mismatch(pos, &expected, "Regex"),
+            },
             ValueKind::Array(items) => {
                 let elem = match &expected {
                     Ty::Array(elem) => (**elem).clone(),
@@ -810,7 +821,7 @@ impl Checker<'_, '_> {
                 visited.insert(Rc::as_ptr(&fields).cast())
                     && fields.iter().any(|(_, field)| self.occurs_in(id, field, visited))
             }
-            Ty::Nat | Ty::Int | Ty::Float | Ty::Str | Ty::Temporal(_) | Ty::Param(_) | Ty::Gen(_) => false,
+            Ty::Nat | Ty::Int | Ty::Float | Ty::Str | Ty::Temporal(_) | Ty::Regex | Ty::Param(_) | Ty::Gen(_) => false,
         }
     }
 
@@ -872,6 +883,7 @@ impl Checker<'_, '_> {
             }
             (Ty::Str, Ty::Str) => Ok(()),
             (Ty::Temporal(from), Ty::Temporal(to)) if from == to => Ok(()),
+            (Ty::Regex, Ty::Regex) => Ok(()),
             (Ty::Param(from), Ty::Param(to)) if from == to => Ok(()),
             (Ty::Array(from), Ty::Array(to)) => self.conforms(pos, from, to, found),
             (Ty::Enum(from_name, from_args), Ty::Enum(to_name, to_args))
@@ -1070,7 +1082,8 @@ impl Checker<'_, '_> {
             match &ty {
                 // A time of day has midnight as its default. No date is a better default than any other.
                 Ty::Temporal(TemporalType::TimeOfDay) => {}
-                Ty::Temporal(_) => return Err(NoDefault::Recursive(ty.clone())),
+                // Nor is any pattern a better default than any other.
+                Ty::Temporal(_) | Ty::Regex => return Err(NoDefault::Recursive(ty.clone())),
                 Ty::Record(fields) => {
                     stack.extend(fields.iter().rev().map(|(_, field)| Step::Visit(field.clone())));
                 }
@@ -1243,6 +1256,7 @@ pub(crate) fn instantiate(ty: &Type, params: &[TypeParam], args: &[Ty]) -> Ty {
                 "TimeOfDay" => Ty::Temporal(TemporalType::TimeOfDay),
                 "DateTime" => Ty::Temporal(TemporalType::DateTime),
                 "OffsetDateTime" => Ty::Temporal(TemporalType::OffsetDateTime),
+                "Regex" => Ty::Regex,
                 _ => Ty::Enum(
                     name.clone(),
                     Rc::new(type_args.iter().map(|t| instantiate(t, params, args)).collect()),
@@ -1310,6 +1324,17 @@ mod tests {
         for (value, expected) in cases {
             assert_eq!(errors(types, value, true), vec![expected.to_string()], "{}", value);
         }
+    }
+
+    #[test]
+    fn a_regex_is_of_its_own_type_and_has_no_default() {
+        let types = "enum E = E(Regex); enum F = F(x: Regex); const r = Regex@\"a+\";";
+        assert_eq!(errors(types, r#"[E(r), E(Regex@"b")]"#, true), Vec::<String>::new());
+        assert_eq!(
+            errors(types, r#"E("a")"#, true),
+            ["1:3 Expected Regex but found String"]
+        );
+        assert_eq!(errors(types, "F()", true), ["1:1 Type Regex has no default value"]);
     }
 
     #[test]

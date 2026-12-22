@@ -9,6 +9,7 @@
 use crate::ast::{Argument, Member, TaggedBody, Value, ValueKind};
 use crate::diagnostics::Pos;
 use crate::parser::parse_values;
+use crate::regex;
 use crate::temporal;
 use crate::values_text::render;
 use std::fmt;
@@ -201,6 +202,7 @@ pub fn found(value: &Value) -> String {
         ValueKind::TimeOfDay { .. } => "TimeOfDay".to_string(),
         ValueKind::DateTime { .. } => "DateTime".to_string(),
         ValueKind::OffsetDateTime { .. } => "OffsetDateTime".to_string(),
+        ValueKind::Regex(_) => "Regex".to_string(),
         ValueKind::Array(_) => "an array".to_string(),
         ValueKind::Record(_) => "a record".to_string(),
         ValueKind::Tagged { name, .. } => name.clone(),
@@ -444,6 +446,11 @@ pub fn offset_date_time(value: temporal::OffsetDateTime) -> Value {
         text: value.to_string(),
         value,
     })
+}
+
+/// A literal of `Regex`.
+pub fn regex(value: regex::Regex) -> Value {
+    built(ValueKind::Regex(value))
 }
 
 /// An array.

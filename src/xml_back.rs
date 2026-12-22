@@ -14,7 +14,7 @@ use std::collections::HashSet;
 
 /// The elements that are values, for the messages.
 const KINDS: &str =
-    "nat, int, float, string, date, time, date-time, offset-date-time, array, record, const or constructor";
+    "nat, int, float, string, date, time, date-time, offset-date-time, regex, array, record, const or constructor";
 
 /// Reads the values of a document, whose root must be `values`. `file` is the name that diagnostics give. The values
 /// are read one at a time as `each` is called with them, so that the first problem is found when its value is
@@ -125,17 +125,18 @@ impl Reader<'_> {
                 self.no_content(element)?;
                 ValueKind::Str(text.to_string())
             }
-            "date" | "time-of-day" | "date-time" | "offset-date-time" => {
+            "date" | "time-of-day" | "date-time" | "offset-date-time" | "regex" => {
                 let (text, text_pos) = self.attribute(element, "value")?;
                 self.no_content(element)?;
                 let type_name = match element.name.as_str() {
                     "date" => "Date",
                     "time-of-day" => "TimeOfDay",
                     "date-time" => "DateTime",
-                    _ => "OffsetDateTime",
+                    "offset-date-time" => "OffsetDateTime",
+                    _ => "Regex",
                 };
                 ValueKind::literal(type_name, text.to_string())
-                    .expect("the name is of a date or time type")
+                    .expect("the name is of a type whose literals are strings")
                     .map_err(|e| self.fail(text_pos, e.to_string()))?
             }
             "const" => {
@@ -325,6 +326,7 @@ fn is_value_element(name: &str) -> bool {
             | "time-of-day"
             | "date-time"
             | "offset-date-time"
+            | "regex"
             | "array"
             | "record"
             | "const"
@@ -350,6 +352,16 @@ mod tests {
         let document = write_document(std::slice::from_ref(&element), true);
         assert_eq!(read(&document).unwrap(), render(&value, true));
         assert!(fails(r#"<date value="2026-02-30"/>"#).contains("Invalid Date"));
+    }
+
+    #[test]
+    fn regex_literals_come_back_as_they_were_written() {
+        let source = r##"[Regex@r"\p{L}+", Regex@r#"a"b"#, Regex@"x\ny", Regex@r""]"##;
+        let value = crate::parser::parse_values(source).unwrap().remove(0);
+        let element = encode_xml("t", &value).unwrap();
+        let document = write_document(std::slice::from_ref(&element), true);
+        assert_eq!(read(&document).unwrap(), render(&value, true));
+        assert!(fails(r#"<regex value="\d"/>"#).contains("Invalid Regex"));
     }
 
     fn values_in(body: &str) -> String {

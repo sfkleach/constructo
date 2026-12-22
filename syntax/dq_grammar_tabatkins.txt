@@ -62,14 +62,28 @@ Diagram(
         Optional(
             Sequence(
                 Choice(0,
-                    Terminal('=='),
-                    Terminal('!='),
-                    Terminal('<'),
-                    Terminal('<='),
-                    Terminal('>'),
-                    Terminal('>=')
+                    Sequence(
+                        Choice(0,
+                            Terminal('=='),
+                            Terminal('!='),
+                            Terminal('<'),
+                            Terminal('<='),
+                            Terminal('>'),
+                            Terminal('>=')
+                        ),
+                        NonTerminal('Sum')
+                    ),
+                    Sequence(
+                        Terminal('=~'),
+                        Choice(0,
+                            Terminal('full'),
+                            Terminal('substring'),
+                            Terminal('prefix'),
+                            Terminal('suffix')
+                        ),
+                        NonTerminal('Sum')
+                    )
                 ),
-                NonTerminal('Sum'),
                 Comment('comparisons do not chain')
             )
         )
@@ -225,7 +239,26 @@ Diagram(
             )
         ),
         NonTerminal('String'),
-        NonTerminal('Temporal')
+        NonTerminal('Temporal'),
+        NonTerminal('Regex')
+    )
+)
+
+// Regex
+Diagram(
+    Comment('Regex'),
+    Choice(0,
+        Sequence(
+            Terminal('Regex'),
+            Terminal('@'),
+            NonTerminal('String'),
+            Comment('no space anywhere')
+        ),
+        Sequence(
+            Terminal('⫽'),
+            ZeroOrMore(NonTerminal('any-char-except-control-and-⫽')),
+            Terminal('⫽')
+        )
     )
 )
 

@@ -12,6 +12,7 @@ use super::parser::QUERY_NAME;
 use super::syntax::*;
 use super::temporal;
 use super::types::{known, Types};
+use crate::ast::ValueKind;
 use crate::ast::VariantBody;
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::typecheck::TemporalType;
@@ -47,6 +48,7 @@ fn ty_text(ty: &Ty) -> String {
         Ty::Float => "Float".to_string(),
         Ty::Str => "String".to_string(),
         Ty::Temporal(temporal) => temporal.name().to_string(),
+        Ty::Regex => "Regex".to_string(),
         Ty::Array(element) => format!("[{}]", ty_text(element)),
         Ty::Record(_) => "a record".to_string(),
         Ty::Enum(name, _) => shown(name).to_string(),
@@ -124,7 +126,7 @@ impl Checker<'_> {
                 let first = found[0].clone();
                 Ok(found.iter().all(|t| same(t, &first)).then_some(first))
             }
-            Ty::Nat | Ty::Int | Ty::Float | Ty::Str | Ty::Temporal(_) | Ty::Array(_) => {
+            Ty::Nat | Ty::Int | Ty::Float | Ty::Str | Ty::Temporal(_) | Ty::Regex | Ty::Array(_) => {
                 fail(pos, format!("A value of {} has no field {}", ty_text(ty), name))
             }
             _ => Ok(None),
@@ -188,7 +190,7 @@ impl Checker<'_> {
             ExprKind::Const(name) => val(self.types.constant(name).and_then(|(_, ty)| ty.clone())),
             ExprKind::Lit(lit) => val(Some(match lit {
                 Lit::Str(_) => Ty::Str,
-                Lit::Temporal(kind) => Ty::Temporal(TemporalType::of(kind).expect("the literal is a date or time")),
+                Lit::Fenced(kind) => fenced_type(kind),
                 // A number literal adapts to the kind it meets, so it fixes no type here.
                 _ => return val(None),
             })),
@@ -286,6 +288,15 @@ impl Checker<'_> {
                             }
                         }
                     }
+                }
+                val(None)
+            }
+            ExprKind::Binary(BinOp::Regex(_), a, b) => {
+                if let Some(ty) = self.value(a)?.filter(|ty| known(ty) && !matches!(ty, Ty::Str)) {
+                    return fail(a.pos, super::check::needs_string(&with_article(&ty_text(&ty))));
+                }
+                if let Some(ty) = self.value(b)?.filter(|ty| known(ty) && !matches!(ty, Ty::Regex)) {
+                    return fail(b.pos, super::check::needs_regex(&with_article(&ty_text(&ty))));
                 }
                 val(None)
             }
@@ -633,7 +644,8 @@ impl Checker<'_> {
             (ExprKind::Lit(Lit::Int(_)), _) => matches!(at, Ty::Int | Ty::Float),
             (ExprKind::Lit(Lit::Float(_)), _) => matches!(at, Ty::Float),
             (ExprKind::Lit(Lit::Str(_)), _) => matches!(at, Ty::Str),
-            (ExprKind::Lit(Lit::Temporal(kind)), _) => {
+            (ExprKind::Lit(Lit::Fenced(ValueKind::Regex(_))), _) => matches!(at, Ty::Regex),
+            (ExprKind::Lit(Lit::Fenced(kind)), _) => {
                 matches!(at, Ty::Temporal(temporal) if TemporalType::of(kind) == Some(*temporal))
             }
             (ExprKind::Array(items), Ty::Array(element)) => items.iter().all(|item| self.fits(item, element)),
@@ -706,8 +718,8 @@ impl Checker<'_> {
     /// matched against.
     fn pattern(&mut self, pattern: &Pattern, ty: Option<&Ty>) -> R<()> {
         match &pattern.kind {
-            PatternKind::Lit(Lit::Temporal(kind)) => {
-                let found = Ty::Temporal(TemporalType::of(kind).expect("the literal is a date or time"));
+            PatternKind::Lit(Lit::Fenced(kind)) => {
+                let found = fenced_type(kind);
                 match ty {
                     Some(ty) if known(ty) && !same(ty, &found) => fail(
                         pattern.pos,
@@ -893,6 +905,25 @@ fn covers(pattern: &Pattern, covered: &mut Vec<String>) -> bool {
     }
 }
 
+/// The name of a type with the article that it takes in a message, as `an Int`.
+fn with_article(name: &str) -> String {
+    let article = if name.starts_with(['A', 'E', 'I', 'O']) {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{} {}", article, name)
+}
+
+/// The type of a literal that is a string after the name of its type.
+fn fenced_type(kind: &ValueKind) -> Ty {
+    match TemporalType::of(kind) {
+        Some(temporal) => Ty::Temporal(temporal),
+        // The other such literal is a regex.
+        None => Ty::Regex,
+    }
+}
+
 /// Refuses a comparison, by `symbol`, of a date or time with a value that the types show to be of another type, or
 /// with a number. A number whose kind is left open, such as a literal, has no type here, but no number is ever
 /// compared with a date or time, whatever its kind.
@@ -900,7 +931,7 @@ fn comparable(symbol: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Optio
     let (a, left) = a;
     let (b, right) = b;
     for (ty, other) in [(left, b), (right, a)] {
-        if let Some(ty @ Ty::Temporal(_)) = ty {
+        if let Some(ty @ (Ty::Temporal(_) | Ty::Regex)) = ty {
             if certainly_number(other) {
                 return fail(
                     pos,
@@ -914,8 +945,9 @@ fn comparable(symbol: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Optio
         }
     }
     if let (Some(left), Some(right)) = (left, right) {
-        let temporal = matches!(left, Ty::Temporal(_)) || matches!(right, Ty::Temporal(_));
-        if temporal && known(left) && known(right) && !same(left, right) {
+        // A date, a time and a regex each have nothing in common with any other type.
+        let apart = |ty: &Ty| matches!(ty, Ty::Temporal(_) | Ty::Regex);
+        if (apart(left) || apart(right)) && known(left) && known(right) && !same(left, right) {
             return fail(
                 pos,
                 format!(
@@ -1039,6 +1071,7 @@ pub(super) fn join(a: &Ty, b: &Ty) -> Option<Ty> {
         }
         (Ty::Str, Ty::Str) => Some(Ty::Str),
         (Ty::Temporal(x), Ty::Temporal(y)) if x == y => Some(Ty::Temporal(*x)),
+        (Ty::Regex, Ty::Regex) => Some(Ty::Regex),
         (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(std::rc::Rc::new(join(x, y)?))),
         (Ty::Record(xs), Ty::Record(ys)) if xs.len() == ys.len() => {
             // The fields are paired by name and not by position, as `compatible` pairs them, and the join keeps the

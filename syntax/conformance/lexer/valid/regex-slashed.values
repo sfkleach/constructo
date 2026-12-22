@@ -1,0 +1,2 @@
+// The short form of a Regex has no escapes, so a quote, a ";" or a "//" in it is a part of the pattern.
+[⫽a\.b⫽, ⫽"x"; // y⫽, ⫽⫽];

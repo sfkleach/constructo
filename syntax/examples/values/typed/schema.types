@@ -20,3 +20,5 @@ enum Attempt = Attempt(String, retries: Nat?, backup: Attempt?, tags: [String]?)
 enum JoinList<T> = Items[T], Join[JoinList<T>];
 enum Names = Names[String];
 enum Holder = Holder(list: JoinList<Nat>);
+enum Patterns = Patterns(Regex, [Regex], maybe: Regex?);
+const digits = Regex@r"[0-9]+";

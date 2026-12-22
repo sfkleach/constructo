@@ -1,0 +1,2 @@
+Patterns(Regex@r"\p{Lu}\p{Ll}*", [], None);
+Patterns(Regex@r"a\.b", [Regex@r#"say "hi""#, Regex@"one\ntwo", digits], maybe: Some(digits));

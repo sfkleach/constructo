@@ -9,10 +9,14 @@
 pub mod ast;
 pub mod codec;
 pub mod diagnostics;
+// For `constructo` and the runtime itself, and not a part of the API that generated code relies on.
+#[doc(hidden)]
+pub mod iregexp;
 pub mod lexer;
 pub mod limits;
 pub mod literal;
 pub mod parser;
 mod reader;
+pub mod regex;
 pub mod temporal;
 pub mod values_text;

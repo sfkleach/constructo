@@ -62,7 +62,8 @@ fn write_names(ctx: &ReadContext, value: &mut Value) {
         | ValueKind::Date { .. }
         | ValueKind::TimeOfDay { .. }
         | ValueKind::DateTime { .. }
-        | ValueKind::OffsetDateTime { .. } => {}
+        | ValueKind::OffsetDateTime { .. }
+        | ValueKind::Regex(_) => {}
     }
 }
 
@@ -114,6 +115,7 @@ impl Reader<'_, '_, '_> {
             Ty::Float => "Float".to_string(),
             Ty::Str => "String".to_string(),
             Ty::Temporal(temporal) => temporal.name().to_string(),
+            Ty::Regex => "Regex".to_string(),
             Ty::Array(element) => format!("[{}]", self.show_to(element, depth - 1)),
             Ty::Record(fields) => {
                 let fields: Vec<String> = fields
@@ -165,6 +167,12 @@ impl Reader<'_, '_, '_> {
             Ty::Temporal(temporal) => match &node.kind {
                 Kind::Str(text) => ValueKind::literal(temporal.name(), text.clone())
                     .expect("the name is of a date or time type")
+                    .map_err(|e| self.fail(pos, e.to_string()))?,
+                _ => return Err(self.expected(node, "a string", ty)),
+            },
+            Ty::Regex => match &node.kind {
+                Kind::Str(text) => ValueKind::literal("Regex", text.clone())
+                    .expect("the name is of a type whose literals are strings")
                     .map_err(|e| self.fail(pos, e.to_string()))?,
                 _ => return Err(self.expected(node, "a string", ty)),
             },
@@ -425,6 +433,7 @@ mod tests {
                 "\"2026-12-05t10:00z\"",
                 "OffsetDateTime@\"2026-12-05t10:00z\"",
             ),
+            ("Regex", "\"\\\\p{L}+\"", "Regex@r\"\\p{L}+\""),
             ("Option<Date>", "null", "None"),
         ] {
             assert_eq!(read("", ty, json).unwrap(), format!("{expected};\n"), "{ty}");

@@ -822,6 +822,39 @@ impl self::DefaultValue<::constructo_runtime::temporal::OffsetDateTime> for self
     }
 }
 
+impl self::ReadValue<::constructo_runtime::regex::Regex> for self::Codec {
+    fn read_value(
+        &self,
+        value: &::constructo_runtime::ast::Value,
+        depth: u32,
+    ) -> ::std::result::Result<::constructo_runtime::regex::Regex, ::constructo_runtime::codec::Error> {
+        self.read_with(value, depth, |value, _| value.as_regex())
+    }
+}
+
+impl self::WriteValue<::constructo_runtime::regex::Regex> for self::Codec {
+    fn write_value(
+        &self,
+        value: &::constructo_runtime::regex::Regex,
+        depth: u32,
+    ) -> ::std::result::Result<::constructo_runtime::ast::Value, ::constructo_runtime::codec::Error> {
+        self.enter_write(depth)?;
+        // A clone shares what has been compiled.
+        ::std::result::Result::Ok(::constructo_runtime::codec::regex(::std::clone::Clone::clone(value)))
+    }
+}
+
+// No value of the type is a better default than any other. The impl is there because the codec asks for it of every
+// type, such as the `T` of an `Option<T>`.
+impl self::DefaultValue<::constructo_runtime::regex::Regex> for self::Codec {
+    fn default_value(
+        &self,
+        _budget: &mut usize,
+    ) -> ::std::result::Result<::constructo_runtime::regex::Regex, ::constructo_runtime::codec::NoDefault> {
+        ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("Regex")))
+    }
+}
+
 impl<T> self::ReadValue<::std::vec::Vec<T>> for self::Codec
 where
     self::Codec: self::ReadValue<T>,

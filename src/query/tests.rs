@@ -1,6 +1,7 @@
 //! The examples of the query task, which drive the implementation. Each runs a query over the values of a text and
 //! compares what is written, one compact value to a line, or the error.
 
+use super::syntax::ADVERBS;
 use super::*;
 use crate::values_text::render;
 
@@ -1852,4 +1853,86 @@ fn the_children_of_a_node_are_made_together_before_the_first_is_yielded() {
     assert!(e.contains("This record has no field x"), "{}", e);
     let flat = "#values.flat_map(|n| [{ x: 1 }, {}].iter().map(|c| c.x)).take(1).count()";
     assert_eq!(ok("0;", flat), "1;");
+}
+
+#[test]
+fn a_regex_is_compared_by_its_pattern_and_has_no_order() {
+    assert_eq!(ok("", r#"Regex@"a" == Regex@r"a""#), "true;");
+    assert_eq!(ok("", r#"Regex@"a" in [Regex@"b", Regex@"a"]"#), "true;");
+    assert_eq!(ok("", r#"Regex@r"\p{L}""#), "Regex@r\"\\p{L}\";");
+    assert!(err("", r#"Regex@"a" == "a""#).contains("a Regex"));
+    assert!(err("", r#"Regex@"a" < Regex@"b""#).contains("this is a Regex"));
+    assert!(err("", r#"Regex@"(""#).contains("Invalid Regex"));
+}
+
+#[test]
+fn a_regex_may_be_written_between_slashed_quotes() {
+    assert_eq!(ok("", r#"⫽a//b⫽ == Regex@"a//b""#), "true;");
+    assert_eq!(ok("", "⫽a⫽ // A comment."), "Regex@r\"a\";");
+    assert!(err("", "⫽a").contains("Unterminated Regex"));
+    assert!(err("", r"1 == ⫽ab\d⫽").contains("col 9"));
+}
+
+#[test]
+fn each_word_after_the_match_operator_says_how_much_has_to_match() {
+    // Which of the words, in the order full, substring, prefix and suffix, find "ab" in each string.
+    for (text, found) in [
+        ("ab", [true, true, true, true]),
+        ("abx", [false, true, true, false]),
+        ("xab", [false, true, false, true]),
+        ("xabx", [false, true, false, false]),
+    ] {
+        for ((word, _), expected) in ADVERBS.iter().zip(found) {
+            let query = format!(r#""{text}" =~ {word} ⫽ab⫽"#);
+            assert_eq!(ok("", &query), format!("{expected};"), "{query}");
+        }
+    }
+}
+
+#[test]
+fn the_right_side_of_a_match_is_any_regex() {
+    let types = "enum E = E(text: String, full: Regex); const digits = ⫽[0-9]+⫽;";
+    let input = r#"E("12", ⫽1.⫽);"#;
+    let run = |query: &str| typed(types, input, query, Some("E"));
+    // A const, and a field with the name of one of the words, which is not reserved.
+    assert_eq!(run("#values.map(|e| e.text =~ full digits)").unwrap(), "true;");
+    assert_eq!(
+        run("#values.map(|e| match e with E(t, full) => t =~ full full endmatch)").unwrap(),
+        "true;"
+    );
+    assert_eq!(run("#values.map(|e| e.text =~ full e.full)").unwrap(), "true;");
+    assert_eq!(ok("", r#"matches!("a" =~ full ⫽a⫽, true)"#), "true;");
+}
+
+#[test]
+fn a_match_without_one_of_the_words_or_between_the_wrong_types_is_an_error() {
+    let needs_word = "=~ needs full, substring, prefix or suffix after it";
+    for query in [r#""a" =~ ⫽a⫽"#, r#""a" =~ whole ⫽a⫽"#, r#""a" =~"#] {
+        assert!(err("", query).contains(needs_word), "{query}");
+    }
+    assert!(err("", r#""a" =~ full "a""#).contains("=~ needs a Regex on its right, and was given a String"));
+    assert!(err("", "1 =~ full ⫽a⫽").contains("=~ needs a String on its left, and was given a Nat"));
+    assert!(err("", r#""a" =~ full ⫽a⫽ == true"#).contains("cannot be chained"));
+    // The data decides these.
+    assert!(err("1;", "#values.map(|n| n =~ full ⫽a⫽)").contains("on its left"));
+    assert!(err("1;", r#"#values.map(|n| "a" =~ full n)"#).contains("on its right"));
+}
+
+#[test]
+fn the_types_of_a_match_are_checked_before_any_value() {
+    let types = "enum E = E(text: String, n: Nat, maybe: String?);";
+    for (query, expected) in [
+        ("#values.map(|e| e.n =~ full ⫽a⫽)", "on its left, and was given a Nat"),
+        (
+            "#values.map(|e| e.maybe =~ full ⫽a⫽)",
+            "on its left, and was given an Option",
+        ),
+        (
+            "#values.map(|e| e.text =~ full e.text)",
+            "on its right, and was given a String",
+        ),
+    ] {
+        let error = typed(types, "", query, Some("E")).expect_err(query);
+        assert!(error.contains(expected), "{query}: {error}");
+    }
 }

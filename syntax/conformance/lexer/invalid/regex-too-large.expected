@@ -1,0 +1,1 @@
+ERROR: Invalid Regex: The pattern is too large: compiled, it is over 10 MiB (regex-too-large.values, line 2, col 1)

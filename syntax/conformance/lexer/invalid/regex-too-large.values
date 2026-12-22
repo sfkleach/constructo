@@ -1,0 +1,2 @@
+// Compiled, this pattern would be too large.
+Regex@r"(a{1000}){1000}";

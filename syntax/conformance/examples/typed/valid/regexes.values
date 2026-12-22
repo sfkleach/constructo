@@ -1,0 +1,3 @@
+// A Regex is an I-Regexp, which is checked when it is read.
+Patterns(Regex@r"\p{Lu}\p{Ll}*", [], None);
+Patterns(Regex@"a\\.b", [Regex@r#"say "hi""#, Regex@"one\ntwo", digits], maybe: Some(digits));

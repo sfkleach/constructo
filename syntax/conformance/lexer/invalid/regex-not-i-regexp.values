@@ -1,0 +1,2 @@
+// A Regex is checked when it is read, and is an I-Regexp.
+Regex@r"ab\d";

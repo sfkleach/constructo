@@ -1,0 +1,3 @@
+// Nothing closes the Regex on its line.
+[⫽abc,
+1⫽];

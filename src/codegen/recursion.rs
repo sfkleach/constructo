@@ -199,6 +199,7 @@ impl Held {
             TypeRef::Record(at, args) => through(args, self.records.get(*at)),
             TypeRef::Array(_)
             | TypeRef::Temporal(_)
+            | TypeRef::Regex
             | TypeRef::Nat
             | TypeRef::Int
             | TypeRef::Float
@@ -228,6 +229,7 @@ impl Held {
             TypeRef::Array(_)
             | TypeRef::Param(_)
             | TypeRef::Temporal(_)
+            | TypeRef::Regex
             | TypeRef::Nat
             | TypeRef::Int
             | TypeRef::Float

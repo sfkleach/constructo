@@ -42,9 +42,10 @@ pub struct Reader<R> {
     done: bool,
 }
 
-/// Where the reader is in the text of a value as it looks for the `;` that ends it. Each byte that matters is ASCII,
-/// and in UTF-8 a byte below 0x80 is always a whole character, so the bytes can be looked at one at a time, and a
-/// character that is split between two reads of the stream needs no special care.
+/// Where the reader is in the text of a value as it looks for the `;` that ends it. The bytes are looked at one at a
+/// time, so that a character that is split between two reads of the stream needs no special care. Most that matter are
+/// ASCII, and in UTF-8 a byte below 0x80 is always a whole character. The exception is `⫽`, around the short form of a
+/// `Regex`, which is the bytes `0xE2 0xAB 0xBD`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Normal,
@@ -70,6 +71,18 @@ enum State {
     /// After the byte `0xC2` in a raw string that is closed by this many `#`s. It starts a two-byte character, which is
     /// a control character if the next byte is from `0x80` to `0x9F`.
     RawLead(u32),
+    /// After the first byte of what may be the `⫽` that opens a `Regex`.
+    Open,
+    /// After the first two bytes of it.
+    OpenSecond,
+    /// In a `Regex` between two `⫽`, which has no escapes.
+    Slashed,
+    /// After the byte `0xC2` in it, as `RawLead`.
+    SlashedLead,
+    /// After the first byte of what may be the `⫽` that closes it.
+    Close,
+    /// After the first two bytes of it.
+    CloseSecond,
 }
 
 impl State {
@@ -100,6 +113,7 @@ impl State {
             (State::Normal | State::Slash | State::Word | State::R | State::RawHashes(_), _) => match byte {
                 b';' => return None,
                 b'"' => State::String,
+                0xE2 => State::Open,
                 b'/' if self == State::Slash => State::Comment,
                 b'/' => State::Slash,
                 b if matches!(self, State::Word | State::R) && (b.is_ascii_alphanumeric() || b == b'_') => State::Word,
@@ -107,6 +121,22 @@ impl State {
                 b if b.is_ascii_alphanumeric() || b == b'_' => State::Word,
                 _ => State::Normal,
             },
+            (State::Open, 0xAB) => State::OpenSecond,
+            (State::OpenSecond, 0xBD) => State::Slashed,
+            // It was some other character, whose bytes after the first are neither a quote nor a `;`.
+            (State::Open | State::OpenSecond, _) => return State::Normal.next(byte),
+            // As a raw string does, a `Regex` that is not closed ends at a newline or a control character.
+            (State::Slashed | State::SlashedLead | State::Close | State::CloseSecond, 0x00..=0x1F | 0x7F) => {
+                State::Normal
+            }
+            (State::Slashed, 0xC2) => State::SlashedLead,
+            (State::SlashedLead, 0x80..=0x9F) => State::Normal,
+            (State::SlashedLead, _) => State::Slashed,
+            (State::Slashed, 0xE2) => State::Close,
+            (State::Slashed, _) => State::Slashed,
+            (State::Close, 0xAB) => State::CloseSecond,
+            (State::CloseSecond, 0xBD) => State::Normal,
+            (State::Close | State::CloseSecond, _) => return State::Slashed.next(byte),
             (State::Comment, b'\n') => State::Normal,
             (State::Comment, _) => State::Comment,
             // A string cannot span lines: the lexer ends it at a newline with an error, even after a `\`, and goes on
@@ -295,6 +325,20 @@ mod tests {
         "r#\"\t\\\"x\";2;",
         r#"Date@"2026-12-03"; TimeOfDay@"14:30"; [OffsetDateTime@"2026-12-03T14:30Z"]"#,
         r#"TimeOfDay@"09:00"; Date@"2026-02-30"; 1"#,
+        // In a `Regex` between `⫽`, a `;`, a quote or a `//` starts and ends nothing, and `⫽` in a string or a comment
+        // does not start one.
+        "⫽a;b//\"c⫽; [⫽;⫽, ⫽⫽]; 3",
+        "\"⫽\"; 1; // ⫽\n2; r\"⫽\"; 3;",
+        "x/⫽;⫽;y",
+        "r⫽;⫽;",
+        // Characters that share the first one or two bytes of `⫽`, outside one and inside it.
+        "—; ⫼; 1; ⫽—;⫼⫽; 2;",
+        // One that is not closed ends at a newline or a control character, as the lexer ends it.
+        "⫽open;\n2;",
+        "⫽a\t;2;",
+        "⫽a\u{85};2;",
+        "⫽a\u{a0};⫽;2;",
+        "⫽(;⫽; 4;",
         "",
         "  // Only a comment.",
         "// Only a comment.\n",

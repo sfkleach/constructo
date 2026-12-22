@@ -107,6 +107,7 @@ impl fmt::Display for FullName {
 pub enum TypeRef {
     /// One of the date and time types.
     Temporal(TemporalType),
+    Regex,
     Nat,
     Int,
     Float,
@@ -485,6 +486,7 @@ impl Builder {
                 "TimeOfDay" => TypeRef::Temporal(TemporalType::TimeOfDay),
                 "DateTime" => TypeRef::Temporal(TemporalType::DateTime),
                 "OffsetDateTime" => TypeRef::Temporal(TemporalType::OffsetDateTime),
+                "Regex" => TypeRef::Regex,
                 _ => TypeRef::Enum(
                     FullName::from_canonical(name),
                     args.iter().map(|arg| self.declared(arg, params, project, at)).collect(),
@@ -512,6 +514,7 @@ impl Builder {
             Ty::Float => TypeRef::Float,
             Ty::Str => TypeRef::String,
             Ty::Temporal(temporal) => TypeRef::Temporal(*temporal),
+            Ty::Regex => TypeRef::Regex,
             Ty::Array(element) => TypeRef::Array(Box::new(self.inferred(element, project, at))),
             Ty::Enum(name, args) => TypeRef::Enum(
                 FullName::from_canonical(name),
@@ -614,7 +617,7 @@ fn params_of(ty: &TypeRef, order: &mut Vec<String>) {
         }
         TypeRef::Array(element) => params_of(element, order),
         TypeRef::Enum(_, args) | TypeRef::Record(_, args) => args.iter().for_each(|arg| params_of(arg, order)),
-        TypeRef::Temporal(_) | TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => {}
+        TypeRef::Temporal(_) | TypeRef::Regex | TypeRef::Nat | TypeRef::Int | TypeRef::Float | TypeRef::String => {}
     }
 }
 
@@ -645,7 +648,8 @@ fn write_in_full(value: &mut Value) {
         | ValueKind::Date { .. }
         | ValueKind::TimeOfDay { .. }
         | ValueKind::DateTime { .. }
-        | ValueKind::OffsetDateTime { .. } => {}
+        | ValueKind::OffsetDateTime { .. }
+        | ValueKind::Regex(_) => {}
         ValueKind::Array(items) => items.iter_mut().for_each(write_in_full),
         ValueKind::Record(members) => members.iter_mut().for_each(|m| write_in_full(&mut m.value)),
         ValueKind::Tagged { name, body } => {

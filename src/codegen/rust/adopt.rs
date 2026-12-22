@@ -28,7 +28,7 @@ pub struct Adoptions {
 
 /// The basic types, which are the types of the literals, with the Rust type that the codec holds each in, and so has
 /// the impls of, when it is not adopted.
-pub const BASIC_TYPES: [(&str, &str); 8] = [
+pub const BASIC_TYPES: [(&str, &str); 9] = [
     ("Nat", "::std::primitive::u64"),
     ("Int", "::std::primitive::i64"),
     ("Float", "::std::primitive::f64"),
@@ -37,6 +37,7 @@ pub const BASIC_TYPES: [(&str, &str); 8] = [
     ("TimeOfDay", "::constructo_runtime::temporal::TimeOfDay"),
     ("DateTime", "::constructo_runtime::temporal::DateTime"),
     ("OffsetDateTime", "::constructo_runtime::temporal::OffsetDateTime"),
+    ("Regex", "::constructo_runtime::regex::Regex"),
 ];
 
 /// The other Rust types that the codec has the impls of, whatever is adopted, with what each holds. The generic ones
@@ -692,7 +693,7 @@ to = "crate::y_to"
                 errors(TYPES, &table("basic", name, "crate::X")),
                 [format!(
                     "ERROR: {} is not a basic type, which is one of Nat, Int, Float, String, Date, TimeOfDay, \
-                     DateTime and OffsetDateTime (adopt.toml, line 1, col 1)",
+                     DateTime, OffsetDateTime and Regex (adopt.toml, line 1, col 1)",
                     name
                 )]
             );

@@ -571,7 +571,8 @@ impl<'a> Resolver<'a> {
             | ValueKind::Date { .. }
             | ValueKind::TimeOfDay { .. }
             | ValueKind::DateTime { .. }
-            | ValueKind::OffsetDateTime { .. } => {}
+            | ValueKind::OffsetDateTime { .. }
+            | ValueKind::Regex(_) => {}
             ValueKind::Array(items) => items.iter_mut().for_each(|item| self.value(context, item)),
             ValueKind::Record(members) => members.iter_mut().for_each(|m| self.value(context, &mut m.value)),
             ValueKind::Tagged { name, body } => {
