@@ -67,6 +67,9 @@ enum State {
         needed: u32,
         seen: u32,
     },
+    /// After the byte `0xC2` in a raw string that is closed by this many `#`s. It starts a two-byte character, which is
+    /// a control character if the next byte is from `0x80` to `0x9F`.
+    RawLead(u32),
 }
 
 impl State {
@@ -78,9 +81,13 @@ impl State {
             (State::R, b'"') => State::RawBody(0),
             (State::R, b'#') => State::RawHashes(1),
             // A raw string cannot span lines either, so the lexer ends it at a newline with an error. It does the same
-            // at a control character, and goes on from there as it would outside a string. The control characters of
-            // ASCII are all that are looked for: those of U+0080 to U+009F are two bytes, and are left in the string.
-            (State::RawBody(_) | State::RawClose { .. }, 0x00..=0x1F | 0x7F) => State::Normal,
+            // at a control character, and goes on from there as it would outside a string. The control characters are
+            // those of ASCII, and U+0080 to U+009F, which are the byte `0xC2` and then one from `0x80` to `0x9F`. The
+            // byte after the first of the two is part of the character, so it is never a quote.
+            (State::RawBody(_) | State::RawClose { .. } | State::RawLead(_), 0x00..=0x1F | 0x7F) => State::Normal,
+            (State::RawBody(n) | State::RawClose { needed: n, .. }, 0xC2) => State::RawLead(n),
+            (State::RawLead(_), 0x80..=0x9F) => State::Normal,
+            (State::RawLead(n), _) => State::RawBody(n),
             (State::RawBody(0), b'"') => State::Normal,
             (State::RawBody(needed), b'"') => State::RawClose { needed, seen: 0 },
             (State::RawBody(n), _) => State::RawBody(n),
@@ -367,6 +374,9 @@ mod tests {
             "r\"a\t;2;",
             "r#\"\t\\\"x\";2;",
             "r#\"a\u{1}\"b\";2;",
+            "r#\"\u{85}\\\"x\";2;",
+            "r\"a\u{80}b;2;",
+            "r#\"a\u{9f}\"b\";2;",
         ];
         for text in recovers {
             for capacity in [1, 3, 8192] {
