@@ -504,6 +504,20 @@ fn a_range_of_whole_numbers_iterates_only_through_iter() {
     assert_eq!(ok("0;", "(3..3).iter().count()"), "0;");
     assert_eq!(ok("0;", "(5..2).iter().count()"), "0;");
     assert_eq!(ok("3;", "#values.flat_map(|n| (0..n).iter())"), "0; 1; 2;");
+    // The ends of a range that is iterated are those of a `Nat` or an `Int`, which are 64 bits, and a range with
+    // the largest or the smallest of them is iterated. One that is wider is an error and not a crash.
+    assert_eq!(ok("0;", "(0..=18446744073709551615).iter().take(1)"), "0;");
+    assert_eq!(
+        ok("0;", "(-9223372036854775808..0).iter().take(1)"),
+        "-9223372036854775808;"
+    );
+    let e = err("0;", "(0..18446744073709551616).iter().take(1)");
+    assert!(
+        e.contains("must have ends that fit in 64 bits") && e.contains("18446744073709551616"),
+        "{}",
+        e
+    );
+    assert!(err("0;", "(0..170141183460469231731687303715884105728).iter().take(1)").contains("fit in 64 bits"));
     let e = err("0;", "(0.5..2.5).iter()");
     assert!(e.contains("A Float range cannot be iterated"), "{}", e);
     let e = err("0;", r#"("a".."c").iter()"#);

@@ -2087,9 +2087,20 @@ fn range_method(range: &Expr, name: &str, args: &[Expr], pos: Pos, env: &Env, va
                     "A Float range cannot be iterated; use in or contains to ask whether a value is inside it",
                 );
             }
-            // Nat and Int texts are whole numbers within 64 bits, so they fit.
-            let whole = |text: &str| text.parse::<i128>().expect("a Nat or an Int is a whole number");
-            let (from, to) = (whole(&from), whole(&to));
+            // The ends are expected to fit the native types that a Nat and an Int map to, a `u64` and an `i64`, so that
+            // the elements can be counted in an `i128`. An end that is outside both is an error, and not a panic.
+            let whole = |bound: &Item, text: &str| match text.parse::<i128>() {
+                Ok(n) if (i128::from(i64::MIN)..=i128::from(u64::MAX)).contains(&n) => Ok(n),
+                _ => at_item(
+                    bound,
+                    format!(
+                        "A range that is iterated must have ends that fit in 64 bits, as a Nat or an Int does, \
+                         and {} does not",
+                        text
+                    ),
+                ),
+            };
+            let (from, to) = (whole(&low, &from)?, whole(&high, &to)?);
             let to = if *inclusive { to + 1 } else { to };
             let ty = if kind == NumKind::Int { Ty::Int } else { Ty::Nat };
             let src = query_src();
