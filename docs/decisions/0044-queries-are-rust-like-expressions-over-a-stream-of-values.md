@@ -65,6 +65,9 @@ of its own, so a Rust programmer is never misled by a familiar name with a new m
   numbers, as `iter()` does for an array. A range stands only where `in` or a method of a range takes it, which
   leaves room to make it a value when queries have a managed heap. This amends the operators that this decision took
   from Rust.
+- A string is matched against a regex with `=~`, which Rust does not have, followed by a word that says how much of
+  the string has to match: `full`, `substring`, `prefix` or `suffix`, as in `s =~ full ⫽[0-9]+⫽`. It has the
+  precedence of the comparisons. See [decision 68](0068-regex-is-a-basic-type-and-its-dialect-is-i-regexp.md).
 - A missing field or argument, or the wrong shape (`Quit has no body`), is an error at the value.
 - Constructor tests use Rust's `match` and `matches!`, with patterns written in Constructo's value syntax
   plus `..`, `_` and bindings.

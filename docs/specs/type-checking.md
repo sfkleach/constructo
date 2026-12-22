@@ -26,6 +26,7 @@ one to the next. So the type that a generic parameter takes in one value has no 
 | Time of day          | `TimeOfDay@"14:30:00"`                  | `TimeOfDay`                                     |
 | Local date-time      | `DateTime@"2026-12-03T14:30:00"`        | `DateTime`                                      |
 | Offset date-time     | `OffsetDateTime@"2026-12-03T14:30:00Z"` | `OffsetDateTime`                                |
+| Regex                | `Regex@r"[0-9]+"`, `⫽[0-9]+⫽`           | `Regex`                                         |
 | Array                | `[1, 2]`                                | `[T]` when every element fits `T`               |
 | Untagged record      | `{ x: 1, y: 2 }`                        | a record type with those fields                 |
 | Tagged value         | `Circle { radius: 1.0 }`                | the enum that declares the constructor `Circle` |
@@ -65,6 +66,21 @@ type: there is no widening between them, so a `Date` is not a `DateTime` at midn
 `OffsetDateTime`. The error is `Expected Date for argument d but found TimeOfDay`. Their text has been checked already,
 since a literal that is not a valid date or time is an error of the syntax. See
 [decision 63](../decisions/0063-there-are-four-date-and-time-types.md).
+
+### Regexes
+
+`Regex` is a basic type, whose values are patterns in I-Regexp,
+[RFC 9485](https://www.rfc-editor.org/rfc/rfc9485.txt), and only a `Regex` fits it: a `String` does not. A regex is
+written as `Regex@`, followed at once by a string, raw or not, or between two `⫽` (U+2AFD). The second form is raw, on
+one line, has no control characters and cannot hold a `⫽`. Both give the same value.
+
+The pattern is checked when it is read, so a mistake in it is an error of the syntax, as `Invalid Regex: This '(' is not
+closed`, whether or not the types are checked. So is a pattern that compiles to more than 10 MiB, which a large count
+on a repetition can do, as `((a{1000}){1000}){1000}`, and one with groups nested more than 50 deep.
+
+I-Regexp is smaller than the dialects of most tools. It has no anchors, back-references, look-around, flags, lazy
+repetitions or `\d`, `\w` and `\s`; `[0-9]` and `\p{Nd}` do the work of `\d`. `^` and `$` are ordinary characters.
+See [decision 68](../decisions/0068-regex-is-a-basic-type-and-its-dialect-is-i-regexp.md).
 
 ### Tagged values
 
@@ -111,6 +127,7 @@ alone:
 | `String`                             | `""`                                                                 |
 | `TimeOfDay`                          | `TimeOfDay@"00:00:00"`, midnight                                     |
 | `Date`, `DateTime`, `OffsetDateTime` | none, as below                                                       |
+| `Regex`                              | none                                                                 |
 | an array                             | `[]`                                                                 |
 | a record                             | the record of the defaults of its fields                             |
 | an enum                              | its first constructor, with the defaults of its fields or parameters |
@@ -122,7 +139,8 @@ A default that cannot be used is an error where the argument is omitted, and not
 never defaulted is not affected:
 
 - `Type T has no default value`, if the default contains the type itself, or is a `Date`, a `DateTime` or an
-  `OffsetDateTime`, which have none. A date that may be absent is written `Date?`, whose default is `None`. See
+  `OffsetDateTime` or a `Regex`, which have none. A date that may be absent is written `Date?`, whose default is
+  `None`. See
   [decision 66](../decisions/0066-the-defaults-of-the-date-and-time-types.md).
 - `The default value of T has more than N nodes, which is too large; give argument x or raise --default-limit`, if it is
   not recursive but is too big.
@@ -235,7 +253,7 @@ ERROR: Expected Nat but found String (bad.values, line 1, col 27)
 - The position is that of the innermost term that is wrong, which is a literal or a constructor. Only that term is
   reported, so one mistake does not cause a series of messages about the terms around it.
 - What is expected is a type as it is written, with `Option<Nat>` for `Nat?`, and `_` for a type that is still
-  unknown. What is found is `Nat`, `Int`, `Float`, `String`, `Date`, `TimeOfDay`, `DateTime`, `OffsetDateTime`,
+  unknown. What is found is `Nat`, `Int`, `Float`, `String`, `Date`, `TimeOfDay`, `DateTime`, `OffsetDateTime`, `Regex`,
   `an array`, `a record`, `NAME of type ENUM` for a constructor, or `const NAME of type TYPE` for a const.
 - An argument of a constructor that has named parameters says which: `Expected Nat for argument width but found String`.
   This is not said for an argument that ends in `?`, which has the same position as its `Some`.

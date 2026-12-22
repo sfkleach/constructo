@@ -53,6 +53,27 @@ text, check the fields, and compare the values, and their parts are accessors, a
 wants its values in the types of chrono, time or jiff adopts the basic type when it generates the code, with two
 functions of its own that meet the codec at a `literal::Literal`, which holds the whole of a value of a basic type.
 
+## Regexes
+
+The module `regex` has the type of a `Regex` value, whose pattern is I-Regexp,
+[RFC 9485](https://www.rfc-editor.org/rfc/rfc9485.txt). It is checked and compiled when it is made, and `is_match`
+asks whether all of a text matches, or a prefix, a suffix or a substring of it:
+
+```rust
+use constructo_runtime::regex::{Match, Regex};
+
+// In a function that returns a `Result`, as above.
+let digits = Regex::new("[0-9]+")?;
+assert!(digits.is_match(Match::Full, "2026"));
+assert!(!digits.is_match(Match::Full, "c. 2026"));
+assert!(digits.is_match(Match::Suffix, "c. 2026"));
+```
+
+## Dependencies
+
+The crate depends on [`regex`](https://crates.io/crates/regex), which matches the patterns, and on what that needs.
+The other modules use nothing outside the standard library.
+
 ## Reading a stream
 
 `codec::Reader` reads the values of a stream one at a time, and hands back each one as soon as its `;` has arrived, so

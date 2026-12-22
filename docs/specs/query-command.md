@@ -147,6 +147,14 @@ own. How a query is written is given by the
   or with `.contains(x)`, or with `.iter()` for the elements of a range of whole numbers, as in
   `(0..4).iter().map(|n| n * n)`. A range of `Float`s cannot be iterated. A string is not a set, since `in` is not
   a substring test: `s.contains(t)` on strings still is one, and `n in "abc"` is an error.
+- **Matching.** `s =~ full r` asks whether the string `s` matches the regex `r`. The word after `=~` says how much of
+  the string has to match: `full`, all of it; `substring`, some part; `prefix`, a part at its start; `suffix`, a part
+  at its end. There is no `=~` without one of them, and the words are not reserved anywhere else. The right side is
+  any expression that gives a `Regex`, such as a literal, a field or a const. A `String` there is an error, since it
+  has not been checked as a pattern. `=~` is a comparison, so it has their precedence and does not chain, and its
+  negation is `not(s =~ full r)`.
+- **Regexes** are written as in data, `Regex@"…"` or `⫽…⫽`, in expressions and in patterns. `==`, `!=` and `in`
+  compare them by the text of the pattern. They have no order, so `<` and ranges refuse them.
 - **Braces** are never blocks. It is always possible to write a query in which
   braces only denote records.
 

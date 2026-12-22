@@ -9,9 +9,18 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 - In `query`, a string has no `len()`, which counted its bytes though many who write it expect characters, and
   `s.len()` is now an error that names the replacements. Use `char_count()` for the code points of a string and
   `byte_len()` for the bytes of its UTF-8, which are new. Arrays keep `len()`.
+- `Regex` is the name of a basic type, so a schema that declares its own type, constructor or type parameter of that
+  name has to rename it.
+- In the API of `constructo-runtime`, `ValueKind` has the new variant `Regex`, `ValueKind::literal` gives a
+  `LiteralError` rather than a temporal error, and the token `Tok::Temporal` is now `Tok::Fenced`.
 
 ### Added
 
+- `Regex`, a basic type of patterns in I-Regexp (RFC 9485), written `Regex@"…"`, `Regex@r"…"` or `⫽…⫽`, in values,
+  types and queries. A pattern is checked when it is read. `constructo-runtime` now depends on the `regex` crate, its
+  first dependency, to match them.
+- In `query`, `=~` matches a string against a regex, and is always followed by how much has to match: `full`,
+  `substring`, `prefix` or `suffix`, as in `s =~ full ⫽[0-9]+⫽`.
 - Raw strings, `r"C:\dir"` and `r#"say "hi""#`, in values, types and queries. A backslash in one is only a backslash,
   and the `#`s let it hold a quote. They are also allowed after the `@` of a date or time, as `Date@r"2026-12-03"`. A
   raw string is only another spelling of the same string, so writing the values again uses escapes. The reader of
