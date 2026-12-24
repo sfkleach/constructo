@@ -149,6 +149,8 @@ never defaulted is not affected:
 - `Cannot work out the default value of argument x: its type is not known`, if the type is a type parameter that is
   still open.
 
+A default is also [validated](#where-clauses) where it is used, if a constructor in it has a `where`.
+
 The size of a default is the number of values in it, counted without building it. The limit is applied to each omitted
 argument, and `--default-limit=N` sets it, with 10,000 as the default. An enum whose first constructor contains the enum
 cannot be omitted, so write the base case first, as in `enum List<T> = Nil, Cons { head: T, tail: List<T> };`.
@@ -242,6 +244,73 @@ same types, whatever the order. A tagged record never has an untagged record typ
 value of an enum, so `const x: { a: Nat } = Foo { a: 1 };` and `const x: Foo = { a: 1 };` are both errors. `{}` is the
 record with no fields. There is no type of records with at least some fields.
 
+## Where clauses
+
+A constructor may be followed by `where` and an expression, which its values must satisfy:
+
+```
+enum Span = Span(lo: Nat, hi: Nat) where lo < hi;
+```
+
+The expression is one of [the query language](query-command.md#the-language) without `#values` and without an
+assignment. It ends where such an expression ends, so it may hold commas of its own, as the arms of a `match` do. A bare
+constructor, and one with an empty body, has nothing to constrain: `Constructor Point has no fields or parameters for a
+where to constrain`. There is no `where` for a whole enum, a record type or an array type. `where` is not reserved.
+
+### What a clause sees
+
+- The fields and the named parameters of its constructor, by their bare names. One hides a const of the same name.
+- `self`, the whole value, and in a tuple constructor `self.0`, `self.1` and so on. `self` is of this constructor and no
+  other of its enum, so `self.y` is an error if this constructor has no `y`.
+- The consts and constructors of the types, named as the file that writes the clause names them.
+
+It sees nothing outside the value that it constrains.
+
+### Checking the clause
+
+Each clause is checked when its types file is read, as a typed query is checked, and it must be a `Bool`. A part of it
+to which the types cannot give one type is accepted, and is judged as it is evaluated, but the whole must be known to be
+a `Bool`. Nothing is known of a type parameter, so a clause on `Range<T>` may use `==` on two values of `T` and not `<`.
+The error has the note `in the where of C`. These checks come after those of the consts, and are skipped by
+`--no-type-check`.
+
+### Validating values
+
+A value that has passed the type check is validated from the inside out: the clause of a constructor is evaluated once
+the values inside it have passed, so it can rely on them. Omitted arguments have their defaults, consts their values and
+numbers the types of their places. `--no-type-check` skips validation.
+
+A clause is split at the `and` and `&&` that are at its top, and the parts are evaluated in order. The first that is
+false is reported at the value, with its text, the values that it was given, and where it is:
+
+```text
+ERROR: Account fails its where clause: password.char_count() >= 12, with password.char_count() = 9 (quiz.values, line 12, col 5); the where is at account.types, line 6, col 9
+```
+
+A comparison shows its operands that are not written out, and `=~` its left one only. Any other part shows the fields
+that it names. A long value is cut short. An `or`, a `not(...)`, an `if` or a `match` is reported whole. An error while
+a part is evaluated, such as a division by zero, fails it: `C fails its where clause: PART, which cannot be evaluated:
+REASON`. One failure is reported for each top-level value.
+
+The values that a message shows are those of the data, so a clause such as `password =~ substring ⫽[0-9]⫽` shows a
+password that fails it.
+
+### Defaults and consts
+
+A default is validated where an argument is left out, and the message has the note `in the default of an argument that C
+leaves out`. A type that is never defaulted is not affected, so `Span(lo: Nat, hi: Nat) where lo < hi` is legal although
+`Span(0, 0)` fails it.
+
+Every const is validated when its types file is read, whether or not it is used, with the note `in the const x`. A const
+is validated after those that it needs, and one that needs itself is an error: `The const origin cannot be validated,
+since that needs its own value, through the where of P`.
+
+### Cost
+
+The time that a clause takes is not limited, so `(0..n).iter()` with `n` from the data can run for a very long time. A
+`walk_match` has the limit of one in a query, with the factor 2, which `--walk-factor` does not change. A clause has no
+limit of memory of its own, and while a nested value is validated a copy of each part that encloses it is held.
+
 ## Errors
 
 Every type error says what was expected and what was found:
@@ -271,4 +340,4 @@ verbose output even if its error was not one of those reported, and a values fil
 - [Resolving identifiers](resolving-identifiers.md), for the scope of names.
 - [The codegen command](codegen-command.md#numbers), for the range of a number in Rust, and the one change that a
   mapping may make, to the precision of a `Float`.
-- Decisions 9 to 11, 13 to 20, 22 and 45, in `docs/decisions/`.
+- Decisions 9 to 11, 13 to 20, 22, 45 and 69, in `docs/decisions/`.

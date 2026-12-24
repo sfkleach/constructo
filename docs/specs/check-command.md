@@ -64,8 +64,9 @@ The run is in stages. A stage that finds an error stops the later ones, as set o
    run. See [resolving identifiers](resolving-identifiers.md).
 4. **Validity.** The types files are checked together, as one namespace. Every error is reported. See
    [validity checks](validity-checks.md).
-5. **Type checking.** If there has been no error so far, and `--no-type-check` is not given, the consts are checked
-   and then the values. See [type checking](type-checking.md). Without this stage the values are only checked for being
+5. **Type checking.** If there has been no error so far, and `--no-type-check` is not given, the consts are checked,
+   then the [`where` clauses](type-checking.md#where-clauses), then the consts against those clauses, and then the
+   values. See [type checking](type-checking.md). Without this stage the values are only checked for being
    well-formed, which parsing has done. With it, the first type error ends the run, unless `--continue` is given, and
    then there is one error for each top-level value, and for each const.
 
@@ -136,11 +137,11 @@ The output is the same with and without `--verbose`, apart from these lines.
 
 ## Exit codes
 
-| Code | Meaning                                                                                       |
-|------|-----------------------------------------------------------------------------------------------|
-| 0    | There are no errors.                                                                          |
-| 1    | The inputs have errors: a syntax error, a validity error, a type error, or a file out of order. |
-| 2    | The invocation or the setup is wrong, so the inputs were not judged.                          |
+| Code | Meaning                                                                                                           |
+|------|-------------------------------------------------------------------------------------------------------------------|
+| 0    | There are no errors.                                                                                              |
+| 1    | The inputs have errors: a syntax error, a validity error, a type error, a failed `where`, or a file out of order. |
+| 2    | The invocation or the setup is wrong, so the inputs were not judged.                                              |
 
 Exit code 2 is for:
 

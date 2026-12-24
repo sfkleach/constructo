@@ -42,6 +42,8 @@ are found.
   [the project-file](project-file-format.md).
 - A validity error, such as a duplicate or an unknown type. See [validity checks](validity-checks.md).
 - A type error in a const or in a value. See [type checking](type-checking.md).
+- A [`where` clause](type-checking.md#where-clauses) that does not fit the types, and a const or a value that fails
+  one.
 - A project that does not match [the lock file](lock-file-format.md): a file whose digest differs, a project or file
   that is not in the lock or is only in the lock, or a project that comes from somewhere else now.
 - A project from a repository for which the lock has no entry, or no commit that matches, or whose commit is not in the
@@ -109,9 +111,9 @@ and the same errors have the same codes.
 
 - **Exit code 0:** the query ran to the end, whatever it wrote, and `--help`.
 - **Exit code 1:** a syntax error in an input, a types file among the values of an untyped query, the errors of `check`
-  for a typed query, and an error at a value as the query runs, such as a missing field, an index out of range, a
-  number of the wrong kind, a `Nat` below zero, or branches whose types depend on the values and have no common type.
-  The values before an error at a value have been written.
+  for a typed query, a failed `where` among them, and an error at a value as the query runs, such as a missing field,
+  an index out of range, a number of the wrong kind, a `Nat` below zero, or branches whose types depend on the values
+  and have no common type. The values before an error at a value have been written.
 - **Exit code 2:** a mistake in the query. Its syntax, a name that is not bound, a closure's parameter that may not
   match and branches with no common type, when the query fixes their types, are found before any input is read.
   Typed, an unknown constructor, a `--type` that is not a type, and what `--type` lets the types find, such as a field

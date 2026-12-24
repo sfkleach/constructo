@@ -194,8 +194,10 @@ values file. Only the values files give values. The prelude is loaded unless `--
 
 The types are checked as the check command checks them: syntax, names, and the validity checks. Then the values that are
 converted are type-checked, and any error is reported as the check command reports it, with exit code 1 and nothing on
-the standard output. The run stops at the first type error. The first value, the warning, `--to-array`, the layout and
-`--compact` are as for `json-exact`.
+the standard output. The run stops at the first type error. A value that fails a
+[`where` clause](type-checking.md#where-clauses) is such an error, and there is no option to skip the validation. The
+formats that need no types, `json-exact`, `jsonl-exact` and `xml`, validate nothing. The first value, the warning,
+`--to-array`, the layout and `--compact` are as for `json-exact`.
 
 ### The options
 
@@ -481,7 +483,9 @@ usage error, `There is no JSON to read`, exit code 2.
 
 ### The reading
 
-The shapes are those of `--to=json-typed` in reverse, which the type and the JSON decide together.
+The shapes are those of `--to=json-typed` in reverse, which the type and the JSON decide together. Each value that is
+read is type-checked and [validated](type-checking.md#where-clauses) before it is written, and a failure is at the place
+in the JSON.
 
 - A string is a bare constructor, or a `String` where the type is one. `{"Circle": {"r": 1.5}}` is a constructor with a
   record. An array is a tuple of the parameters, a tuple with one parameter is its one value, and `{"Ping": []}` is
@@ -610,7 +614,7 @@ used by the typed formats for a project from a repository, and otherwise neither
 |      | a document format there is no value to convert. With `--from`, JSON or XML that is not valid, |
 |      | or is not what the format or the type says. For the exact formats and `xml` an input that is a      |
 |      | types file. For the typed formats an error in the types or in `--type`, a type error,         |
-|      | `Some(None)`, or a project that does not match its lock.                                      |
+|      | a failed `where`, `Some(None)`, or a project that does not match its lock.                    |
 | 2    | An option is not understood, `--to` and `--from` are both given or neither, the format is not |
 |      | one, `--to-array` is given with a lines format, `xml` or `--from`, an option for types is     |
 |      | given with a format that needs none, `--type` is missing or is not wanted, there are no       |
