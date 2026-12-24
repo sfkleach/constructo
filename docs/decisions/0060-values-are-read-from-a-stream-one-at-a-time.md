@@ -61,7 +61,9 @@ fatal error, since the framer has not found its end.
 - `Reader` is a name that the generated code adds, so a type of the declarations called `Reader` is renamed, with a
   warning, as `Codec` is.
 - The typed `values` returns a boxed iterator, so that the generated code compiles with Rust before 1.82: one
-  allocation per iterator, not per value.
+  allocation per iterator, not per value. Since the `where` clauses of
+  [decision 70](0070-generated-code-validates-with-the-evaluator-of-check.md), `constructo-runtime` declares that it
+  needs Rust 1.82, so the box is no longer needed for that and could be replaced.
 - A program that reads untrusted input and sets no limit can be made to use memory without limit. That is documented
   on `set_max_value_bytes`, and is the cost of not guessing.
 - `check`, `query` and `convert` still read a values file whole. Moving them to the reader is follow-on work, and
