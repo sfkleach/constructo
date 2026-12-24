@@ -2642,6 +2642,22 @@ printf 'Span(2, 1);\n' >"$codegen_dir/where.values"
 expect_exit "a value that breaks its where is refused" 1 check "$codegen_dir/where.types" "$codegen_dir/where.values"
 expect_exit "a where is not validated with --no-type-check" 0 check --no-type-check \
     "$codegen_dir/where.types" "$codegen_dir/where.values"
+expect_exit "convert refuses a value that breaks its where" 1 convert --to=json-typed \
+    "$codegen_dir/where.types" "$codegen_dir/where.values"
+expect_exit "convert --to=jsonl-typed refuses a value that breaks its where" 1 convert --to=jsonl-typed \
+    "$codegen_dir/where.types" "$codegen_dir/where.values"
+expect_exit "query refuses a value that breaks its where" 1 query -e '#values.count()' \
+    "$codegen_dir/where.types" "$codegen_dir/where.values"
+expect_exit "query --type refuses a value that breaks its where" 1 query --type Range -e '#values.count()' \
+    "$codegen_dir/where.types" "$codegen_dir/where.values"
+printf 'Span(1, 2);\n' >"$codegen_dir/sound.values"
+expect_exit "query does not validate the values that it makes" 0 query -e '#values.map(|_| Span(2, 1))' \
+    "$codegen_dir/where.types" "$codegen_dir/sound.values"
+printf '{"Span": [2, 1]}\n' >"$codegen_dir/where.json"
+expect_exit "convert --from=json-typed refuses a value that breaks its where" 1 convert --from=json-typed \
+    --type Range "$codegen_dir/where.types" "$codegen_dir/where.json"
+expect_exit "convert --from=jsonl-typed refuses a value that breaks its where" 1 convert --from=jsonl-typed \
+    --type Range "$codegen_dir/where.types" "$codegen_dir/where.json"
 expect_codegen_error "a schema that has a where is refused" 1 "codegen does not yet support where" \
     --lang=rust "$codegen_dir/where.types"
 expect_codegen_error "a file that cannot be written" 2 "ERROR: Cannot write $codegen_dir/missing/out.rs" \

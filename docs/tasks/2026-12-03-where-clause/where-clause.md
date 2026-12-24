@@ -235,8 +235,10 @@ cascades of messages from a single mistake.
 22. **Which subcommands validate.**
     - **`check`** validates whenever it has types, with exit code 1 for a
       failure. It has no flag to turn validation off.
-    - **`convert`** validates too, and its `--no-type-check` turns validation
-      off with the rest of type-checking.
+    - **`convert`** validates too, wherever it reads types. It has no
+      `--no-type-check`, since it needs the types to convert, so validation
+      cannot be turned off. (Amended on 2026-12-24: this decision first
+      supposed such a flag.)
     - **`query`** validates its inputs when it has types, but not its outputs,
       which are new values and often not of any declared type.
     - **`codegen`** validates the consts, since reading a types file does

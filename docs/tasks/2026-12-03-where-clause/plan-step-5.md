@@ -60,7 +60,7 @@ be a `Bool`, and `#values` is refused.
 
 ### 5f. `convert` and `query`
 
-`convert` validates, except with `--no-type-check`. `query` validates its inputs when it has types, and not its outputs.
+`convert` validates wherever it reads types. `query` validates its inputs when it has types, and not its outputs.
 
 ### 5g. Documents
 
@@ -69,6 +69,7 @@ decision record, and the CHANGELOG.
 
 ## Settled
 
+- **`convert` has no way to skip validation.** It has no `--no-type-check`, and none is added for `where`.
 - **The branches of an `if`, the arms of a `match` and the elements of an array must agree,** and the typed check refuses
   them where they do not, whichever would be used.
 - **There is one type checker,** and the fuller checking of 5a applies to queries as well as to `where`, since there is
