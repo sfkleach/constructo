@@ -23,6 +23,9 @@ record was written after the work was done. The details are those of decisions 1
   engines agree on. It has no back-references and no look-around, and nor anchors.
 - **`Regex` is a basic type,** written `Regex@"…"`, or `⫽…⫽`, which is raw. It is checked and compiled when it is
   read, so a match cannot fail for a fault in the pattern. It has no default.
+- **Raw strings are Rust's,** `r"…"` and `r#"…"#` with any number of `#`, so that the escapes of a regex are not
+  doubled. They are not for regexes alone: a plain string and the literal of any basic type may be raw, in values, types
+  files and queries. See [Strings](../specs/type-checking.md#strings).
 - **The operator is `=~` and it always says how much has to match:** `full`, `substring`, `prefix` or `suffix`. The
   dialect has no anchors, and a whole-string match is too surprising a thing to assume. The four words are not
   reserved, and may be changed after trials with users.

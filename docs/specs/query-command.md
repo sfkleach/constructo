@@ -133,15 +133,15 @@ own. How a query is written is given by the
   ends an array, bare or as a constructor's body, may bind the rest as an array,
   as a slice pattern does in Rust: `[first, rest @ ..]`. `matches!(v, pattern)`
   is a Bool.
-- **Operators** are Rust's, with Rust's precedence: `||`, `&&`, `!`, the
-  comparisons, which do not chain, `+`, `-`, `*`, `/`, `%`, and `as Nat`, `as
-  Int` or `as Float`. `&&`, `||` and `!` need Bools: there is no truthiness.
+- **Operators** are Rust's, with Rust's precedence, and the additions that are marked in [the table](#operators).
+  `&&`, `||` and `!` need Bools: there is no truthiness.
   `and` and `or` are the words of `&&` and `||`, with the same meaning and precedence, and `not(e)` is `!(e)`. `not` is
   a function and not a prefix operator, so `not a == b` is an error and `not(a == b)` shows what it covers. The three
   words are reserved nowhere: a field or a variable can still be called `not`, `and` or `or`, since each is read as an
   operator only where an operator is expected, or where `not` is followed by a parenthesis. `==`
   compares whole values; `<` and the others compare numbers, strings, and dates
   and times.
+- **Strings** are written as in data, [raw or not](type-checking.md#strings), so `r"\d+"` is the string `\d+`.
 - **Membership and ranges.** `x in xs` asks whether `x` is in an array, by `==`, or in a range, and `xs.contains(x)`
   says the same. `in` is a comparison, so it has their precedence and does not chain. Its negation is `not(x in xs)`, as
   there is no `not in`. A range is written `a..b`, which stops before `b`, or `a..=b`, which includes it, and its
@@ -161,6 +161,26 @@ own. How a query is written is given by the
   compare them by the text of the pattern. They have no order, so `<` and ranges refuse them.
 - **Braces** are never blocks. It is always possible to write a query in which
   braces only denote records.
+
+### Operators
+
+From the loosest binding to the tightest. Those on one row bind alike, and parentheses group as usual.
+
+| Operators                                                    | Meaning                        | Grouping         |
+|--------------------------------------------------------------|--------------------------------|------------------|
+| `=`, `+=`, `-=`, `*=`, `/=`, `%=`                            | assignment, only in `update`   | one, no chaining |
+| `\|\|`, `or`\*                                                | or                             | left to right    |
+| `&&`, `and`\*                                                | and                            | left to right    |
+| `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`\*, `=~ full`\* etc.    | comparison, membership, match  | no chaining      |
+| `..`, `..=`                                                  | range                          | no chaining      |
+| `+`, `-`                                                     | add (or join strings), subtract | left to right   |
+| `*`, `/`, `%`                                                | multiply, divide, remainder    | left to right    |
+| `as Nat`, `as Int`, `as Float`                               | cast                           | left to right    |
+| `!`, `-`                                                     | not, negate                    | before operand   |
+| `.field`, `.0`, `[i]`, `.method(...)`, `not(...)`\*          | access, call                   | left to right    |
+
+An asterisk marks what Rust does not have. `=~` is always followed by `full`, `substring`, `prefix` or `suffix`. A range
+is Rust's, but stands only on the right of `in` or, in parentheses, before `.contains(...)` or `.iter()`.
 
 ### Numbers
 

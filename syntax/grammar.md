@@ -156,9 +156,10 @@ The diagrams give one rule for each level of precedence, from the loosest to the
 | Level | Operators | Associativity |
 |---|---|---|
 | `Expression` | `=` `+=` `-=` `*=` `/=` `%=` | none: only one, and only in the closure of `update` |
-| `Disjunction` | `\|\|` | left |
-| `Conjunction` | `&&` | left |
-| `Comparison` | `==` `!=` `<` `<=` `>` `>=` | none: `a < b < c` is an error |
+| `Disjunction` | `\|\|` `or` | left |
+| `Conjunction` | `&&` `and` | left |
+| `Comparison` | `==` `!=` `<` `<=` `>` `>=` `in` `=~` | none: `a < b < c` is an error |
+| Range, in `Comparison` | `..` `..=` | none |
 | `Sum` | `+` `-` | left |
 | `Product` | `*` `/` `%` | left |
 | `Cast` | `as Nat`, `as Int`, `as Float` | left |

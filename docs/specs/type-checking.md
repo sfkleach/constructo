@@ -59,6 +59,25 @@ narrower than `Float`. So `5` can be given for a `Float`. `--no-widening` makes 
 Widening applies in the same way to a reference to a const, as below, and to the elements of an array. A program that
 holds a `Float` in a binary type may lose precision for a very large `Nat` or `Int` that is widened to it.
 
+### Strings
+
+A string is written between two `"`, and a backslash in it starts an escape. It may also be written raw, as in Rust, in
+which a backslash is kept as it is written and nothing is an escape:
+
+```
+"C:\\temp\\new"
+r"C:\temp\new"
+r#"She said "no"."#
+```
+
+A raw string is an `r`, any number of `#`, a `"`, the text, and then a `"` followed by the same number of `#`. So with
+enough `#` the text can hold a `"`. The `r` must not touch a name or a number before it, and the `#` or `"` follows it
+at once. As any string does, a raw one ends on the line where it starts and holds no control characters, a tab included.
+
+A raw string is only another spelling: it gives the same value as the ordinary string with that text. It can be written
+wherever a string can, in values and types files, in queries and `where` clauses, and in the literal of a basic type,
+as in `Date@r"2026-12-03"`. `convert` does not keep the spelling: a `String` comes out with escapes where it needs them.
+
 ### Dates and times
 
 `Date`, `TimeOfDay`, `DateTime` and `OffsetDateTime` are basic types, as `Nat` is, and a literal fits only its own
