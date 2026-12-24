@@ -29,6 +29,25 @@ Deploy {
 }
 ```
 
+A type can also say which of its values are allowed. A constructor may be followed by `where` and an expression that
+its values must satisfy, which can compare fields, count and iterate over them, and match strings against regular
+expressions, of which `Regex` is a basic type:
+
+```
+enum Account = Account { username: String, password: String }
+    where username =~ full ⫽[a-z][a-z0-9_]*⫽
+    and password.char_count() >= 12;
+```
+
+Given `Account { username: "sam", password: "secret" };`, `constructo check` reports the part that is not satisfied:
+
+```
+ERROR: Account fails its where clause: password.char_count() >= 12, with password.char_count() = 6
+```
+
+followed by where the value is and where the `where` is. See
+[where clauses](docs/specs/type-checking.md#where-clauses).
+
 The project provides a Rust library for processing Constructo files and the
 `constructo` command-line tool. `constructo check` validates the syntax and
 consistency of data-type declarations (duplicates, unknown types, generic
@@ -53,9 +72,11 @@ constructo codegen --lang=rust --project=shapes --out-file=src/shapes.rs
 let drawing: shapes::Drawing = shapes::codec().read(&text)?;
 ```
 
-The data can only be what the type permits, and a program can have its own
-types hold some values with `--adopt`. The generated code depends on the small
-crate `constructo-runtime`, which holds the syntax of data-values; see the
+The data can only be what the type permits, including its `where` clauses, which
+the reader checks, and each type has `validate()` for the values that a program
+builds itself. A program can have its own types hold some values with `--adopt`.
+The generated code depends on the crate `constructo-runtime`, which reads and
+writes data-values and evaluates `where` clauses; see the
 [spec](docs/specs/codegen-command.md).
 
 Types can be organised into *projects*: a folder with a `constructo.toml` that
