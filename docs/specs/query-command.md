@@ -51,6 +51,10 @@ untyped query, since they would do nothing.
   infers for it, so that `Pair(1)` of `enum Pair<T> = Pair(T, other: T);` is a
   `Pair<Nat>`, whose omitted `other` is `0`, and `[1, 2.5]` is a `[Float]`. A
   type that the value leaves open, such as the `T` of `None`, stays unknown.
+  Each value is also [validated](type-checking.md#where-clauses) against the
+  `where` clauses of the types, with `--type` or without. The values that the
+  query makes are not validated, so `#values.map(|s| Span(9, 1))` writes a value
+  that `check` would refuse.
 
 The query is read, and checked for what it says by itself, before any input is read. A typed query is then checked
 against the types once the inputs have been read and checked, and before it runs on any value.

@@ -111,6 +111,8 @@ These checks do not look at values. They also leave the following alone:
 - Names that are written in a values file. A constructor that is unknown there is a type error, and is found only if the
   values are type-checked.
 - Whether a const's value fits its type, which is also left to the type check.
+- [Where clauses](type-checking.md#where-clauses). Their syntax is checked by parsing, their names of projects and
+  groups as they are resolved, and the rest by the type check.
 
 ## The prelude
 

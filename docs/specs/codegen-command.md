@@ -408,6 +408,8 @@ for it, and its errors are in [the file of adoptions](adopt-file-format.md). See
 
 ## What is not supported
 
+- **`where` clauses.** The generated code does not check them yet, so a schema that has one is refused, after the
+  checks: `codegen does not yet support where, so it writes no code for C, which has one`, with exit code 1.
 - **serde.** The generated types do not derive `Serialize` or `Deserialize`. A program that wants them implements them,
   and a generation setting may derive them later. JSON and the other notations are what `convert` is for.
 - **Rust items for the consts.** A program has its own constants, and a function for each would bring back the

@@ -17,6 +17,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   name has to rename it.
 - In the API of `constructo-runtime`, `ValueKind` has the new variant `Regex`, `ValueKind::literal` gives a
   `LiteralError` rather than a temporal error, and the token `Tok::Temporal` is now `Tok::Fenced`.
+- Also in the API of `constructo-runtime`, `Variant` has the new field `where_clause`, and `Tok` the new variant
+  `Where`.
 
 ### Fixed
 
@@ -25,6 +27,10 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 
 ### Added
 
+- A constructor may have a `where`, an expression of the query language that its values must satisfy, as in
+  `Span(lo: Nat, hi: Nat) where lo < hi`. It is type-checked when the types file is read. `check`, `convert` and `query`
+  validate the values that they read against it, and consts are validated when their types file is read. `codegen`
+  refuses a schema that has one, for now.
 - `Regex`, a basic type of patterns in I-Regexp (RFC 9485), written `Regex@"…"`, `Regex@r"…"` or `⫽…⫽`, in values,
   types and queries. A pattern is checked when it is read. `constructo-runtime` now depends on the `regex` crate, its
   first dependency, to match them.
