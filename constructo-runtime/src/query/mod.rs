@@ -23,7 +23,7 @@ pub fn is_const_name(name: &str) -> bool {
 }
 
 /// Reads the expression of a `where` for the lexer of a types file, which only needs to know where it is.
-pub fn read_where(chars: &[char], start: Pos) -> Result<(Pos, Pos), (Pos, String)> {
+pub(crate) fn read_where(chars: &[char], start: Pos) -> Result<(Pos, Pos), (Pos, String)> {
     match parser::parse_prefix(chars, start) {
         Ok((_, from, to)) => Ok((from, to)),
         // The query parser speaks of the end of a query, which here is the end of the file.

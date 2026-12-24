@@ -2042,7 +2042,7 @@ fn a_where_is_kept_with_its_position_and_ends_where_its_expression_does() {
     let types = "enum R =\n    Span(lo: Nat, hi: Nat) where lo < hi\n        and hi in [1, 2], // two, or; more\n    \
                  Pick(x: Nat) where match x with 0 => false, _ => true endmatch,\n    \
                  Code { where: String } where where == r\";\",\n    Plain;";
-    let parsed = crate::parse_source(types, crate::parser::Experimental::default()).1;
+    let parsed = crate::parser::parse_file(types, crate::parser::Experimental::default()).1;
     let Ok(crate::parser::Parsed::Types(file)) = parsed else {
         panic!("the types parse")
     };

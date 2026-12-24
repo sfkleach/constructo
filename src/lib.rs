@@ -36,7 +36,7 @@ pub mod xml_tree;
 use ast::{ConstDecl, TypesFile};
 use convert::Json;
 use diagnostics::{Diagnostic, Pos};
-use parser::{parse_file_with, Parsed};
+use parser::{parse_file, Parsed};
 use std::cell::RefCell;
 use typecheck::{check_consts, check_value, check_value_typed, Env, Ty};
 use typed::encode_typed;
@@ -121,15 +121,6 @@ impl Report {
     }
 }
 
-/// Classifies and parses the text of a file, as `parser::parse_file` does, and reads the `where` of a constructor,
-/// which takes the parser of queries.
-pub(crate) fn parse_source(
-    text: &str,
-    experimental: Experimental,
-) -> (SourceKind, Result<Parsed, parser::SyntaxError>) {
-    parse_file_with(text, experimental, query::read_where)
-}
-
 pub(crate) fn syntax_diagnostic(source: &Source, e: parser::SyntaxError) -> Diagnostic {
     let diagnostic = Diagnostic::new(&source.name, e.pos, e.message);
     match e.context {
@@ -143,7 +134,7 @@ pub(crate) fn syntax_diagnostic(source: &Source, e: parser::SyntaxError) -> Diag
 /// This lets a caller that reads its inputs one at a time stop reading at the first syntax error, before any later
 /// input could fail for some unrelated reason.
 pub fn syntax_error(source: &Source, experimental: Experimental) -> Option<Diagnostic> {
-    parse_source(&source.text, experimental)
+    parse_file(&source.text, experimental)
         .1
         .err()
         .map(|e| syntax_diagnostic(source, e))
@@ -152,7 +143,7 @@ pub fn syntax_error(source: &Source, experimental: Experimental) -> Option<Diagn
 /// Whether the source is a types file or a values file, which its first token decides. A file that fails to parse is
 /// still classified by its first token.
 pub fn source_kind(source: &Source, experimental: Experimental) -> SourceKind {
-    parse_source(&source.text, experimental).0
+    parse_file(&source.text, experimental).0
 }
 
 /// The options that change how sources are checked.
@@ -679,7 +670,7 @@ fn check_with_layout(
     let mut kinds = vec![None; sources.len()];
     let mut parsed_sources = Vec::new();
     for (index, source) in sources.iter().enumerate() {
-        let (kind, parsed) = parse_source(&source.text, options.experimental);
+        let (kind, parsed) = parse_file(&source.text, options.experimental);
         kinds[index] = Some(kind);
         match parsed {
             Ok(parsed) => parsed_sources.push(parsed),

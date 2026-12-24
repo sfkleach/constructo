@@ -5,18 +5,19 @@
 pub mod typed_check;
 pub mod types;
 
+pub use constructo_runtime::query::constructor_names;
 pub use constructo_runtime::query::{check, eval, lexer, number, parser, syntax};
-pub use constructo_runtime::query::{constructor_names, read_where};
 use constructo_runtime::query::{free_names_are_consts, show_names, temporal, visit_names};
 pub(crate) use constructo_runtime::query::{where_expr, where_names, where_resolved};
 
 use crate::ast::{EnumDecl, Value, Variant, WhereClause};
 use crate::diagnostics::Diagnostic;
 use crate::diagnostics::Pos;
+use crate::parser::parse_file;
 use crate::parser::Experimental;
 use crate::parser::Parsed;
+use crate::syntax_diagnostic;
 use crate::Source;
-use crate::{parse_source, syntax_diagnostic};
 use eval::{eval, Env, Failure, Item, Stream, Val};
 use std::rc::Rc;
 use syntax::Expr;
@@ -124,7 +125,7 @@ pub fn stream_of(
 /// query with types files is typed, and reads them first. A file with nothing in it, which the parser takes for a types
 /// file, has no values.
 fn values_in(source: &Source, experimental: Experimental) -> Result<Vec<Value>, Diagnostic> {
-    match parse_source(&source.text, experimental).1 {
+    match parse_file(&source.text, experimental).1 {
         Err(e) => Err(syntax_diagnostic(source, e)),
         Ok(Parsed::Types(file)) if file.enums.is_empty() && file.consts.is_empty() => Ok(Vec::new()),
         Ok(Parsed::Types(_)) => {

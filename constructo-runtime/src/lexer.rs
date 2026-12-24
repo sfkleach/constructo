@@ -2,6 +2,7 @@
 
 use crate::ast::{LiteralError, ValueKind, FENCED_TYPES};
 use crate::diagnostics::Pos;
+use crate::query::read_where;
 
 /// The words that the lexer gives their own tokens, so that they cannot be the name of anything.
 pub const KEYWORDS: [&str; 2] = ["enum", "const"];
@@ -72,11 +73,6 @@ pub enum Tok {
     Eof,
 }
 
-/// Reads the expression of a `where`. It is given the text that follows the word and the position of its first
-/// character, and returns the positions of the start and of the end of the expression that the text starts with, or
-/// where the expression is wrong and how.
-pub type ReadWhere = fn(&[char], Pos) -> Result<(Pos, Pos), (Pos, String)>;
-
 /// What of the text so far decides whether a `where` is the start of a clause, kept as the tokens are made.
 #[derive(Default)]
 struct Declaration {
@@ -125,7 +121,8 @@ pub fn strip_bom(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
-/// Splits `text` into tokens, always ending with a single `Tok::Eof`.
+/// Splits `text` into tokens, always ending with a single `Tok::Eof`. The expression of the `where` of a constructor
+/// is one token, and one that cannot be read ends the tokens with its error.
 pub fn lex(text: &str) -> Vec<Token> {
     lex_from(strip_bom(text), Pos { line: 1, col: 1 })
 }
@@ -137,16 +134,10 @@ pub fn lex(text: &str) -> Vec<Token> {
 /// A position stops at the largest line or column there can be rather than overflow, which a stream that never ends
 /// could otherwise make it do.
 pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
-    scan(text, start, None)
+    scan(text, start)
 }
 
-/// Splits `text` into tokens, as `lex` does, reading the expression of each `where` with `read_where`, so that it is
-/// one token. An expression that cannot be read ends the tokens with its error.
-pub fn lex_with(text: &str, read_where: ReadWhere) -> Vec<Token> {
-    scan(strip_bom(text), Pos { line: 1, col: 1 }, Some(read_where))
-}
-
-fn scan(text: &str, start: Pos, read_where: Option<ReadWhere>) -> Vec<Token> {
+fn scan(text: &str, start: Pos) -> Vec<Token> {
     let mut declaration = Declaration::default();
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
@@ -246,8 +237,8 @@ fn scan(text: &str, start: Pos, read_where: Option<ReadWhere>) -> Vec<Token> {
                 i = end;
                 continue;
             }
-            if let Some(read) = read_where.filter(|_| word == "where" && declaration.takes_where(&tokens)) {
-                match read(&chars[i..], Pos { line, col }) {
+            if word == "where" && declaration.takes_where(&tokens) {
+                match read_where(&chars[i..], Pos { line, col }) {
                     Ok((from, to)) => {
                         // The positions are turned into places in the text by going on from here to each of them.
                         let mut go_to = |target: Pos| {

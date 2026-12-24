@@ -10,7 +10,7 @@ use crate::ast::{
     Variant, VariantBody, WhereClause,
 };
 use crate::diagnostics::{shown, Pos};
-use crate::lexer::{lex, lex_from, lex_with, ReadWhere, Tok, Token};
+use crate::lexer::{lex, lex_from, Tok, Token};
 use crate::limits::MAX_DEPTH;
 
 /// The first syntax error found in a text.
@@ -90,16 +90,6 @@ pub fn parse_values_with(text: &str, experimental: Experimental) -> Result<Vec<V
 /// files were supported. The kind is returned even when parsing fails.
 pub fn parse_file(text: &str, experimental: Experimental) -> (SourceKind, Result<Parsed>) {
     classify(Parser::new(text, experimental))
-}
-
-/// Classifies and parses a file, as `parse_file` does, reading the `where` of a constructor with `read_where`. Without
-/// it a `where` is a syntax error.
-pub fn parse_file_with(text: &str, experimental: Experimental, read_where: ReadWhere) -> (SourceKind, Result<Parsed>) {
-    let parser = Parser {
-        tokens: lex_with(text, read_where),
-        ..Parser::new("", experimental)
-    };
-    classify(parser)
 }
 
 fn classify(mut parser: Parser) -> (SourceKind, Result<Parsed>) {
@@ -807,6 +797,17 @@ mod tests {
     fn err(text: &str) -> (u32, u32, String) {
         let e = parse(text).unwrap_err();
         (e.pos.line, e.pos.col, e.message)
+    }
+
+    #[test]
+    fn every_parser_of_a_types_file_reads_a_where() {
+        let text = "enum Span = Span(x: Nat) where x > 0;";
+        let clause = |file: TypesFile| file.enums[0].variants[0].where_clause.clone().map(|c| c.text);
+        assert_eq!(parse(text).map(clause), Ok(Some("x > 0".to_string())));
+        let Ok(Parsed::Types(file)) = parse_file(text, Experimental::default()).1 else {
+            panic!("a types file");
+        };
+        assert_eq!(clause(file), Some("x > 0".to_string()));
     }
 
     #[test]
