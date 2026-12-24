@@ -2,7 +2,7 @@
 //! a query expression that sees the fields of a value as a typed query sees them, with defaults, consts and widening.
 
 use super::*;
-use crate::ast::WhereClause;
+use crate::ast::{ConstDecl, WhereClause};
 use crate::parser::Parsed;
 use crate::query::lexer::{lex_to_semicolon, Tok, Token};
 use crate::typecheck::Env as TypeEnv;
@@ -16,8 +16,11 @@ pub(crate) struct Validator {
     typing: Rc<Typing>,
     /// The clause of each constructor that has one, by the canonical name.
     clauses: HashMap<String, Rc<Clause>>,
-    /// The consts whose values have been validated, so that a const that is used many times is walked once.
+    /// The consts whose values have been validated.
     sound: HashSet<String>,
+    /// The consts that a walk has met that are not yet validated, each with the constructor whose clause needs it, or
+    /// with none if it is a part of the value.
+    missing: Vec<(String, Option<String>)>,
 }
 
 struct Clause {
@@ -25,6 +28,8 @@ struct Clause {
     fields: Vec<String>,
     /// The name of the types file that holds the clause.
     file: String,
+    /// The consts that the expression refers to, which have to be validated before it can rely on them.
+    consts: Vec<String>,
     conjuncts: Vec<Conjunct>,
 }
 
@@ -58,6 +63,11 @@ impl Validator {
                     conjuncts: conjuncts(clause, &expr, &fields),
                     fields,
                     file: names[index].to_string(),
+                    consts: crate::query::constructor_names(&expr)
+                        .into_iter()
+                        .map(|(name, _)| name)
+                        .filter(|name| is_const(name))
+                        .collect(),
                 };
                 clauses.insert(variant.name.clone(), Rc::new(compiled));
             }
@@ -74,6 +84,7 @@ impl Validator {
             typing,
             clauses,
             sound: HashSet::new(),
+            missing: Vec::new(),
         }))
     }
 
@@ -88,6 +99,91 @@ impl Validator {
             file: 0,
         };
         let typing = Some(self.typing.clone());
+        with_typing(typing, || self.walk(&item))?;
+        // Every const is validated when its file is read, so this is a defensive check that no value is passed with a
+        // part of it left out of the validation.
+        match self.missing.pop() {
+            None => Ok(()),
+            Some((name, _)) => Err(Box::new(Diagnostic::new(
+                src,
+                value.pos,
+                format!("The const {} has not been validated", name),
+            ))),
+        }
+    }
+
+    /// Validates every const, and returns the errors with the indexes of the sources of the types files that declare
+    /// them. A const is validated after those that it needs. The order is found with a stack of its own, since a chain
+    /// of consts can be longer than the call stack is deep: a walk of a value notes the consts that it lacks, and is
+    /// made again once they are validated.
+    pub(crate) fn consts(&mut self, declared: &[(usize, &str, &ConstDecl)]) -> Vec<(usize, Diagnostic)> {
+        let by_name: HashMap<&str, (usize, &str, &ConstDecl)> =
+            declared.iter().map(|&found| (found.2.name.as_str(), found)).collect();
+        let mut errors = Vec::new();
+        let mut failed: HashSet<String> = HashSet::new();
+        // The consts that are waiting for others, which are those on the way from the first to the one in hand.
+        let mut waiting: HashSet<String> = HashSet::new();
+        for &(_, _, first) in declared {
+            let mut stack: Vec<(String, Option<String>)> = vec![(first.name.clone(), None)];
+            while let Some((name, _)) = stack.last().cloned() {
+                let found = by_name
+                    .get(name.as_str())
+                    .filter(|_| !self.sound.contains(&name) && !failed.contains(&name));
+                let Some(&(source, file, constant)) = found else {
+                    stack.pop();
+                    continue;
+                };
+                let outcome = self.constant_value(file, constant);
+                let missing = std::mem::take(&mut self.missing);
+                match outcome {
+                    Err(mut e) => {
+                        add_note(&mut e, format!("in the const {}", name));
+                        errors.push((source, *e));
+                        failed.insert(name.clone());
+                    }
+                    Ok(()) if missing.is_empty() => {
+                        self.sound.insert(name.clone());
+                    }
+                    Ok(()) if missing.iter().any(|(needed, _)| failed.contains(needed)) => {
+                        // The error is that of the const that is needed, and has been reported.
+                        failed.insert(name.clone());
+                    }
+                    Ok(()) => {
+                        waiting.insert(name.clone());
+                        let circular = missing.iter().find(|(needed, _)| waiting.contains(needed));
+                        let Some((needed, through)) = circular else {
+                            stack.extend(missing);
+                            continue;
+                        };
+                        // A cycle of values alone is refused earlier, so one of the steps of this one is a clause.
+                        let through = through
+                            .clone()
+                            .or_else(|| stack.iter().rev().find_map(|(_, c)| c.clone()));
+                        errors.push((source, circle(by_name.get(needed.as_str()), needed, through)));
+                        failed.insert(name.clone());
+                    }
+                }
+                waiting.remove(&name);
+                stack.pop();
+            }
+        }
+        errors
+    }
+
+    /// Walks the value of a const once.
+    fn constant_value(&mut self, file: &str, constant: &ConstDecl) -> Checked {
+        let item = Item {
+            value: constant.value.clone(),
+            src: Rc::from(file),
+            lit: false,
+            ty: self
+                .typing
+                .types
+                .constant(&constant.name)
+                .and_then(|(_, ty)| ty.clone()),
+            file: 0,
+        };
+        let typing = Some(self.typing.clone());
         with_typing(typing, || self.walk(&item))
     }
 
@@ -95,7 +191,12 @@ impl Validator {
         match &item.value.kind {
             ValueKind::Array(items) => self.elements(item, items),
             ValueKind::Record(members) => self.members(item, members),
-            ValueKind::Tagged { name, body: None } if crate::convert::is_const_name(name) => self.constant(item, name),
+            ValueKind::Tagged { name, body: None } if crate::convert::is_const_name(name) => {
+                if is_const(name) && !self.sound.contains(name) {
+                    self.missing.push((name.clone(), None));
+                }
+                Ok(())
+            }
             ValueKind::Tagged { name, body } => {
                 match body {
                     None => {}
@@ -128,28 +229,18 @@ impl Validator {
         let count = params.map_or(args.len(), |(params, _)| params.len());
         for n in 0..count {
             let child = argument(item, ctor, args, Param::At(n)).map_err(|e| failure(item, e))?;
-            self.walk(&child)?;
+            // A default is made at the position of the constructor, where no argument that is written can be.
+            let left_out = child.value.pos == item.value.pos;
+            self.walk(&child).map_err(|mut e| {
+                if left_out {
+                    add_note(
+                        &mut e,
+                        format!("in the default of an argument that {} leaves out", ctor),
+                    );
+                }
+                e
+            })?;
         }
-        Ok(())
-    }
-
-    /// Validates the value of a const, at the place where it is used.
-    fn constant(&mut self, item: &Item, name: &str) -> Checked {
-        if matches!(canonical(name), "true" | "false" | "None") || self.sound.contains(name) {
-            return Ok(());
-        }
-        let value = deref(item).map_err(|e| failure(item, e))?;
-        self.walk(&value).map_err(|mut e| {
-            // The positions inside a const are those of its types file, so the use is what the error points at.
-            e.pos = item.value.pos;
-            let note = format!("in the const {}", name);
-            e.note = Some(match e.note.take() {
-                Some(earlier) => format!("{}; {}", note, earlier),
-                None => note,
-            });
-            e
-        })?;
-        self.sound.insert(name.to_string());
         Ok(())
     }
 
@@ -158,6 +249,15 @@ impl Validator {
         let Some(clause) = self.clauses.get(ctor).cloned() else {
             return Ok(());
         };
+        for name in &clause.consts {
+            if !self.sound.contains(name) {
+                self.missing.push((name.clone(), Some(ctor.to_string())));
+            }
+        }
+        // A clause relies on what is inside the value and on the consts that it uses, so it waits for all of them.
+        if !self.missing.is_empty() {
+            return Ok(());
+        }
         let mut env = Env(None).with("self", item.clone());
         for name in &clause.fields {
             env = env.with(name, field(item, name).map_err(|e| failure(item, e))?);
@@ -184,6 +284,31 @@ impl Validator {
         }
         Ok(())
     }
+}
+
+/// Whether a name is that of a const of the types, and not one of those of the prelude that are values of their own.
+fn is_const(name: &str) -> bool {
+    crate::convert::is_const_name(name) && !matches!(canonical(name), "true" | "false" | "None")
+}
+
+/// Adds to what a diagnostic says after its position.
+fn add_note(diagnostic: &mut Diagnostic, note: String) {
+    diagnostic.note = Some(match diagnostic.note.take() {
+        Some(earlier) => format!("{}; {}", note, earlier),
+        None => note,
+    });
+}
+
+/// The error of a const whose validation needs its own value, at its declaration.
+fn circle(declared: Option<&(usize, &str, &ConstDecl)>, name: &str, through: Option<String>) -> Diagnostic {
+    let through = through.map_or_else(String::new, |ctor| format!(", through the where of {}", ctor));
+    let message = format!(
+        "The const {} cannot be validated, since that needs its own value{}",
+        name, through
+    );
+    // Only a declared const is ever waited for.
+    let (file, pos) = declared.map_or(("", Pos { line: 1, col: 1 }), |&(_, file, c)| (file, c.pos));
+    Diagnostic::new(file, pos, message)
 }
 
 /// The diagnostic of a failure to read a part of a value.
