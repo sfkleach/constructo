@@ -390,6 +390,15 @@ https://github.com/sfkleach/constructo/blob/main/docs/specs/codegen-command.md")
         #[arg(long, value_name = "FILE_PATH")]
         adopt: Option<PathBuf>,
 
+        /// Have the generated readers check the values that they read against the where clauses of their types, which
+        /// is the default
+        #[arg(long, overrides_with = "no_validate")]
+        validate: bool,
+
+        /// Do not have the generated readers check the where clauses. The types still have validate()
+        #[arg(long, overrides_with = "validate")]
+        no_validate: bool,
+
         /// Also read the standard input as if it were another file
         #[arg(long)]
         stdin: bool,
@@ -882,6 +891,8 @@ fn main() -> ExitCode {
             out_file,
             out_dir,
             adopt,
+            validate,
+            no_validate,
             stdin,
             typing,
             experimental: _,
@@ -940,7 +951,8 @@ fn main() -> ExitCode {
                 Ok(set) => set,
                 Err(code) => return code,
             };
-            codegen(stdin, out_file.as_deref(), &adoptions, &options, &set, &files)
+            let validate = setting(validate, no_validate, config.codegen.validate.unwrap_or(true));
+            codegen(stdin, out_file.as_deref(), &adoptions, validate, &options, &set, &files)
         }
         Command::Check {
             stdin,
@@ -1668,6 +1680,7 @@ fn codegen(
     stdin: bool,
     out_file: Option<&Path>,
     adoptions: &constructo::codegen::rust::Adoptions,
+    validate: bool,
     options: &CheckOptions,
     set: &ProjectSet,
     files: &[PathBuf],
@@ -1697,6 +1710,7 @@ fn codegen(
     let defaults = constructo::codegen::rust::Defaults {
         widening: options.widening,
         default_limit: options.default_limit,
+        validate,
     };
     let generated = match constructo::codegen::rust::generate(&model, &defaults, adoptions) {
         Ok(generated) => generated,

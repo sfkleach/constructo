@@ -2660,6 +2660,25 @@ expect_exit "convert --from=jsonl-typed refuses a value that breaks its where" 1
     --type Range "$codegen_dir/where.types" "$codegen_dir/where.json"
 expect_compiles "codegen compiles: a schema with where clauses" "2021 2024" "$codegen_dir/where.types"
 expect_compiles "codegen compiles: where clauses across projects" "2021 2024" --dev --project="$CODEGEN/checked/app"
+expect_compiles "codegen compiles: readers that do not validate" "2021 2024" --no-validate "$codegen_dir/where.types"
+# Whether the header of the code for the arguments says that its readers do not validate, as the second argument does.
+expect_header() {
+    local name="$1" expected="$2" found=no actual=0; shift 2
+    "$CONSTRUCTO" "$@" >"$codegen_dir/header.rs" 2>"$codegen_dir/err" || actual=$?
+    grep -q '^//! Its readers do not check the where clauses' "$codegen_dir/header.rs" && found=yes
+    if [[ "$actual" -eq 0 && "$found" == "$expected" ]]; then
+        pass "codegen: $name"
+    else
+        fail "codegen: $name (exit $actual, noted: $found)"
+    fi
+}
+printf '[codegen]\nvalidate = false\n' >"$codegen_dir/unchecked.toml"
+expect_header "readers validate by default" no codegen --lang=rust "$codegen_dir/where.types"
+expect_header "--no-validate is noted in the header" yes codegen --lang=rust --no-validate "$codegen_dir/where.types"
+expect_header "the settings file turns validation off" yes \
+    --config="$codegen_dir/unchecked.toml" codegen --lang=rust "$codegen_dir/where.types"
+expect_header "--validate overrides the settings file" no \
+    --config="$codegen_dir/unchecked.toml" codegen --lang=rust --validate "$codegen_dir/where.types"
 expect_codegen_error "a file that cannot be written" 2 "ERROR: Cannot write $codegen_dir/missing/out.rs" \
     --lang=rust --out-file="$codegen_dir/missing/out.rs" "$CODEGEN/names.types"
 [[ ! -e "$codegen_dir/package" && ! -e "$codegen_dir/both.rs" ]] \
@@ -2722,6 +2741,8 @@ if "$CONSTRUCTO" codegen --lang=rust --out-file="$harness_dir/src/schema.rs" \
     && "$CONSTRUCTO" codegen --lang=rust --out-file="$harness_dir/src/basics.rs" \
         --adopt="$CODEGEN/basics/adopt.toml" "$CODEGEN/basics/basics.types" 2>"$harness_dir/err" \
     && "$CONSTRUCTO" codegen --lang=rust --dev --out-file="$harness_dir/src/checked.rs" \
+        --project="$CODEGEN/checked/app" 2>"$harness_dir/err" \
+    && "$CONSTRUCTO" codegen --lang=rust --dev --no-validate --out-file="$harness_dir/src/unchecked.rs" \
         --project="$CODEGEN/checked/app" 2>"$harness_dir/err" \
     && (cd "$harness_dir" && cargo build --quiet) >"$harness_dir/cargo" 2>&1; then
     while IFS= read -r line; do

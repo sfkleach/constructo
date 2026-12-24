@@ -540,6 +540,7 @@ fn the_codec_has_the_defaults_of_its_settings_and_a_place_for_each_const() {
         Defaults {
             widening: false,
             default_limit: 7,
+            validate: true,
         },
     );
     assert_lines(

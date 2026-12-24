@@ -64,6 +64,9 @@ pub fn generate(model: &Model, defaults: &Defaults, adoptions: &Adoptions) -> Re
         "//! It needs the crate constructo-runtime, at least version {}.\n",
         RUNTIME_VERSION
     ));
+    if !defaults.validate {
+        text.push_str("//! Its readers do not check the where clauses of the types, which validate() does.\n");
+    }
     text.push_str("#![allow(non_camel_case_types, non_snake_case, dead_code, clippy::all)]\n");
     for line in writer
         .module(model.root)
