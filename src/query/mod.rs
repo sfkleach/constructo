@@ -23,6 +23,7 @@ use eval::{eval, Env, Failure, Item, Stream, Val};
 use std::rc::Rc;
 use syntax::Expr;
 
+pub(crate) use eval::where_check::Validator;
 pub use eval::Failure as QueryFailure;
 pub use eval::{with_walk_factor, DEFAULT_WALK_FACTOR};
 
@@ -69,6 +70,18 @@ pub(crate) fn where_names(variant: &Variant) -> Vec<String> {
     names
 }
 
+/// The expression of a `where`, with the names of constructors and consts as they have been resolved.
+pub(crate) fn where_resolved(clause: &WhereClause, variant: &Variant) -> Result<Expr, Diagnostic> {
+    let mut expr = where_expr(clause, where_names(variant))?;
+    let mut resolved = clause.names.iter();
+    visit_names(&mut expr, &mut |name, _| {
+        if let Some(next) = resolved.next() {
+            name.clone_from(next);
+        }
+    });
+    Ok(expr)
+}
+
 /// Checks the `where` of a constructor, whose names have been resolved, against the declarations of the types. A
 /// diagnostic has the position in the types file, and its name is for the caller to give.
 pub(crate) fn check_where(
@@ -77,13 +90,7 @@ pub(crate) fn check_where(
     variant: &Variant,
     types: &types::Types,
 ) -> Result<(), Diagnostic> {
-    let mut expr = where_expr(clause, where_names(variant))?;
-    let mut resolved = clause.names.iter();
-    visit_names(&mut expr, &mut |name, _| {
-        if let Some(next) = resolved.next() {
-            name.clone_from(next);
-        }
-    });
+    let expr = where_resolved(clause, variant)?;
     check::check_where(&expr, where_names(variant))?;
     for (name, pos) in constructor_names(&expr) {
         let unknown = if crate::convert::is_const_name(&name) {
