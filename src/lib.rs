@@ -916,6 +916,34 @@ fn type_check_values(
             }
         }
     }
+    // The consts are validated whatever is then done with the types, and the values only by `check` so far. Neither is
+    // done unless every const and every clause has passed its own checks.
+    let types_failed = types_files.iter().any(|(index, _)| outcomes[*index] == Outcome::Failed);
+    let mut validator = None;
+    if !types_failed {
+        let names: Vec<&str> = sources.iter().map(|source| source.name.as_str()).collect();
+        match query::Validator::new(&names, parsed_sources, &env) {
+            Ok(found) => validator = found,
+            // The clauses were read when their files were, so this would be a defect, and is not passed over.
+            Err(diagnostic) => diagnostics.push((0, diagnostic)),
+        }
+    }
+    if let Some(validator) = validator.as_mut() {
+        let declared: Vec<(usize, &str, &ConstDecl)> = all_consts
+            .iter()
+            .map(|&(index, constant)| (index, sources[index].name.as_str(), constant))
+            .collect();
+        for (index, diagnostic) in validator.consts(&declared) {
+            outcomes[index] = Outcome::Failed;
+            if !stopped {
+                diagnostics.push((index, diagnostic));
+                stopped = !options.continue_after_error;
+            }
+        }
+    }
+    if types_files.iter().any(|(index, _)| outcomes[*index] == Outcome::Failed) || !matches!(mode, ValueMode::Check) {
+        validator = None;
+    }
     if let ValueMode::Query(querying) = mode {
         if !stopped {
             run_query(
@@ -956,18 +984,6 @@ fn type_check_values(
             }
         }
         return infos;
-    }
-    // Only `check` validates against the `where` clauses so far. The clauses have passed their own checks if no file of
-    // types has an error.
-    let types_failed = types_files.iter().any(|(index, _)| outcomes[*index] == Outcome::Failed);
-    let mut validator = None;
-    if matches!(mode, ValueMode::Check) && !types_failed {
-        let names: Vec<&str> = sources.iter().map(|source| source.name.as_str()).collect();
-        match query::Validator::new(&names, parsed_sources, &env) {
-            Ok(found) => validator = found,
-            // The clauses were read when their files were, so this would be a defect, and is not passed over.
-            Err(diagnostic) => diagnostics.push((0, diagnostic)),
-        }
     }
     for (index, parsed) in parsed_sources.iter().enumerate() {
         match parsed {

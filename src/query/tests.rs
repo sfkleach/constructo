@@ -2145,7 +2145,11 @@ fn validation(types: &str, value: &str) -> String {
         name: name.to_string(),
         text: text.to_string(),
     };
-    let report = crate::check_sources(&[source("a.types", types), source("a.values", value)]);
+    let options = crate::CheckOptions {
+        allow_refs: true,
+        ..Default::default()
+    };
+    let report = crate::check_sources_with(&[source("a.types", types), source("a.values", value)], &options);
     report
         .diagnostics
         .iter()
@@ -2206,14 +2210,70 @@ fn a_value_that_breaks_its_where_is_refused_with_the_first_false_conjunct() {
 }
 
 #[test]
-fn a_where_is_validated_on_the_value_of_a_const_and_reports_where_it_is_used() {
-    let types = "const bad: Span = Span(9, 1);\nenum Span = Span(lo: Nat, hi: Nat) where lo < hi;\nenum W = W(Span);";
-    let found = validation(types, "W(bad);");
+fn a_const_is_validated_where_it_is_declared_whether_it_is_used_or_not() {
+    let span = "enum Span = Span(lo: Nat, hi: Nat) where lo < hi;\nenum W = W(Span);\n";
+    let found = validation(&format!("{}const bad: Span = Span(9, 1);", span), "1;");
     assert!(
-        found.starts_with("1:3 Span fails") && found.contains("in the const bad"),
+        found.starts_with("3:19 Span fails") && found.contains("in the const bad"),
         "{}",
         found
     );
+    // A const that uses one that failed is not reported as well.
+    let found = validation(&format!("{}const w = W(bad);\nconst bad = Span(9, 1);", span), "w;");
+    assert_eq!(found.matches("fails its where clause").count(), 1, "{}", found);
+}
+
+#[test]
+fn a_const_that_a_where_relies_on_is_validated_first() {
+    let types = "enum P = P(n: Nat) where n < top.n;\nenum Top = Top(n: Nat) where n > 0;\n\
+                 const one = P(1);\nconst top = Top(5);";
+    assert_eq!(validation(types, "one;"), "");
+    let found = validation(&types.replace("Top(5)", "Top(0)"), "one;");
+    assert!(found.contains("Top fails") && !found.contains("P fails"), "{}", found);
+}
+
+#[test]
+fn a_const_that_needs_itself_to_be_validated_is_a_cycle() {
+    for types in [
+        "enum P = P(n: Nat) where self != origin;\nconst origin = P(0);",
+        "enum P = P(n: Nat) where self != b;\nenum Q = Q(P);\nconst a = P(1);\nconst b = a;",
+    ] {
+        let found = validation(types, "1;");
+        assert!(
+            found.contains("needs its own value, through the where of P"),
+            "{}",
+            found
+        );
+    }
+    // A chain that is longer than the call stack is deep is followed all the same.
+    let mut types = "enum P = Z, S(p: P) where p != Z or true;\n".to_string();
+    for n in (1..3000).rev() {
+        types.push_str(&format!("const c{} = S(c{});\n", n, n - 1));
+    }
+    types.push_str("const c0 = Z;");
+    let source = crate::Source {
+        name: "a.types".to_string(),
+        text: types,
+    };
+    let options = crate::CheckOptions {
+        allow_refs: true,
+        ..Default::default()
+    };
+    let report = crate::check_sources_with(&[source], &options);
+    assert!(report.diagnostics.is_empty(), "{}", report.diagnostics[0].message);
+}
+
+#[test]
+fn a_default_that_breaks_its_where_is_an_error_where_it_is_left_out() {
+    let types = "enum Span = Span(lo: Nat, hi: Nat) where lo < hi;\nenum W = W(at: Span);";
+    let found = validation(types, "[W(), W(Span(1, 2))];");
+    assert!(
+        found.starts_with("1:2 Span fails") && found.contains("in the default of an argument that W"),
+        "{}",
+        found
+    );
+    // A type that is never defaulted is not affected, though its default does not pass.
+    assert_eq!(validation(types, "W(Span(1, 2));"), "");
 }
 
 #[test]
