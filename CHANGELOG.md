@@ -39,8 +39,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 - `constructo-runtime` has the module `validate`, and `codec::Error` has `note()`. It now depends on `num-bigint` and
   `num-traits`, which the numbers of a `where` need.
 - `Regex`, a basic type of patterns in I-Regexp (RFC 9485), written `Regex@"…"`, `Regex@r"…"` or `⫽…⫽`, in values,
-  types and queries. A pattern is checked when it is read. `constructo-runtime` now depends on the `regex` crate, its
-  first dependency, to match them.
+  types and queries. A pattern is checked when it is read. `constructo-runtime` now depends on the `regex` crate to
+  match them.
 - In `query`, `=~` matches a string against a regex, and is always followed by how much has to match: `full`,
   `substring`, `prefix` or `suffix`, as in `s =~ full ⫽[0-9]+⫽`.
 - Raw strings, `r"C:\dir"` and `r#"say "hi""#`, in values, types and queries. A backslash in one is only a backslash,
