@@ -9,10 +9,19 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 - In `query`, a string has no `len()`, which counted its bytes though many who write it expect characters, and
   `s.len()` is now an error that names the replacements. Use `char_count()` for the code points of a string and
   `byte_len()` for the bytes of its UTF-8, which are new. Arrays keep `len()`.
+- A typed `query` is checked much more thoroughly before it runs: the operands of every operator, the arguments of
+  methods, conditions, guards, indexes and literal patterns must fit the types. So a query such as
+  `e.name < e.count` is now refused even where no value would have reached the mistake. So are branches of an `if`,
+  arms of a `match` and elements of an array that differ in type, such as `if c then e.names else e.name endif`.
 - `Regex` is the name of a basic type, so a schema that declares its own type, constructor or type parameter of that
   name has to rename it.
 - In the API of `constructo-runtime`, `ValueKind` has the new variant `Regex`, `ValueKind::literal` gives a
   `LiteralError` rather than a temporal error, and the token `Tok::Temporal` is now `Tok::Fenced`.
+
+### Fixed
+
+- In `query`, arithmetic on a value from the data and a whole number that is written, such as `v.price * 2`, was taken
+  to give a `Nat` or an `Int`, so that `v.price * 2 > 1.5` was refused where `price` is a `Float`.
 
 ### Added
 

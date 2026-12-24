@@ -259,7 +259,10 @@ supply the types. `true`, `false` and `null` are values of the query in both.
 With `--type`, more is checked before the query runs on any value: a field or
 parameter that no constructor of the type has, a pattern whose constructor is of
 another type, a new value that cannot fit where `update` puts it, and a `match`
-that does not cover every constructor of its enum.
+that does not cover every constructor of its enum. The operands of operators, the
+arguments of methods, conditions, guards, indexes and literal patterns must fit
+the types. The branches of an `if`, the arms of a `match` and the elements of an
+array must have a common type, whichever of them would be taken.
 
 Checked and unchecked processing give the same result whenever both succeed,
 given types that agree with the distinctions that the text shows; either may
