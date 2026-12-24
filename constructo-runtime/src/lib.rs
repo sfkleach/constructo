@@ -16,7 +16,11 @@ pub mod lexer;
 pub mod limits;
 pub mod literal;
 pub mod parser;
+#[doc(hidden)]
+pub mod query;
 mod reader;
 pub mod regex;
 pub mod temporal;
+#[doc(hidden)]
+pub mod typing;
 pub mod values_text;

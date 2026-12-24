@@ -101,6 +101,8 @@ dependencies = [
 name = "constructo-runtime"
 version = "0.2.1"
 dependencies = [
+ "num-bigint",
+ "num-traits",
  "regex",
 ]
 

@@ -12,14 +12,14 @@ use super::temporal;
 use super::types::{known, Types};
 use crate::ast::{Argument, Member, TaggedBody, Value, ValueKind};
 use crate::diagnostics::{Diagnostic, Pos};
-use crate::typecheck::TemporalType;
-use crate::typecheck::{bind_arguments, Ty};
+use crate::typing::TemporalType;
+use crate::typing::{bind_arguments, Ty};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-pub(crate) mod where_check;
+pub mod where_check;
 
 /// A value with where it came from: the name of its source and, through its position, where it is in that source.
 #[derive(Debug, Clone)]
@@ -237,7 +237,7 @@ pub fn describe(value: &Value) -> String {
         ValueKind::Array(_) => "an array".to_string(),
         ValueKind::Record(_) => "a record".to_string(),
         ValueKind::Tagged { name, .. } if matches!(canonical(name), "true" | "false") => "a Bool".to_string(),
-        ValueKind::Tagged { name, .. } if crate::convert::is_const_name(name) => format!("the const {}", shown(name)),
+        ValueKind::Tagged { name, .. } if crate::query::is_const_name(name) => format!("the const {}", shown(name)),
         ValueKind::Tagged { name, .. } => format!("the constructor {}", shown(name)),
     }
 }
@@ -571,7 +571,7 @@ fn element_of(items: &[Item]) -> Option<Ty> {
     let mut element = ty_of(first);
     for i in rest {
         element = match (&element, ty_of(i)) {
-            (Some(so_far), Some(ty)) => super::typed_check::join(so_far, &ty),
+            (Some(so_far), Some(ty)) => super::types::join(so_far, &ty),
             _ => None,
         };
     }
@@ -711,7 +711,7 @@ fn deref(item: &Item) -> R<Item> {
         let ValueKind::Tagged { name, body: None } = &at.value.kind else {
             return Ok(at);
         };
-        if !crate::convert::is_const_name(name) || matches!(canonical(name), "true" | "false" | "None") {
+        if !crate::query::is_const_name(name) || matches!(canonical(name), "true" | "false" | "None") {
             return Ok(at);
         }
         let Some(typing) = typing() else {
@@ -1266,7 +1266,7 @@ fn typed_nodes(value: &Value, ty: Option<&Ty>) -> usize {
 /// a chain of consts that refer to others, each used twice, would otherwise cost a pass for every use. A const cannot
 /// refer to itself, so the counting ends.
 fn const_nodes(typing: &Typing, name: &str) -> Option<usize> {
-    if !crate::convert::is_const_name(name) || matches!(canonical(name), "true" | "false" | "None") {
+    if !crate::query::is_const_name(name) || matches!(canonical(name), "true" | "false" | "None") {
         return None;
     }
     if let Some(&count) = typing.const_nodes.borrow().get(name) {
@@ -1622,7 +1622,7 @@ fn temporal_method(
         temporal::Method::Since => {
             let other = argument()?;
             match temporal::since(&of.value.kind, &other.value.kind) {
-                Some(difference) => Ok(built(constructo_runtime::codec::int(difference).kind)),
+                Some(difference) => Ok(built(crate::codec::int(difference).kind)),
                 None => at_item(
                     &other,
                     format!(
@@ -1711,7 +1711,7 @@ fn set_path(at: &mut Value, ty: Option<Ty>, steps: &[Step], new: &Item, whole: &
             // The new value's type decides as well as its value, since a Float such as `const h: Float = 5` has the
             // text of a Nat, which would fit a Nat.
             let declared = new.ty.as_ref().filter(|t| known(t));
-            if !fits(&ty, &new.value) || declared.is_some_and(|d| !super::typed_check::compatible(d, &ty)) {
+            if !fits(&ty, &new.value) || declared.is_some_and(|d| !super::types::compatible(d, &ty)) {
                 return at_query(
                     pos,
                     format!(
@@ -1905,7 +1905,7 @@ fn fits(ty: &Ty, value: &Value) -> bool {
 /// Whether the const of the name, if it is one that the types declare, fits the type. The chain of consts that one
 /// value may name ends, since a const cannot refer to itself.
 fn const_fits(ty: &Ty, name: &str) -> bool {
-    if !crate::convert::is_const_name(name) {
+    if !crate::query::is_const_name(name) {
         return false;
     }
     let Some(typing) = typing() else { return false };
@@ -1915,7 +1915,7 @@ fn const_fits(ty: &Ty, name: &str) -> bool {
     // The type of the const decides, as it does for a value of that type: `const h: Float = 5` is a Float, which
     // does not fit a Nat, though its value would. Only without a known type does the value decide.
     match declared {
-        Some(declared) if known(declared) => super::typed_check::compatible(declared, ty),
+        Some(declared) if known(declared) => super::types::compatible(declared, ty),
         _ => fits(ty, value),
     }
 }

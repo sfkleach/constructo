@@ -18,6 +18,7 @@ use crate::xml::{encode_xml, write_document};
 use crate::xml_back::{values_from_xml, ReadError};
 use crate::xml_tree::parse_document as parse_xml;
 use crate::{syntax_diagnostic, ReadContext, Source};
+pub(crate) use constructo_runtime::query::is_const_name;
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 
@@ -662,13 +663,6 @@ pub fn encode_exact(file: &str, value: &Value) -> Result<Json, Diagnostic> {
             Json::Object(members)
         }
     })
-}
-
-/// Whether a name is a const and not a constructor. A name whose last segment starts with a lower-case letter or `_` is
-/// a const, and any other is a constructor. The qualifier, as in `a.b::red`, does not count.
-pub(crate) fn is_const_name(name: &str) -> bool {
-    let last = name.rsplit("::").next().unwrap_or(name);
-    last.chars().next().is_some_and(|c| c.is_lowercase() || c == '_')
 }
 
 fn encode_all(file: &str, values: &[Value]) -> Result<Json, Diagnostic> {

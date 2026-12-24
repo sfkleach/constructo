@@ -12,7 +12,7 @@
 //! from `MAX_DEPTH`, so that they do not refuse a document that `convert` writes from a value that the parser
 //! accepted. See `docs/decisions/0043-depth-limits-are-aligned-across-formats.md`.
 
-pub use constructo_runtime::limits::{MAX_DEPTH, MAX_GROUP_DEPTH};
+pub use constructo_runtime::limits::{MAX_DEPTH, MAX_GROUP_DEPTH, MAX_NUMBER_DIGITS, MAX_TYPED_NESTING};
 
 /// The deepest nesting of arrays and objects that the JSON parser accepts, which keeps the stacks of the parser and of
 /// the readers bounded. `json-exact` spends at most two levels on a value, as in `{"array": [...]}`, and a document of
@@ -23,12 +23,6 @@ pub const MAX_JSON_DEPTH: u32 = 2 * MAX_DEPTH + 1;
 /// bounded. `xml` spends at most three elements on a value, as in `<constructor><record><field>`, and the root element
 /// `values` is one more.
 pub const MAX_XML_DEPTH: u32 = 3 * MAX_DEPTH + 1;
-
-/// The most levels of values, and of the consts that they refer to, that `json-typed` encodes. A const can refer to
-/// another, and a long chain of them would otherwise be as deep as it is long. Each level takes a few kilobytes of
-/// stack in a debug build, so the limit is chosen to stay well inside the stack of a test thread, which is the
-/// smallest that the encoder runs on.
-pub const MAX_TYPED_NESTING: usize = 300;
 
 /// The most nodes that the `json-typed` encoding of one value may have. Depth is limited by `MAX_TYPED_NESTING`, but a
 /// const that is referred to twice by another const is written out in full each time, so the size can double at every
@@ -49,8 +43,3 @@ pub const DEFAULT_INFER_LIMIT: usize = 10_000;
 /// constructor of an enum, filled in all the way down, so a few short declarations can make one that doubles in size
 /// at each level.
 pub const DEFAULT_VALUE_LIMIT: usize = 10_000;
-
-/// The most digits that a whole number made by a query may have. Integers are unbounded, so a few multiplications, or
-/// a cast of a `Float` with a large exponent such as `1.0e999999999 as Nat`, could otherwise ask for more memory and
-/// time than any real query needs.
-pub const MAX_NUMBER_DIGITS: usize = 1_000_000;
