@@ -412,11 +412,23 @@ fn len_of_a_string_is_refused_before_any_value_when_the_types_know_it() {
     assert_eq!(typed_ok(types, none, first), "0;");
     let unknown = "#values.filter_match(|Login { password, names, .. }| password.unwrap_or(names.len() + 1).len())";
     assert!(typed_err(types, empty, unknown).contains("len"));
-    // An array keeps its `len()`, and branches that differ in type are left to the values.
+    // An array keeps its `len()`, and branches that differ in type are refused, whichever of them would be taken.
     let ok_query = "#values.filter_match(|Login { names, .. }| (if true then names else names endif).len())";
     assert_eq!(typed_ok(types, value, ok_query), "1;");
     let mixed = "#values.filter_match(|Login { names, nick, .. }| (if true then names else nick endif).len())";
-    assert_eq!(typed_ok(types, value, mixed), "1;");
+    for mixed in [
+        mixed,
+        "#values.filter_match(|Login { names, nick, .. }| (match 1 with 1 => names, _ => nick endmatch).len())",
+        "#values.filter_match(|Login { names, nick, .. }| [names, nick])",
+        "#values.filter_match(|Login { names, nick, password }| password.unwrap_or(\"\") in [names, nick])",
+    ] {
+        let e = typed_err(types, value, mixed);
+        assert!(
+            e.starts_with("before any value") && e.contains("no common type"),
+            "{}",
+            e
+        );
+    }
 }
 
 #[test]
@@ -1935,4 +1947,92 @@ fn the_types_of_a_match_are_checked_before_any_value() {
         let error = typed(types, "", query, Some("E")).expect_err(query);
         assert!(error.contains(expected), "{query}: {error}");
     }
+}
+
+#[test]
+fn a_typed_query_refuses_operands_that_the_types_show_do_not_fit() {
+    let types = "enum Colour = Red, Green;\n\
+                 enum E = E { n: Nat, i: Int, f: Float, s: String, b: Bool, c: Colour, list: [Nat], o: Nat? };";
+    let checked = |body: &str| {
+        let query = format!("#values.map(|e| {body})");
+        typed(types, "", &query, Some("E"))
+    };
+    for (body, expected) in [
+        ("e.s < e.n", "no common type"),
+        ("e.n + e.s", "no common type"),
+        ("e.n < e.f", "no common type"),
+        ("e.n + 1.5", "no common type"),
+        ("e.n - e.i", "no common type"),
+        ("e.s - e.s", "- needs numbers"),
+        ("e.b + 1", "+ needs numbers"),
+        ("e.b < e.b", "< compares numbers"),
+        ("e.s == e.n", "no common type"),
+        ("e.c == e.o", "no common type"),
+        ("e.s && true", "&& needs a Bool"),
+        ("e.n or e.b", "|| needs a Bool"),
+        ("!e.n", "! needs a Bool"),
+        ("-e.s", "- needs a number"),
+        ("e.s as Int", "as needs a number"),
+        ("if e.n then 1 else 2 endif", "A condition needs a Bool"),
+        ("match e.n with x if x => 1, _ => 2 endmatch", "A guard needs a Bool"),
+        ("match e.n with \"a\" => 1, _ => 2 endmatch", "never matches"),
+        ("e.s[0]", "An index needs an array"),
+        ("e.list[e.i]", "An index needs a Nat"),
+        ("e.n.len()", "has no method len"),
+        ("e.c.len()", "has no method len"),
+        ("e.list.is_some()", "has no method is_some"),
+        ("e.s.starts_with(e.n)", "starts_with needs a String"),
+        ("e.list.get(e.s)", "get needs a Nat"),
+        ("e.s in e.list", "no common type"),
+        ("e.s in [1, 2]", "no common type"),
+        ("e.s in 1..3", "no common type"),
+        ("e.list.contains(e.s)", "no common type"),
+        ("e.list.iter().filter(|x| x).count()", "filter needs a Bool"),
+        ("e.list.iter().any(|x| x + 1)", "any needs a Bool"),
+    ] {
+        let error = checked(body).expect_err(body);
+        assert!(error.starts_with("before any value"), "{body}: {error}");
+        assert!(error.contains(expected), "{body}: {error}");
+    }
+    for body in [
+        "e.n + 1 > e.n",
+        "e.i + 1 < 2",
+        "e.f * 2 > 1.5",
+        "e.n as Float < e.f",
+        "-e.n < e.i",
+        "e.s + \"x\" == e.s",
+        "e.b and not(e.s =~ full ⫽a⫽) or e.n == 0",
+        "e.c == Red",
+        "e.o == None",
+        "e.n in e.list and e.n in 1..=3",
+        "e.list.iter().all(|x| x < e.n)",
+        "match e.o { Some(x) => x > 0, None => false }",
+    ] {
+        checked(body).unwrap_or_else(|error| panic!("{body}: {error}"));
+    }
+}
+
+#[test]
+fn a_whole_number_adapts_to_data_of_any_kind_in_arithmetic() {
+    let input = "{ price: 2.0 };";
+    for query in [
+        "#values.map(|v| v.price * 2 > 1.5)",
+        "#values.map(|v| 1 + v.price > 2.5)",
+    ] {
+        assert_eq!(ok(input, query), "true;", "{query}");
+    }
+    assert!(err("{ price: 2 };", "#values.map(|v| v.price * 2 > 1.5)").contains("Nat"));
+}
+
+#[test]
+fn nested_membership_is_checked_without_doubling_the_work_at_each_level() {
+    // The parser is allowed the stack of a main thread, which a test thread is smaller than in a debug build.
+    crate::test_support::on_a_main_sized_stack(|| {
+        let mut set = "1".to_string();
+        for _ in 0..40 {
+            set = format!("(if {set} in [1] then 1 else 2 endif)");
+        }
+        let query = format!("#values.map(|n| n in [{set}])");
+        assert_eq!(typed("enum E = E;", "", &query, Some("Nat")).unwrap(), "");
+    });
 }

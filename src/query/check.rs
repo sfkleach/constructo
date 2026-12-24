@@ -29,6 +29,8 @@ pub enum Fixed {
     Array,
     /// A constructor, which cannot be told from another without the types.
     Ctor,
+    /// A value of a type parameter, which supports only what every type does. Only the types give one.
+    Opaque,
 }
 
 impl Fixed {
@@ -72,6 +74,7 @@ impl Fixed {
             Fixed::Record => "a record".to_string(),
             Fixed::Array => "an array".to_string(),
             Fixed::Ctor => "a constructor".to_string(),
+            Fixed::Opaque => "a value of a type parameter".to_string(),
         }
     }
 
@@ -83,14 +86,14 @@ impl Fixed {
     }
 }
 
-fn widens(from: NumKind, to: NumKind) -> bool {
+pub(super) fn widens(from: NumKind, to: NumKind) -> bool {
     matches!(
         (from, to),
         (NumKind::Nat, NumKind::Int) | (NumKind::Nat, NumKind::Float) | (NumKind::Int, NumKind::Float)
     )
 }
 
-fn compatible_numbers(a: NumKind, a_lit: bool, b: NumKind, b_lit: bool) -> bool {
+pub(super) fn compatible_numbers(a: NumKind, a_lit: bool, b: NumKind, b_lit: bool) -> bool {
     a == b || (a_lit && widens(a, b)) || (b_lit && widens(b, a))
 }
 
@@ -205,7 +208,7 @@ const TEMPORAL: [TemporalType; 4] = [
 ];
 
 /// The name of the type as a message gives it.
-fn article(ty: TemporalType) -> &'static str {
+pub(super) fn article(ty: TemporalType) -> &'static str {
     match ty {
         TemporalType::Date => "a Date",
         TemporalType::TimeOfDay => "a TimeOfDay",
@@ -262,7 +265,7 @@ fn value_method(name: &str) -> Option<(Arg, K)> {
 
 /// Whether a value of a kind has a method. A constructor may have an array body, or be an Option, so it is allowed
 /// the methods of either, and the value is checked when it arrives.
-fn receiver_has(name: &str, kind: Fixed) -> bool {
+pub(super) fn receiver_has(name: &str, kind: Fixed) -> bool {
     match name {
         "contains" => matches!(kind, Fixed::Str | Fixed::Array | Fixed::Ctor),
         "starts_with" | "ends_with" | "trim" | "to_lowercase" | "to_uppercase" | "char_strings" | "split" => {
@@ -570,6 +573,9 @@ impl Checker {
             }
             // A result of two literals is still a literal.
             return Ok(match (a, b, both) {
+                // A whole number that is written adapts to the data that it meets, so the data decides the kind.
+                (K::Any, K::Fixed(Fixed::Num(NumKind::Nat | NumKind::Int, true)), _)
+                | (K::Fixed(Fixed::Num(NumKind::Nat | NumKind::Int, true)), K::Any, _) => K::Any,
                 (K::Fixed(Fixed::Num(_, true)), K::Fixed(Fixed::Num(_, true)), K::Fixed(Fixed::Num(k, _))) => {
                     K::Fixed(Fixed::Num(k, true))
                 }

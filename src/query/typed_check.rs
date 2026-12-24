@@ -7,7 +7,9 @@
 //! fields, parameters and elements of a known type, and from the constructor in a pattern. Where no type is known it
 //! says nothing, and the evaluator checks each value as it arrives.
 
+use super::check::{article, compatible_numbers, receiver_has, widens, Fixed};
 use super::eval::canonical;
+use super::number::kind_of;
 use super::parser::QUERY_NAME;
 use super::syntax::*;
 use super::temporal;
@@ -51,7 +53,7 @@ fn ty_text(ty: &Ty) -> String {
         Ty::Regex => "Regex".to_string(),
         Ty::Array(element) => format!("[{}]", ty_text(element)),
         Ty::Record(_) => "a record".to_string(),
-        Ty::Enum(name, _) => shown(name).to_string(),
+        Ty::Enum(name, _) => shown(name).trim_start_matches(OPAQUE).to_string(),
         _ => "a type that is not known".to_string(),
     }
 }
@@ -79,17 +81,15 @@ struct Checker<'t> {
 }
 
 impl Checker<'_> {
-    fn lookup(&self, name: &str) -> Option<Ty> {
-        self.scope
-            .iter()
-            .rev()
-            .find(|(n, _)| n == name)
-            .and_then(|(_, ty)| ty.clone())
-    }
-
     /// The type of a field of a value of a type. It is an error if no constructor of the type has the field. The type
     /// is known if every constructor that has the field gives it the same type.
     fn field(&self, ty: &Ty, name: &str, pos: Pos) -> R<Option<Ty>> {
+        if is_opaque(ty) {
+            return fail(
+                pos,
+                format!("A value of the type parameter {} has no field {}", ty_text(ty), name),
+            );
+        }
         match ty {
             Ty::Record(fields) => match fields.iter().find(|(n, _)| n == name) {
                 Some((_, t)) => Ok(Some(t.clone())),
@@ -186,7 +186,10 @@ impl Checker<'_> {
         let pos = expr.pos;
         match &expr.kind {
             ExprKind::Values => Ok(TK::Iter(self.target.clone())),
-            ExprKind::Var(name) => val(self.lookup(name)),
+            ExprKind::Var(name) => val(match self.scope.iter().rev().find(|(n, _)| n == name) {
+                Some((_, ty)) => ty.clone(),
+                None => matches!(name.as_str(), "true" | "false").then(bool_type),
+            }),
             ExprKind::Const(name) => val(self.types.constant(name).and_then(|(_, ty)| ty.clone())),
             ExprKind::Lit(lit) => val(Some(match lit {
                 Lit::Str(_) => Ty::Str,
@@ -231,19 +234,25 @@ impl Checker<'_> {
                 val(self.types.ctor_type(name, None))
             }
             ExprKind::Record { fields, base } => {
+                let mut types = Vec::new();
                 for f in fields {
-                    self.value(&f.value)?;
+                    types.extend(self.value(&f.value)?.map(|ty| (f.name.clone(), ty)));
                 }
                 if let Some(base) = base {
-                    self.value(base)?;
+                    let ty = self.value(base)?;
+                    wanted("..", "a record", base, &ty, |f| f == Fixed::Record)?;
+                    return val(None);
                 }
-                val(None)
+                val((types.len() == fields.len()).then(|| Ty::Record(std::rc::Rc::new(types))))
             }
             ExprKind::Array(items) => {
+                let mut found = Vec::new();
                 for item in items {
-                    self.value(item)?;
+                    found.push((item, self.value(item)?));
                 }
-                val(None)
+                agreeing("The elements of an array are", &found)?;
+                let element = branch_type(&found);
+                val(element.map(|t| Ty::Array(std::rc::Rc::new(t))))
             }
             ExprKind::Field(of, name) => match self.value(of)? {
                 Some(ty) => val(self.field(&ty, name, pos)?),
@@ -255,69 +264,42 @@ impl Checker<'_> {
             },
             ExprKind::Index(of, index) => {
                 let ty = self.value(of)?;
-                self.value(index)?;
+                let at = self.value(index)?;
+                a_nat("An index", index, &at)?;
+                wanted("An index", "an array before it", of, &ty, |f| {
+                    matches!(f, Fixed::Array | Fixed::Ctor)
+                })?;
                 val(ty.and_then(|t| self.element(&t)))
             }
             ExprKind::Method { receiver, name, args } => self.method(receiver, name, args),
             ExprKind::Closure(_) => val(None),
-            ExprKind::Unary(_, operand) | ExprKind::Cast(operand, _) => {
-                self.value(operand)?;
-                val(None)
+            ExprKind::Unary(UnOp::Not, operand) => {
+                let ty = self.value(operand)?;
+                a_bool("!", operand, &ty)?;
+                val(Some(bool_type()))
+            }
+            ExprKind::Unary(UnOp::Neg, operand) => {
+                let ty = self.value(operand)?;
+                wanted("-", "a number", operand, &ty, |f| matches!(f, Fixed::Num(..)))?;
+                val(ty.map(|t| if matches!(t, Ty::Nat) { Ty::Int } else { t }))
+            }
+            ExprKind::Cast(operand, to) => {
+                let ty = self.value(operand)?;
+                wanted("as", "a number", operand, &ty, |f| matches!(f, Fixed::Num(..)))?;
+                val(Some(number_type(*to)))
             }
             ExprKind::Range { .. } => fail(pos, super::check::RANGE_NOT_A_VALUE),
-            ExprKind::Binary(BinOp::In, x, set) => {
-                let of = self.value(x)?;
-                match &set.kind {
-                    ExprKind::Range { start, end, .. } => {
-                        for bound in [start, end] {
-                            let ty = self.value(bound)?;
-                            comparable("in", pos, (x, &of), (bound, &ty))?;
-                        }
-                    }
-                    _ => {
-                        // Only an array or a constructor, which can hold the value, is on the right of an `in`.
-                        if let Some(ty) = self.value(set)? {
-                            if !matches!(ty, Ty::Array(_) | Ty::Record(_) | Ty::Enum(..)) {
-                                return fail(
-                                    set.pos,
-                                    format!(
-                                        "in needs an array or a range on its right, and was given a {}",
-                                        ty_text(&ty)
-                                    ),
-                                );
-                            }
-                        }
-                    }
-                }
-                val(None)
-            }
-            ExprKind::Binary(BinOp::Regex(_), a, b) => {
-                if let Some(ty) = self.value(a)?.filter(|ty| known(ty) && !matches!(ty, Ty::Str)) {
-                    return fail(a.pos, super::check::needs_string(&with_article(&ty_text(&ty))));
-                }
-                if let Some(ty) = self.value(b)?.filter(|ty| known(ty) && !matches!(ty, Ty::Regex)) {
-                    return fail(b.pos, super::check::needs_regex(&with_article(&ty_text(&ty))));
-                }
-                val(None)
-            }
-            ExprKind::Binary(op, a, b) => {
-                let left = self.value(a)?;
-                let right = self.value(b)?;
-                // A date or time is only ever compared with another of its own type, so a mismatch that the types
-                // show is refused before the query runs.
-                if matches!(op, BinOp::Eq | BinOp::Ne) || op.is_ordering() {
-                    comparable(op.symbol(), pos, (a, &left), (b, &right))?;
-                }
-                val(None)
-            }
+            ExprKind::Binary(op, a, b) => self.binary(*op, a, b, pos),
             ExprKind::If { branches, otherwise } => {
                 let mut found = Vec::new();
                 for (cond, then) in branches {
-                    self.value(cond)?;
-                    found.push(self.value(then)?);
+                    let ty = self.value(cond)?;
+                    a_bool("A condition", cond, &ty)?;
+                    found.push((then, self.value(then)?));
                 }
-                found.push(self.value(otherwise)?);
-                val(common_type(found))
+                found.push((&**otherwise, self.value(otherwise)?));
+                agreeing("The branches give", &found)?;
+                val(branch_type(&found))
             }
             ExprKind::Match { scrutinee, arms } => {
                 let ty = self.value(scrutinee)?;
@@ -326,25 +308,128 @@ impl Checker<'_> {
                     let mark = self.scope.len();
                     self.pattern(&arm.pattern, ty.as_ref())?;
                     if let Some(guard) = &arm.guard {
-                        self.value(guard)?;
+                        let guarded = self.value(guard)?;
+                        a_bool("A guard", guard, &guarded)?;
                     }
-                    found.push(self.value(&arm.body)?);
+                    found.push((&arm.body, self.value(&arm.body)?));
                     self.scope.truncate(mark);
                 }
                 if let Some(ty) = &ty {
                     self.exhaustive(ty, arms, pos)?;
                 }
-                val(common_type(found))
+                agreeing("The arms give", &found)?;
+                val(branch_type(&found))
             }
             ExprKind::Matches(subject, pattern) => {
                 let ty = self.value(subject)?;
                 let mark = self.scope.len();
                 self.pattern(pattern, ty.as_ref())?;
                 self.scope.truncate(mark);
-                val(None)
+                val(Some(bool_type()))
             }
             ExprKind::Assign { .. } => val(None),
         }
+    }
+
+    fn binary(&mut self, op: BinOp, a: &Expr, b: &Expr, pos: Pos) -> R<TK> {
+        if op == BinOp::In {
+            return self.membership("in", a, b, pos);
+        }
+        let left = self.value(a)?;
+        let right = self.value(b)?;
+        match op {
+            BinOp::Regex(_) => {
+                if let Some(ty) = left.as_ref().filter(|ty| !matches!(ty, Ty::Str)) {
+                    return fail(a.pos, super::check::needs_string(&with_article(&ty_text(ty))));
+                }
+                if let Some(ty) = right.as_ref().filter(|ty| !matches!(ty, Ty::Regex)) {
+                    return fail(b.pos, super::check::needs_regex(&with_article(&ty_text(ty))));
+                }
+                val(Some(bool_type()))
+            }
+            BinOp::And | BinOp::Or => {
+                a_bool(op.symbol(), a, &left)?;
+                a_bool(op.symbol(), b, &right)?;
+                val(Some(bool_type()))
+            }
+            _ if op.is_arithmetic() => {
+                let allowed = |f: Fixed| matches!(f, Fixed::Num(..)) || (op == BinOp::Add && f == Fixed::Str);
+                wanted(op.symbol(), "numbers", a, &left, allowed)?;
+                wanted(op.symbol(), "numbers", b, &right, allowed)?;
+                let said = format!("{} is given", op.symbol());
+                together(&said, pos, (a, &left), (b, &right))?;
+                // The result is of the kind of a value, to which a literal adapts. Of two literals it is a literal
+                // still, which `literal_number` knows, and a string that is added to is a string.
+                let value = [(a, &left), (b, &right)]
+                    .into_iter()
+                    .find(|(_, ty)| ty.is_some())
+                    .and_then(|(_, ty)| ty.clone());
+                val(value.or_else(|| (fixed(a, &left) == Some(Fixed::Str)).then_some(Ty::Str)))
+            }
+            _ => {
+                // A date or time is only ever compared with another of its own type, so a mismatch that the types
+                // show is refused before the query runs.
+                comparable(op.symbol(), pos, (a, &left), (b, &right))?;
+                if op.is_ordering() {
+                    ordered(op.symbol(), a, &left)?;
+                    ordered(op.symbol(), b, &right)?;
+                }
+                together(&format!("{} is given", op.symbol()), pos, (a, &left), (b, &right))?;
+                val(Some(bool_type()))
+            }
+        }
+    }
+
+    /// `x in set`, which is also `set.contains(x)`.
+    fn membership(&mut self, symbol: &str, x: &Expr, set: &Expr, pos: Pos) -> R<TK> {
+        let of = self.value(x)?;
+        match &set.kind {
+            ExprKind::Range { start, end, .. } => {
+                ordered(symbol, x, &of)?;
+                for bound in [start, end] {
+                    let ty = self.value(bound)?;
+                    comparable(symbol, pos, (x, &of), (bound, &ty))?;
+                    ordered(symbol, bound, &ty)?;
+                    together(&format!("{} is given", symbol), bound.pos, (x, &of), (bound, &ty))?;
+                }
+            }
+            // The items are checked here and only here, since checking the array and then its items would double the
+            // work at every `in` that is nested in an item.
+            ExprKind::Array(items) => {
+                let mut found = Vec::new();
+                for item in items {
+                    let ty = self.value(item)?;
+                    together(&format!("{} is given", symbol), item.pos, (x, &of), (item, &ty))?;
+                    found.push((item, ty));
+                }
+                agreeing("The elements of an array are", &found)?;
+            }
+            _ => {
+                // Only an array or a constructor, which can hold the value, is on the right of an `in`.
+                let ty = self.value(set)?;
+                if let Some(ty) = &ty {
+                    if !matches!(ty, Ty::Array(_) | Ty::Record(_) | Ty::Enum(..)) || is_opaque(ty) {
+                        return fail(
+                            set.pos,
+                            format!(
+                                "{} needs an array or a range on its right, and was given {}",
+                                symbol,
+                                with_article(&ty_text(ty))
+                            ),
+                        );
+                    }
+                }
+                if let Some(element) = ty.and_then(|t| self.element(&t)) {
+                    together(
+                        &format!("{} is given", symbol),
+                        pos,
+                        (x, &of),
+                        (set, &Some(element).filter(known)),
+                    )?;
+                }
+            }
+        }
+        val(Some(bool_type()))
     }
 
     /// A method of a receiver that the types show to be a date or time.
@@ -383,16 +468,14 @@ impl Checker<'_> {
 
     fn method(&mut self, receiver: &Expr, name: &str, args: &[Expr]) -> R<TK> {
         if let ExprKind::Range { start, end, .. } = &receiver.kind {
+            if name == "contains" {
+                return match args {
+                    [x] => self.membership("contains", x, receiver, x.pos),
+                    _ => val(None),
+                };
+            }
             let low = self.value(start)?;
             let high = self.value(end)?;
-            for a in args {
-                let ty = self.value(a)?;
-                if name == "contains" {
-                    for (bound, bound_ty) in [(start, &low), (end, &high)] {
-                        comparable("contains", a.pos, (a, &ty), (bound, bound_ty))?;
-                    }
-                }
-            }
             if name == "iter" {
                 iterable(start, &low)?;
                 iterable(end, &high)?;
@@ -407,6 +490,9 @@ impl Checker<'_> {
         if let TK::Val(Some(Ty::Temporal(ty))) = &r {
             return self.temporal_method(*ty, receiver.pos, name, args);
         }
+        if let TK::Val(ty) = &r {
+            self.receiver(receiver, ty, name)?;
+        }
         let closure = args.first().and_then(|a| match &a.kind {
             ExprKind::Closure(c) => Some(c.clone()),
             _ => None,
@@ -418,6 +504,23 @@ impl Checker<'_> {
                 given.push(self.value(a)?);
             }
         }
+        if let (Some(arg), Some(ty)) = (args.first(), given.first()) {
+            match name {
+                "take" | "skip" | "nth" | "get" => a_nat(name, arg, ty)?,
+                "split" | "starts_with" | "ends_with" => wanted(name, "a String", arg, ty, |f| f == Fixed::Str)?,
+                "contains" => match &r {
+                    TK::Val(Some(Ty::Str)) => wanted(name, "a String", arg, ty, |f| f == Fixed::Str)?,
+                    TK::Val(Some(of)) => {
+                        let element = self.element(of).filter(known);
+                        if element.is_some() {
+                            together("contains is given", arg.pos, (arg, ty), (receiver, &element))?;
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
         match r {
             TK::Iter(element) => {
                 let body = match &closure {
@@ -425,6 +528,14 @@ impl Checker<'_> {
                     Some(c) => self.closure(c, element.as_ref())?,
                     None => None,
                 };
+                if let Some(c) = &closure {
+                    match name {
+                        "filter" | "any" | "all" | "find" => a_bool(name, &c.body, &body)?,
+                        "filter_map" => wanted(name, "an Option", &c.body, &body, |f| f == Fixed::Ctor)?,
+                        "flat_map" => wanted(name, "an array", &c.body, &body, |f| f == Fixed::Array)?,
+                        _ => {}
+                    }
+                }
                 Ok(match name {
                     "map" | "filter_match" => TK::Iter(body),
                     "walk_match" => TK::Iter(element),
@@ -434,6 +545,7 @@ impl Checker<'_> {
                     }
                     "collect" => TK::Val(element.map(|t| Ty::Array(std::rc::Rc::new(t)))),
                     "count" => TK::Val(Some(Ty::Nat)),
+                    "any" | "all" => TK::Val(Some(bool_type())),
                     "next" | "nth" | "last" | "find" => TK::Val(element.map(option_of)),
                     _ => TK::Val(None),
                 })
@@ -454,6 +566,10 @@ impl Checker<'_> {
                 })),
                 "len" if matches!(ty, Some(Ty::Str)) => fail(receiver.pos, super::check::STRING_LEN),
                 "len" | "char_count" | "byte_len" => Ok(TK::Val(Some(Ty::Nat))),
+                "is_empty" | "is_some" | "is_none" | "contains" | "starts_with" | "ends_with" => {
+                    Ok(TK::Val(Some(bool_type())))
+                }
+                "trim" | "to_lowercase" | "to_uppercase" => Ok(TK::Val(Some(Ty::Str))),
                 "update" => {
                     if let Some(c) = &closure {
                         self.update(c, ty.as_ref())?;
@@ -468,6 +584,37 @@ impl Checker<'_> {
                 }
             },
         }
+    }
+
+    /// Refuses a method that no value of the type of the receiver has.
+    fn receiver(&self, receiver: &Expr, ty: &Option<Ty>, name: &str) -> R<()> {
+        let Some(found) = fixed(receiver, ty) else {
+            return Ok(());
+        };
+        let mut has = receiver_has(name, found);
+        // The types tell one constructor from another: only some have the methods of an array, and only `Option` has
+        // its own. An enum that is not declared, as `Option` is not in a run without the prelude, is left to the data.
+        if let Some(Ty::Enum(enum_name, _)) = ty {
+            if let Some(decl) = self.types.enum_decl(enum_name) {
+                if found == Fixed::Ctor {
+                    has = match name {
+                        "len" | "first" | "last" | "get" | "iter" | "is_empty" | "contains" => {
+                            decl.variants.iter().any(|v| matches!(v.body, VariantBody::Array(_)))
+                        }
+                        "is_some" | "is_none" | "unwrap_or" => is_option(enum_name),
+                        _ => has,
+                    };
+                }
+            }
+        }
+        // `len` of a string is refused later, with the names of the two counts.
+        if has || (name == "len" && found == Fixed::Str) {
+            return Ok(());
+        }
+        fail(
+            receiver.pos,
+            format!("{} has no method {}", capitalised(&a_value(receiver, ty)), name),
+        )
     }
 
     /// Checks a closure whose parameter has a type, if it is known, and gives the type of its body.
@@ -728,7 +875,29 @@ impl Checker<'_> {
                     _ => Ok(()),
                 }
             }
-            PatternKind::Wild | PatternKind::Lit(_) => Ok(()),
+            PatternKind::Wild => Ok(()),
+            PatternKind::Lit(lit) => {
+                let found = match lit {
+                    Lit::Nat(t) | Lit::Int(t) | Lit::Float(t) => Fixed::Num(kind_of(t), true),
+                    Lit::Str(_) => Fixed::Str,
+                    Lit::Fenced(_) => return Ok(()),
+                };
+                let agreed = ty.and_then(fixed_of).is_none_or(|of| match (of, found) {
+                    (Fixed::Num(k, lit), Fixed::Num(l, other)) => compatible_numbers(k, lit, l, other),
+                    (of, found) => of == found,
+                });
+                match ty {
+                    Some(ty) if !agreed => fail(
+                        pattern.pos,
+                        format!(
+                            "{} never matches a value of {}",
+                            capitalised(&found.describe()),
+                            ty_text(ty)
+                        ),
+                    ),
+                    _ => Ok(()),
+                }
+            }
             PatternKind::Bind(name) => {
                 self.scope.push((name.clone(), ty.cloned()));
                 Ok(())
@@ -905,6 +1074,208 @@ fn covers(pattern: &Pattern, covered: &mut Vec<String>) -> bool {
     }
 }
 
+/// What marks the name of the type that stands for a type parameter, which no name in a types file can start with.
+const OPAQUE: char = '%';
+
+/// The type of a value of a type parameter, which is checked as supporting only what every type does.
+pub fn opaque_type(name: &str) -> Ty {
+    Ty::Enum(format!("{}{}", OPAQUE, name), std::rc::Rc::new(Vec::new()))
+}
+
+fn is_opaque(ty: &Ty) -> bool {
+    matches!(ty, Ty::Enum(name, _) if name.starts_with(OPAQUE))
+}
+
+/// The name that the types give the `Bool` of the prelude.
+const BOOL: &str = "Bool@constructo.prelude";
+
+fn bool_type() -> Ty {
+    Ty::Enum(BOOL.to_string(), std::rc::Rc::new(Vec::new()))
+}
+
+/// What a type fixes about its values, in the terms of the untyped check.
+fn fixed_of(ty: &Ty) -> Option<Fixed> {
+    Some(match ty {
+        Ty::Nat => Fixed::Num(NumKind::Nat, false),
+        Ty::Int => Fixed::Num(NumKind::Int, false),
+        Ty::Float => Fixed::Num(NumKind::Float, false),
+        Ty::Str => Fixed::Str,
+        Ty::Temporal(temporal) => Fixed::Temporal(article(*temporal)),
+        Ty::Regex => Fixed::Regex,
+        Ty::Array(_) => Fixed::Array,
+        Ty::Record(_) => Fixed::Record,
+        Ty::Enum(..) if is_opaque(ty) => Fixed::Opaque,
+        Ty::Enum(name, _) if shown(name) == "Bool" => Fixed::Bool,
+        Ty::Enum(..) => Fixed::Ctor,
+        _ => return None,
+    })
+}
+
+/// The type of a number of a kind.
+fn number_type(kind: NumKind) -> Ty {
+    match kind {
+        NumKind::Nat => Ty::Nat,
+        NumKind::Int => Ty::Int,
+        NumKind::Float => Ty::Float,
+    }
+}
+
+/// The kind of a number that the expression writes, which adapts to the kind that it meets: a literal, its negation, or
+/// arithmetic on literals.
+fn literal_number(expr: &Expr) -> Option<NumKind> {
+    match &expr.kind {
+        ExprKind::Lit(Lit::Nat(t) | Lit::Int(t) | Lit::Float(t)) => Some(kind_of(t)),
+        ExprKind::Unary(UnOp::Neg, operand) => literal_number(operand).map(|k| match k {
+            NumKind::Nat => NumKind::Int,
+            k => k,
+        }),
+        ExprKind::Binary(op, a, b) if op.is_arithmetic() => {
+            let (a, b) = (literal_number(a)?, literal_number(b)?);
+            Some(if widens(a, b) { b } else { a })
+        }
+        _ => None,
+    }
+}
+
+/// What is fixed of the value of an expression, by its type where that is known and otherwise by how it is written.
+fn fixed(expr: &Expr, ty: &Option<Ty>) -> Option<Fixed> {
+    if let Some(ty) = ty {
+        return fixed_of(ty);
+    }
+    if let Some(kind) = literal_number(expr) {
+        return Some(Fixed::Num(kind, true));
+    }
+    match &expr.kind {
+        ExprKind::Lit(Lit::Str(_)) => Some(Fixed::Str),
+        ExprKind::Record { .. } => Some(Fixed::Record),
+        ExprKind::Array(_) => Some(Fixed::Array),
+        _ => None,
+    }
+}
+
+/// What is said of a value in a message.
+fn a_value(expr: &Expr, ty: &Option<Ty>) -> String {
+    match ty {
+        Some(ty) if is_opaque(ty) => format!("a value of the type parameter {}", ty_text(ty)),
+        Some(ty @ Ty::Enum(..)) if fixed_of(ty) == Some(Fixed::Ctor) => format!("a value of {}", ty_text(ty)),
+        _ => fixed(expr, ty).map_or_else(|| "a value".to_string(), Fixed::describe),
+    }
+}
+
+/// Refuses two values that no comparison, arithmetic or set of branches can have together. Numbers are strict, though a
+/// literal adapts. A value of which nothing is fixed goes with anything.
+fn together(said: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty>)) -> R<()> {
+    let (Some(x), Some(y)) = (fixed(a.0, a.1), fixed(b.0, b.1)) else {
+        return Ok(());
+    };
+    let agreed = match (x, y) {
+        (Fixed::Num(k, lit), Fixed::Num(l, other)) => compatible_numbers(k, lit, l, other),
+        (Fixed::Bool, Fixed::Bool) => true,
+        _ => {
+            x == y
+                && match (a.1, b.1) {
+                    (Some(a), Some(b)) => compatible(a, b) || compatible(b, a),
+                    _ => true,
+                }
+        }
+    };
+    if agreed {
+        return Ok(());
+    }
+    let (mut first, mut second) = (a_value(a.0, a.1), a_value(b.0, b.1));
+    // Two records or two arrays are described alike, so their types are what tells them apart.
+    if let (true, Some(x), Some(y)) = (first == second, a.1, b.1) {
+        (first, second) = (ty_text(x), ty_text(y));
+    }
+    fail(
+        pos,
+        format!("{} {} and {}, which have no common type", said, first, second),
+    )
+}
+
+/// Refuses branches of an `if`, arms of a `match` or elements of an array of which any two have no type together, at
+/// the later of the two. Every pair has to agree, since a literal adapts to a type that another literal does not. One
+/// that is like an earlier one is not kept to compare with, so that a long array of like elements is not compared pair
+/// by pair.
+fn agreeing(said: &str, found: &[(&Expr, Option<Ty>)]) -> R<()> {
+    let mut unlike: Vec<(&Expr, &Option<Ty>)> = Vec::new();
+    for (expr, ty) in found {
+        let Some(kind) = fixed(expr, ty) else {
+            continue;
+        };
+        for (earlier, earlier_ty) in &unlike {
+            together(said, expr.pos, (earlier, earlier_ty), (expr, ty))?;
+        }
+        let alike = |(e, t): &(&Expr, &Option<Ty>)| {
+            fixed(e, t) == Some(kind)
+                && match (t, ty) {
+                    (Some(a), Some(b)) => same(a, b),
+                    (a, b) => a.is_none() && b.is_none(),
+                }
+        };
+        if !unlike.iter().any(alike) {
+            unlike.push((expr, ty));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a value that is shown not to be of a kind that is wanted.
+fn wanted(what: &str, needs: &str, expr: &Expr, ty: &Option<Ty>, allowed: impl Fn(Fixed) -> bool) -> R<()> {
+    match fixed(expr, ty) {
+        Some(found) if !allowed(found) => fail(
+            expr.pos,
+            format!("{} needs {}, and this is {}", what, needs, a_value(expr, ty)),
+        ),
+        _ => Ok(()),
+    }
+}
+
+fn a_bool(what: &str, expr: &Expr, ty: &Option<Ty>) -> R<()> {
+    wanted(what, "a Bool", expr, ty, |f| f == Fixed::Bool)
+}
+
+fn a_nat(what: &str, expr: &Expr, ty: &Option<Ty>) -> R<()> {
+    wanted(what, "a Nat", expr, ty, |f| matches!(f, Fixed::Num(NumKind::Nat, _)))
+}
+
+/// The type that the branches of an `if` or a `match`, or the elements of an array, have together: that of those whose
+/// type is known, if they agree and every other one is a literal number that adapts to it. Otherwise there is no type,
+/// as when one widens to another.
+fn branch_type(branches: &[(&Expr, Option<Ty>)]) -> Option<Ty> {
+    let ty = branches.iter().find_map(|(_, t)| t.as_ref())?;
+    let all = branches.iter().all(|(e, t)| match t {
+        Some(t) => same(t, ty),
+        None => literal_number(e).is_some() && matches!(ty, Ty::Nat | Ty::Int | Ty::Float),
+    });
+    all.then(|| ty.clone())
+}
+
+/// Refuses a value that `<` and `in` do not compare: they compare numbers, strings, and dates and times.
+fn ordered(symbol: &str, expr: &Expr, ty: &Option<Ty>) -> R<()> {
+    match fixed(expr, ty) {
+        Some(f) if !matches!(f, Fixed::Num(..) | Fixed::Str | Fixed::Temporal(_)) => fail(
+            expr.pos,
+            format!(
+                "{} compares numbers, strings, dates or times, and this is {}",
+                symbol,
+                a_value(expr, ty)
+            ),
+        ),
+        _ => Ok(()),
+    }
+}
+
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .chain(chars)
+        .collect()
+}
+
 /// The name of a type with the article that it takes in a message, as `an Int`.
 fn with_article(name: &str) -> String {
     let article = if name.starts_with(['A', 'E', 'I', 'O']) {
@@ -1007,21 +1378,6 @@ fn is_option(name: &str) -> bool {
     name == OPTION || name == "Option"
 }
 
-/// The type that every one of the branches of an `if` or a `match` has, if each is known and they agree, and otherwise
-/// none, since the branch that is taken is only known when the query runs.
-fn common_type(branches: Vec<Option<Ty>>) -> Option<Ty> {
-    let mut common: Option<Ty> = None;
-    for branch in branches {
-        let branch = branch?;
-        match &common {
-            None => common = Some(branch),
-            Some(found) if same(found, &branch) => {}
-            Some(_) => return None,
-        }
-    }
-    common
-}
-
 fn same(a: &Ty, b: &Ty) -> bool {
     agree(a, b, false)
 }
@@ -1116,5 +1472,46 @@ pub(super) fn compatible(new: &Ty, at: &Ty) -> bool {
             x == y && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| compatible(p, q))
         }
         (x, y) => agree(x, y, true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::{parse_file, Experimental};
+
+    /// Checks a query on a value of the type parameter `T`, which is all that is known of it.
+    fn on_a_parameter(query: &str) -> R<()> {
+        let parsed = parse_file("enum E = E;", Experimental::default())
+            .1
+            .expect("the types parse");
+        let types = Types::from_parsed(&[parsed], &crate::typecheck::Env::new([], []));
+        let expr = super::super::prepare(query, true)?;
+        check_typed(&expr, &types, Some(&opaque_type("T")))
+    }
+
+    #[test]
+    fn a_value_of_a_type_parameter_supports_only_what_every_type_does() {
+        for query in [
+            "#values.map(|x| x)",
+            "#values.map(|x| x == x)",
+            "#values.map(|x| x != x)",
+            "#values.map(|x| x in [x, x])",
+        ] {
+            on_a_parameter(query).unwrap_or_else(|e| panic!("{query}: {e}"));
+        }
+        for (query, expected) in [
+            ("#values.map(|x| x < x)", "< compares numbers"),
+            ("#values.map(|x| x + x)", "+ needs numbers"),
+            ("#values.map(|x| x == 1)", "no common type"),
+            ("#values.map(|x| !x)", "! needs a Bool"),
+            ("#values.map(|x| x.name)", "has no field name"),
+            ("#values.map(|x| x.len())", "has no method len"),
+            ("#values.map(|x| x[0])", "An index needs an array"),
+        ] {
+            let error = on_a_parameter(query).expect_err(query).to_string();
+            assert!(error.contains(expected), "{query}: {error}");
+            assert!(error.contains("type parameter"), "{query}: {error}");
+        }
     }
 }
