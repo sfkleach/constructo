@@ -1,0 +1,2 @@
+// The expression of a where has no assignment.
+enum Range = Range(lo: Nat) where lo = 1;

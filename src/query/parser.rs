@@ -4,7 +4,7 @@
 //! except in the braced forms of `if` and `match`, there are no blocks, `if` and `match` also have outfix forms, field
 //! shorthand is allowed only after a constructor name, and `as` names a Constructo type.
 
-use super::lexer::{lex, Tok, Token};
+use super::lexer::{lex, lex_to_semicolon, Tok, Token};
 use super::syntax::*;
 use crate::ast::ValueKind;
 use crate::diagnostics::{Diagnostic, Pos};
@@ -20,19 +20,23 @@ type Result<T> = std::result::Result<T, Diagnostic>;
 
 /// Parses a whole query.
 pub fn parse_query(text: &str) -> Result<Expr> {
-    let mut parser = Parser {
-        tokens: lex(text),
-        index: 0,
-        no_ctor_record: false,
-        depth: 0,
-        too_deep: false,
-        conditions: HashMap::new(),
-    };
+    let mut parser = Parser::new(lex(text));
     let expr = parser.expr()?;
     if parser.peek() != &Tok::Eof {
         return parser.error("the end of the query");
     }
     Ok(expr)
+}
+
+/// Parses the expression that a part of a types file starts with, which is that of a `where`, and returns it with the
+/// positions of its start and of its end. It has no assignment. A diagnostic has the position in the file.
+pub fn parse_prefix(chars: &[char], start: Pos) -> Result<(Expr, Pos, Pos)> {
+    let mut parser = Parser::new(lex_to_semicolon(chars, start));
+    let from = parser.pos();
+    let expr = parser.or_expr()?;
+    // An expression that has been read has at least one token.
+    let to = parser.tokens[parser.index - 1].end;
+    Ok((expr, from, to))
 }
 
 /// A condition that has been read: the condition and whether the outfix form follows, or the error, with the index of
@@ -83,6 +87,17 @@ const COMPARISONS: &[(&str, BinOp)] = &[
 ];
 
 impl Parser {
+    fn new(tokens: Vec<Token>) -> Parser {
+        Parser {
+            tokens,
+            index: 0,
+            no_ctor_record: false,
+            depth: 0,
+            too_deep: false,
+            conditions: HashMap::new(),
+        }
+    }
+
     fn peek(&self) -> &Tok {
         &self.tokens[self.index].tok
     }

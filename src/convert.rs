@@ -10,7 +10,8 @@ use crate::ast::{Argument, Member, TaggedBody, Value, ValueKind};
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::exact::value_from_exact;
 use crate::json::{parse_document, parse_line, JsonError, Kind as JsonKind, Node};
-use crate::parser::{parse_file, Experimental, Parsed};
+use crate::parse_source;
+use crate::parser::{Experimental, Parsed};
 use crate::typed_back::read_typed;
 use crate::values_text::render;
 use crate::xml::{encode_xml, write_document};
@@ -93,7 +94,7 @@ pub struct Converted {
 /// The values of a source. It is an error if the source has a syntax error or is a types file. A file with nothing in
 /// it, which the parser takes for a types file, has no values.
 pub fn values_of(source: &Source, experimental: Experimental) -> Result<Vec<Value>, Diagnostic> {
-    match parse_file(&source.text, experimental).1 {
+    match parse_source(&source.text, experimental).1 {
         Err(e) => Err(syntax_diagnostic(source, e)),
         Ok(Parsed::Types(file)) if file.enums.is_empty() && file.consts.is_empty() => Ok(Vec::new()),
         Ok(Parsed::Types(_)) => {

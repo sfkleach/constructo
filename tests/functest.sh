@@ -2630,6 +2630,16 @@ expect_codegen_error "a folder for Rust" 2 \
     --lang=rust --out-dir="$codegen_dir/package" "$CODEGEN/names.types"
 expect_codegen_error "both a file and a folder" 2 "ERROR: --out-file and --out-dir cannot both be given." \
     --lang=rust --out-dir="$codegen_dir/package" --out-file="$codegen_dir/both.rs" "$CODEGEN/names.types"
+# A where is read by check, and codegen writes nothing for a schema that has one, since its code would not check it.
+cat >"$codegen_dir/where.types" <<'EOF'
+enum Range =
+    Span(lo: Nat, hi: Nat) where lo < hi and match lo with 0 => false, _ => true endmatch,
+    Code { hex: String, where: Nat } where hex =~ full ⫽[0-9a-f;,]+⫽,  // a comment; with a semicolon
+    Whole;
+EOF
+expect_exit "a types file with where clauses is checked" 0 check "$codegen_dir/where.types"
+expect_codegen_error "a schema that has a where is refused" 1 "codegen does not yet support where" \
+    --lang=rust "$codegen_dir/where.types"
 expect_codegen_error "a file that cannot be written" 2 "ERROR: Cannot write $codegen_dir/missing/out.rs" \
     --lang=rust --out-file="$codegen_dir/missing/out.rs" "$CODEGEN/names.types"
 [[ ! -e "$codegen_dir/package" && ! -e "$codegen_dir/both.rs" ]] \

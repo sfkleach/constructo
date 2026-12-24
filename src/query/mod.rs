@@ -12,13 +12,13 @@ mod temporal;
 pub mod typed_check;
 pub mod types;
 
-use crate::ast::Value;
+use crate::ast::{Value, WhereClause};
 use crate::diagnostics::Diagnostic;
 use crate::diagnostics::Pos;
 use crate::parser::Experimental;
-use crate::parser::{parse_file, Parsed};
-use crate::syntax_diagnostic;
+use crate::parser::Parsed;
 use crate::Source;
+use crate::{parse_source, syntax_diagnostic};
 use eval::{eval, Env, Failure, Item, Stream, Val};
 use std::rc::Rc;
 use syntax::Expr;
@@ -38,6 +38,23 @@ pub fn check(mut expr: Expr, typed: bool) -> Result<Expr, Diagnostic> {
         free_names_are_consts(&mut expr, &mut Vec::new());
     }
     check::check_query(&expr, typed)?;
+    Ok(expr)
+}
+
+/// Reads the expression of a `where` for the lexer of a types file, which only needs to know where it is.
+pub(crate) fn read_where(chars: &[char], start: Pos) -> Result<(Pos, Pos), (Pos, String)> {
+    match parser::parse_prefix(chars, start) {
+        Ok((_, from, to)) => Ok((from, to)),
+        // The query parser speaks of the end of a query, which here is the end of the file.
+        Err(e) => Err((e.pos, e.message.replace("the end of the query", "the end of the file"))),
+    }
+}
+
+/// The expression of a `where`, in which a name that is not one of the `fields` and that no pattern binds is a const.
+pub(crate) fn where_expr(clause: &WhereClause, fields: Vec<String>) -> Result<Expr, Diagnostic> {
+    let chars: Vec<char> = clause.text.chars().collect();
+    let (mut expr, _, _) = parser::parse_prefix(&chars, clause.pos)?;
+    free_names_are_consts(&mut expr, &mut { fields });
     Ok(expr)
 }
 
@@ -205,7 +222,7 @@ pub fn stream_of(
 /// query with types files is typed, and reads them first. A file with nothing in it, which the parser takes for a types
 /// file, has no values.
 fn values_in(source: &Source, experimental: Experimental) -> Result<Vec<Value>, Diagnostic> {
-    match parse_file(&source.text, experimental).1 {
+    match parse_source(&source.text, experimental).1 {
         Err(e) => Err(syntax_diagnostic(source, e)),
         Ok(Parsed::Types(file)) if file.enums.is_empty() && file.consts.is_empty() => Ok(Vec::new()),
         Ok(Parsed::Types(_)) => {

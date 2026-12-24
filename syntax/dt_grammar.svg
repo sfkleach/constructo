@@ -133,19 +133,24 @@ svg.railroad-diagram g.diagram-text:hover path.diagram-text {
 <path d="M163.0 20h28.5" /></g><path d="M191.5 20a10 10 0 0 1 10 10v0a10 10 0 0 0 10 10" /><path d="M143.0 40h20" /><g class="terminal ">
 <path d="M163.0 40h0.0" /><path d="M191.5 40h0.0" /><rect height="22" rx="10" ry="10" width="28.5" x="163" y="29"></rect><text x="177.25" y="44">_</text></g><path d="M191.5 40h20" /></g><path d="M211.5 40h10" /><g class="non-terminal ">
 <path d="M221.5 40h0.0" /><path d="M309.5 40h0.0" /><rect height="22" width="88" x="221.5" y="29"></rect><text x="265.5" y="44">TypeName</text></g></g><path d="M309.5 40h10" /><path d="M 319.5 40 h 20 m -10 -10 v 20 m 10 -20 v 20"></path></g></svg>
-<svg x="8" y="547.0" class="railroad-diagram" height="131" viewBox="0 0 462.0 131" width="462.0">
+<svg x="8" y="547.0" class="railroad-diagram" height="131" viewBox="0 0 698.0 131" width="698.0">
 <g transform="translate(.5 .5)">
 <g>
 <path d="M20 30v20m10 -20v20m-10 -10h20" /></g><path d="M40 40h10" /><g class="non-terminal ">
 <path d="M50 40h0.0" /><path d="M109.0 40h0.0" /><text class="comment" x="79.5" y="45">Variant</text></g><path d="M109 40h10" /><path d="M119 40h10" /><g>
-<path d="M129 40h0.0" /><path d="M412.0 40h0.0" /><g class="non-terminal ">
+<path d="M129 40h0.0" /><path d="M648.0 40h0.0" /><g class="non-terminal ">
 <path d="M129.0 40h0.0" /><path d="M217.0 40h0.0" /><rect height="22" width="88" x="129" y="29"></rect><text x="173" y="44">TypeName</text></g><path d="M217.0 40h10" /><g>
 <path d="M227.0 40h0.0" /><path d="M412.0 40h0.0" /><path d="M227.0 40a10 10 0 0 0 10 -10v0a10 10 0 0 1 10 -10" /><g>
 <path d="M247.0 20h145.0" /></g><path d="M392.0 20a10 10 0 0 1 10 10v0a10 10 0 0 0 10 10" /><path d="M227.0 40h20" /><g>
 <path d="M247.0 40h0.0" /><path d="M392.0 40h0.0" /><path d="M247.0 40h20" /><g class="non-terminal ">
 <path d="M267.0 40h0.0" /><path d="M372.0 40h0.0" /><rect height="22" width="105" x="267" y="29"></rect><text x="319.5" y="44">RecordBody</text></g><path d="M372.0 40h20" /><path d="M247.0 40a10 10 0 0 1 10 10v10a10 10 0 0 0 10 10" /><g class="non-terminal ">
 <path d="M267.0 70h4.25" /><path d="M367.75 70h4.25" /><rect height="22" width="96.5" x="271.25" y="59"></rect><text x="319.5" y="74">TupleBody</text></g><path d="M372.0 70a10 10 0 0 0 10 -10v-10a10 10 0 0 1 10 -10" /><path d="M247.0 40a10 10 0 0 1 10 10v40a10 10 0 0 0 10 10" /><g class="non-terminal ">
-<path d="M267.0 100h4.25" /><path d="M367.75 100h4.25" /><rect height="22" width="96.5" x="271.25" y="89"></rect><text x="319.5" y="104">ArrayBody</text></g><path d="M372.0 100a10 10 0 0 0 10 -10v-40a10 10 0 0 1 10 -10" /></g><path d="M392.0 40h20" /></g></g><path d="M412.0 40h10" /><path d="M 422.0 40 h 20 m -10 -10 v 20 m 10 -20 v 20"></path></g></svg>
+<path d="M267.0 100h4.25" /><path d="M367.75 100h4.25" /><rect height="22" width="96.5" x="271.25" y="89"></rect><text x="319.5" y="104">ArrayBody</text></g><path d="M372.0 100a10 10 0 0 0 10 -10v-40a10 10 0 0 1 10 -10" /></g><path d="M392.0 40h20" /></g><g>
+<path d="M412.0 40h0.0" /><path d="M648.0 40h0.0" /><path d="M412.0 40a10 10 0 0 0 10 -10v0a10 10 0 0 1 10 -10" /><g>
+<path d="M432.0 20h196.0" /></g><path d="M628.0 20a10 10 0 0 1 10 10v0a10 10 0 0 0 10 10" /><path d="M412.0 40h20" /><g>
+<path d="M432.0 40h0.0" /><path d="M628.0 40h0.0" /><g class="terminal ">
+<path d="M432.0 40h0.0" /><path d="M494.5 40h0.0" /><rect height="22" rx="10" ry="10" width="62.5" x="432" y="29"></rect><text x="463.25" y="44">where</text></g><path d="M494.5 40h10" /><path d="M504.5 40h10" /><g class="non-terminal ">
+<path d="M514.5 40h0.0" /><path d="M628.0 40h0.0" /><rect height="22" width="113.5" x="514.5" y="29"></rect><text x="571.25" y="44">Disjunction</text></g></g><path d="M628.0 40h20" /></g></g><path d="M648.0 40h10" /><path d="M 658.0 40 h 20 m -10 -10 v 20 m 10 -20 v 20"></path></g></svg>
 <svg x="8" y="702.0" class="railroad-diagram" height="62" viewBox="0 0 344.0 62" width="344.0">
 <g transform="translate(.5 .5)">
 <g>

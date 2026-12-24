@@ -61,8 +61,53 @@ pub enum Tok {
     Invalid(char),
     /// A malformed literal. The token's position is that of the offending character.
     Error(String),
+    /// A `where` after a constructor, with its expression. It is only given to a lexer that can read one.
+    Where {
+        /// The text of the expression.
+        text: String,
+        /// The position of the first character of the expression.
+        at: Pos,
+    },
     /// The end of the text.
     Eof,
+}
+
+/// Reads the expression of a `where`. It is given the text that follows the word and the position of its first
+/// character, and returns the positions of the start and of the end of the expression that the text starts with, or
+/// where the expression is wrong and how.
+pub type ReadWhere = fn(&[char], Pos) -> Result<(Pos, Pos), (Pos, String)>;
+
+/// What of the text so far decides whether a `where` is the start of a clause, kept as the tokens are made.
+#[derive(Default)]
+struct Declaration {
+    /// The number of tokens that have been looked at.
+    seen: usize,
+    in_enum: bool,
+    brackets: u32,
+}
+
+impl Declaration {
+    /// Whether a `where` that comes after the tokens follows a constructor: it is in an `enum`, outside all brackets,
+    /// and after a name or the closing bracket of a body.
+    fn takes_where(&mut self, tokens: &[Token]) -> bool {
+        for token in &tokens[self.seen..] {
+            match token.tok {
+                Tok::Enum => self.in_enum = true,
+                Tok::Semi => self.in_enum = false,
+                Tok::LBrace | Tok::LParen | Tok::LBracket => self.brackets = self.brackets.saturating_add(1),
+                Tok::RBrace | Tok::RParen | Tok::RBracket => self.brackets = self.brackets.saturating_sub(1),
+                _ => {}
+            }
+        }
+        self.seen = tokens.len();
+        let after = tokens.last().map(|token| &token.tok);
+        self.in_enum
+            && self.brackets == 0
+            && matches!(
+                after,
+                Some(Tok::TypeName(_) | Tok::RBrace | Tok::RParen | Tok::RBracket)
+            )
+    }
 }
 
 /// A token and where it starts.
@@ -92,6 +137,17 @@ pub fn lex(text: &str) -> Vec<Token> {
 /// A position stops at the largest line or column there can be rather than overflow, which a stream that never ends
 /// could otherwise make it do.
 pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
+    scan(text, start, None)
+}
+
+/// Splits `text` into tokens, as `lex` does, reading the expression of each `where` with `read_where`, so that it is one
+/// token. An expression that cannot be read ends the tokens with its error.
+pub fn lex_with(text: &str, read_where: ReadWhere) -> Vec<Token> {
+    scan(strip_bom(text), Pos { line: 1, col: 1 }, Some(read_where))
+}
+
+fn scan(text: &str, start: Pos, read_where: Option<ReadWhere>) -> Vec<Token> {
+    let mut declaration = Declaration::default();
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
     let (mut i, mut line, mut col) = (0usize, start.line, start.col);
@@ -189,6 +245,40 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
                 col = start_col.saturating_add((end - start) as u32);
                 i = end;
                 continue;
+            }
+            if let Some(read) = read_where.filter(|_| word == "where" && declaration.takes_where(&tokens)) {
+                match read(&chars[i..], Pos { line, col }) {
+                    Ok((from, to)) => {
+                        // The positions are turned into places in the text by going on from here to each of them.
+                        let mut go_to = |target: Pos| {
+                            while i < chars.len() && (line, col) < (target.line, target.col) {
+                                if chars[i] == '\n' {
+                                    line = line.saturating_add(1);
+                                    col = 1;
+                                } else {
+                                    col = col.saturating_add(1);
+                                }
+                                i += 1;
+                            }
+                            i
+                        };
+                        let first = go_to(from);
+                        let after = go_to(to);
+                        let text = chars[first..after].iter().collect();
+                        tokens.push(Token {
+                            tok: Tok::Where { text, at: from },
+                            pos,
+                        });
+                        continue;
+                    }
+                    Err((at, message)) => {
+                        tokens.push(Token {
+                            tok: Tok::Error(message),
+                            pos: at,
+                        });
+                        break;
+                    }
+                }
             }
             let tok = if word == KEYWORDS[0] {
                 Tok::Enum
