@@ -11,8 +11,8 @@ The generated code has to make the same judgement as `check`, with the same mess
 ### A. Run the evaluator of `constructo` (chosen)
 
 The evaluator, the parser of queries and as much of the typed checker's support as they need move from `constructo` to
-`constructo-runtime`. The generated file holds the text of the types files. `validate()` writes the value as a tree, as
-the codec's writer already does, and gives the tree to the same validator that `check` uses. A reader gives it the
+`constructo-runtime`. The generated file describes its types to the validator. `validate()` writes the value as a tree,
+as the codec's writer already does, and gives the tree to the same validator that `check` uses. A reader gives it the
 tree that it has just parsed.
 
 - There is one implementation of what a `where` means, so the two cannot disagree, and the messages are the same.
@@ -62,13 +62,17 @@ worth a commit of pure moves where possible.
 
 ### 6b. A validator that stands alone
 
-A public `validate` module in the runtime that is built from the text of types files and takes a tree and a type. The
-consts of the run are already validated by `constructo`, so it does not repeat that.
+A public `validate` module in the runtime that is built from a description of the types, a `Schema`, and takes a tree
+and a type. The consts of the run are already validated by `constructo`, so it does not repeat that.
+
+The description is data that `codegen` writes as Rust, and not the text of the types files. The text could only be used
+with the resolver of names, and with the checker to infer the types of the consts, and the runtime has neither. Only the
+text of each `where` and of each const is read while the program runs.
 
 ### 6c. `validate()`
 
-Generate it, with the types text in the file, parsed once. Remove the refusal of a schema that has a `where`. A file
-for a schema with no `where` holds no types text.
+Generate it, with the `Schema` in the file, prepared once. Remove the refusal of a schema that has a `where`. A file
+for a schema with no `where` holds no `Schema`.
 
 ### 6d. The readers
 
