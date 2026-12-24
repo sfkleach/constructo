@@ -1,0 +1,80 @@
+# Builds and tests every pushed branch, with the stable toolchain and with the oldest that each crate says it needs.
+# Tags are left to the release workflows.
+name: build-and-test
+
+on:
+  push:
+    branches:
+      - "**"
+
+permissions:
+  contents: read
+
+# A step with no shell of its own is run with `bash -e`, without pipefail, so a pipeline whose first command fails
+# would succeed if its last did. With the shell named, it is run with `bash -eo pipefail`.
+defaults:
+  run:
+    shell: bash
+
+# A later push to a branch makes the run of the earlier one of no interest.
+concurrency:
+  group: build-and-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+
+      - name: Install just and cargo-audit
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: just,cargo-audit
+
+      - name: Test
+        run: just test
+
+  # The versions here are the `rust-version` of each Cargo.toml.
+  minimum-versions:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the oldest Rust toolchains
+        run: |
+          rustup toolchain install 1.82 --profile minimal
+          rustup toolchain install 1.88 --profile minimal
+
+      - name: Build constructo with Rust 1.88
+        run: cargo +1.88 build --workspace --locked
+
+      # A program that uses generated code depends on the runtime alone, so it is built that way, outside the
+      # workspace. Cargo 1.82 cannot read the manifests of some of what constructo depends on.
+      - name: Build the runtime and some generated code with Rust 1.82
+        run: |
+          user="$RUNNER_TEMP/user"
+          mkdir -p "$user/src"
+          cp syntax/examples/codegen/shapes.rs "$user/src/lib.rs"
+          cp Cargo.lock "$user/Cargo.lock"
+          cat > "$user/Cargo.toml" <<EOF
+          [package]
+          name = "user"
+          version = "0.0.0"
+          edition = "2021"
+
+          [dependencies]
+          constructo-runtime = { path = "$GITHUB_WORKSPACE/constructo-runtime" }
+
+          [workspace]
+          EOF
+          cargo +1.82 build --manifest-path "$user/Cargo.toml"
