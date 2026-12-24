@@ -542,18 +542,13 @@ impl<'a> Resolver<'a> {
     /// Resolves the names of constructors and consts in the `where` of a variant, which the file writes as it writes
     /// those of a value. The names of the fields, and `self`, are the constructor's own.
     fn where_clause(&self, context: &mut Context, variant: &mut Variant) {
-        let mut fields: Vec<String> = match &variant.body {
-            VariantBody::Record(fields) => fields.iter().map(|f| f.name.clone()).collect(),
-            VariantBody::Tuple(parameters) => parameters.iter().filter_map(|p| p.name.clone()).collect(),
-            VariantBody::Unit | VariantBody::Array(_) => Vec::new(),
-        };
-        fields.push("self".to_string());
+        let names = crate::query::where_names(variant);
         let Some(clause) = &mut variant.where_clause else {
             return;
         };
         // The lexer has read the expression once, so a failure here would be a defect, and is reported rather than
         // passed over so that no clause is left unresolved without a word.
-        let expr = match crate::query::where_expr(clause, fields) {
+        let expr = match crate::query::where_expr(clause, names) {
             Ok(expr) => expr,
             Err(e) => return context.error(e.pos, e.message),
         };

@@ -12,7 +12,7 @@ mod temporal;
 pub mod typed_check;
 pub mod types;
 
-use crate::ast::{Value, WhereClause};
+use crate::ast::{EnumDecl, Value, Variant, VariantBody, WhereClause};
 use crate::diagnostics::Diagnostic;
 use crate::diagnostics::Pos;
 use crate::parser::Experimental;
@@ -56,6 +56,54 @@ pub(crate) fn where_expr(clause: &WhereClause, fields: Vec<String>) -> Result<Ex
     let (mut expr, _, _) = parser::parse_prefix(&chars, clause.pos)?;
     free_names_are_consts(&mut expr, &mut { fields });
     Ok(expr)
+}
+
+/// The names that are a constructor's own in its `where`: `self`, and then the names of its fields or parameters.
+pub(crate) fn where_names(variant: &Variant) -> Vec<String> {
+    let mut names = vec!["self".to_string()];
+    match &variant.body {
+        VariantBody::Record(fields) => names.extend(fields.iter().map(|f| f.name.clone())),
+        VariantBody::Tuple(parameters) => names.extend(parameters.iter().filter_map(|p| p.name.clone())),
+        VariantBody::Unit | VariantBody::Array(_) => {}
+    }
+    names
+}
+
+/// Checks the `where` of a constructor, whose names have been resolved, against the declarations of the types. A
+/// diagnostic has the position in the types file, and its name is for the caller to give.
+pub(crate) fn check_where(
+    clause: &WhereClause,
+    decl: &EnumDecl,
+    variant: &Variant,
+    types: &types::Types,
+) -> Result<(), Diagnostic> {
+    let mut expr = where_expr(clause, where_names(variant))?;
+    let mut resolved = clause.names.iter();
+    visit_names(&mut expr, &mut |name, _| {
+        if let Some(next) = resolved.next() {
+            name.clone_from(next);
+        }
+    });
+    check::check_where(&expr, where_names(variant))?;
+    for (name, pos) in constructor_names(&expr) {
+        let unknown = if crate::convert::is_const_name(&name) {
+            types.constant(&name).is_none().then(|| {
+                format!(
+                    "{} is not bound by any pattern, nor a field, a parameter or a const of the types",
+                    name
+                )
+            })
+        } else {
+            types
+                .ctor(&name)
+                .is_none()
+                .then(|| format!("Unknown constructor {}", name))
+        };
+        if let Some(message) = unknown {
+            return Err(Diagnostic::new(parser::QUERY_NAME, pos, message));
+        }
+    }
+    typed_check::check_where(&expr, types, decl, variant)
 }
 
 /// Makes each name that no pattern binds a `Const`, except the consts of the prelude, which the query treats as values

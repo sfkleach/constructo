@@ -1,0 +1,2 @@
+// The fields of a where have the types that the constructor declares.
+enum Range = Range(lo: Nat, hi: String) where lo < hi;

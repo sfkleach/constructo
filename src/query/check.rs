@@ -138,6 +138,7 @@ pub fn fixed_kind(expr: &Expr) -> Option<Fixed> {
         closures: 0,
         lenient: true,
         consts: true,
+        in_where: false,
     };
     match checker.expr(expr) {
         Ok(K::Fixed(f)) => Some(f),
@@ -153,6 +154,20 @@ pub fn check_query(expr: &Expr, typed: bool) -> Result<(), Diagnostic> {
         closures: 0,
         lenient: false,
         consts: typed,
+        in_where: false,
+    };
+    checker.expr(expr).map(|_| ())
+}
+
+/// Checks what the expression of a `where` fixes. The `names` are those of the constructor's own: its fields and `self`.
+pub fn check_where(expr: &Expr, names: Vec<String>) -> Result<(), Diagnostic> {
+    let mut checker = Checker {
+        names,
+        values_used: false,
+        closures: 0,
+        lenient: false,
+        consts: true,
+        in_where: true,
     };
     checker.expr(expr).map(|_| ())
 }
@@ -167,6 +182,8 @@ struct Checker {
     lenient: bool,
     /// Whether the query has types, whose consts it may refer to.
     consts: bool,
+    /// Whether the expression is that of a `where`, which sees only the value that it constrains.
+    in_where: bool,
 }
 
 type R<T> = Result<T, Diagnostic>;
@@ -356,6 +373,12 @@ impl Checker {
         let fixed = |f: Fixed| Ok(K::Fixed(f));
         match &expr.kind {
             ExprKind::Values => {
+                if self.in_where {
+                    return fail(
+                        pos,
+                        "A where sees only the value that it constrains, so it has no #values",
+                    );
+                }
                 if self.closures > 0 {
                     return fail(pos, "#values cannot be used inside a closure");
                 }

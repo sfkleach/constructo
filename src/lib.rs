@@ -507,6 +507,30 @@ pub fn build_model(
         .expect("a run with no errors and the types checked builds a model"))
 }
 
+/// Checks each `where` of the types files, and returns the errors with the indexes of their sources.
+fn check_wheres(sources: &[Source], parsed: &[Parsed], env: &Env) -> Vec<(usize, Diagnostic)> {
+    // The declarations are only gathered for the checker if there is a clause to check.
+    let mut types = None;
+    let mut errors = Vec::new();
+    for (index, file) in parsed.iter().enumerate() {
+        let Parsed::Types(file) = file else { continue };
+        for decl in &file.enums {
+            for variant in &decl.variants {
+                let Some(clause) = &variant.where_clause else {
+                    continue;
+                };
+                let types = types.get_or_insert_with(|| query::types::Types::from_parsed(parsed, env));
+                if let Err(mut e) = query::check_where(clause, decl, variant, types) {
+                    e.file = sources[index].name.clone();
+                    let note = format!("in the where of {}", variant.name);
+                    errors.push((index, e.with_note(note)));
+                }
+            }
+        }
+    }
+    errors
+}
+
 /// The first `where` of the sources, as an error with the index of its source. The code that is generated does not yet
 /// check a `where`, so none is written for a schema that has one, rather than a reader that accepts what `check`
 /// refuses.
@@ -882,6 +906,16 @@ fn type_check_values(
         types_files.iter().flat_map(|(_, file)| &file.consts),
     )
     .with_inferred_from(&everything);
+    // A `where` is checked against the types of the consts, which are only reliable if every const is right.
+    if !stopped {
+        for (index, diagnostic) in check_wheres(sources, parsed_sources, &env) {
+            outcomes[index] = Outcome::Failed;
+            if !stopped {
+                diagnostics.push((index, diagnostic));
+                stopped = !options.continue_after_error;
+            }
+        }
+    }
     if let ValueMode::Query(querying) = mode {
         if !stopped {
             run_query(

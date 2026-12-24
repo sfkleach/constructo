@@ -2076,3 +2076,65 @@ fn a_name_in_a_where_is_resolved_as_the_file_writes_it() {
     assert!(found[0].message.contains("Unknown group other"), "{}", found[0].message);
     assert_eq!((found[0].pos.line, found[0].pos.col), (1, 30));
 }
+
+/// The messages of checking a types file.
+fn types_errors(types: &str) -> Vec<String> {
+    let source = crate::Source {
+        name: "a.types".to_string(),
+        text: types.to_string(),
+    };
+    let report = crate::check_sources(&[source]);
+    report.diagnostics.into_iter().map(|d| d.message).collect()
+}
+
+#[test]
+fn a_where_that_fits_the_types_is_accepted() {
+    let types = "const top: Nat = 10;\n\
+                 enum Shape =\n\
+                     Span(lo: Nat, hi: Nat) where lo < hi and self.0 < top and self.hi == hi,\n\
+                     Code { hex: String } where hex =~ full ⫽[0-9a-f]+⫽ and self.hex.char_count() > 0,\n\
+                     Tags[String] where self.iter().all(|t| t != \";\") and self[0] == \"a\" and \"a\" in self,\n\
+                     Named(Float, unit: String) where self.0 > 0.5 and unit in [\"m\", \"s\"],\n\
+                     Pair(a: Nat, b: Nat) where self != Pair(0, 0) and match a with 0 => true, _ => b > 0 endmatch;\n\
+                 enum Box<T> = Box(a: T, b: T) where a == b or a in [b], Many { xs: [T] } where xs.len() > 0;";
+    assert_eq!(types_errors(types), Vec::<String>::new());
+}
+
+#[test]
+fn a_where_that_does_not_fit_the_types_is_refused_when_the_file_is_read() {
+    for (types, expected) in [
+        (
+            "enum A = P(x: Nat) where x + 1;",
+            "A where must be a Bool, and this is a Nat",
+        ),
+        ("enum A = P(x: Nat) where self.iter();", "no method iter"),
+        ("enum A = P(x: Nat) where y > 0;", "y is not bound"),
+        ("enum A = P(x: Nat) where x < \"a\";", "no common type"),
+        ("enum A = P(x: Nat) where #values.count() > x;", "it has no #values"),
+        ("enum A = P(x: Nat) where x == Q;", "Unknown constructor Q"),
+        (
+            "enum A = P(x: Nat) where self.y > 0, Q(y: Nat);",
+            "P has no field or parameter y",
+        ),
+        (
+            "enum A = P(x: Nat) where self.1 > 0, Q(Nat, Nat);",
+            "P has no argument 1",
+        ),
+        (
+            "enum A = P[Nat] where self.iter().all(|t| t == \"s\"), Q;",
+            "no common type",
+        ),
+        (
+            "enum A<T> = P(a: T, b: T) where a < b;",
+            "a value of the type parameter T",
+        ),
+    ] {
+        let found = types_errors(types);
+        assert!(
+            found.len() == 1 && found[0].contains(expected),
+            "{}: {:?}",
+            types,
+            found
+        );
+    }
+}
