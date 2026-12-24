@@ -2281,3 +2281,12 @@ fn an_error_while_a_where_is_evaluated_is_reported_with_its_conjunct() {
     let found = validation("enum P = P(n: Nat, d: Nat) where n / d < 10;", "P(1, 0);");
     assert!(found.contains("n / d < 10, which cannot be evaluated: "), "{}", found);
 }
+
+#[test]
+fn a_query_validates_the_values_that_it_is_given_and_not_those_that_it_makes() {
+    let types = "enum Span = Span(lo: Nat, hi: Nat) where lo < hi;";
+    let made = "#values.map(|_| Span(2, 1))";
+    assert_eq!(typed_ok(types, "Span(1, 2);", made), "Span(2, 1);");
+    let e = typed_err(types, "Span(2, 1);", "#values.count()");
+    assert!(e.contains("Span fails its where clause: lo < hi"), "{}", e);
+}

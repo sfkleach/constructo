@@ -37,6 +37,7 @@ use ast::{ConstDecl, TypesFile};
 use convert::Json;
 use diagnostics::{Diagnostic, Pos};
 use parser::{parse_file_with, Parsed};
+use std::cell::RefCell;
 use typecheck::{check_consts, check_value, check_value_typed, Env, Ty};
 use typed::encode_typed;
 use validate::{validate, ParsedFile};
@@ -663,6 +664,8 @@ pub struct ReadContext<'a, 'e> {
     /// Writes one canonical name as a values file of the root project writes it: bare, else through a group, else in
     /// full.
     pub write: &'e dyn Fn(&str) -> String,
+    /// The `where` clauses that a value has to pass, if the types have any.
+    pub(crate) validator: Option<&'e RefCell<query::Validator>>,
 }
 
 /// The function of the caller that reads the values, and the way that it ended if it did not end well.
@@ -916,7 +919,7 @@ fn type_check_values(
             }
         }
     }
-    // The consts are validated whatever is then done with the types, and the values only by `check` so far. Neither is
+    // The consts are validated whatever is then done with the types, and the values by whatever reads them. Neither is
     // done unless every const and every clause has passed its own checks.
     let types_failed = types_files.iter().any(|(index, _)| outcomes[*index] == Outcome::Failed);
     let mut validator = None;
@@ -941,7 +944,7 @@ fn type_check_values(
             }
         }
     }
-    if types_files.iter().any(|(index, _)| outcomes[*index] == Outcome::Failed) || !matches!(mode, ValueMode::Check) {
+    if types_files.iter().any(|(index, _)| outcomes[*index] == Outcome::Failed) {
         validator = None;
     }
     if let ValueMode::Query(querying) = mode {
@@ -953,6 +956,7 @@ fn type_check_values(
                 options,
                 &env,
                 &everything,
+                validator.as_mut(),
                 querying,
                 show,
                 write,
@@ -966,6 +970,7 @@ fn type_check_values(
         // The values are somewhere else, and so are read by the caller, if the consts were all right.
         if !stopped {
             let target_source = reading.target_source;
+            let validator = validator.map(RefCell::new);
             match target_of(&parsed_sources[target_source]) {
                 Ok(target) => {
                     let root_show = |text: &str| show(target_source, text);
@@ -975,6 +980,7 @@ fn type_check_values(
                         target,
                         show: &root_show,
                         write: &root_write,
+                        validator: validator.as_ref(),
                     };
                     if let Err(e) = (reading.run)(&context) {
                         reading.failure = Some(e);
@@ -1023,7 +1029,17 @@ fn type_check_values(
                         },
                         (None, ValueMode::Convert(conversion)) => {
                             let json = check_value_typed(&env, options.widening, value)
-                                .and_then(|typed| encode_typed(&typed, options.widening, options.infer_limit, value));
+                                .map_err(|e| Diagnostic::new(&sources[index].name, e.pos, e.message))
+                                .and_then(|typed| {
+                                    if let Some(validator) = validator.as_mut() {
+                                        let ty = inferred_type(&typed, value, options.infer_limit);
+                                        validator
+                                            .validate(value, ty, &sources[index].name)
+                                            .map_err(|diagnostic| *diagnostic)?;
+                                    }
+                                    encode_typed(&typed, options.widening, options.infer_limit, value)
+                                        .map_err(|e| Diagnostic::new(&sources[index].name, e.pos, e.message))
+                                });
                             match json {
                                 Ok(json) => {
                                     match conversion.sink.as_mut() {
@@ -1037,7 +1053,7 @@ fn type_check_values(
                                     }
                                     None
                                 }
-                                Err(e) => Some(Diagnostic::new(&sources[index].name, e.pos, e.message)),
+                                Err(diagnostic) => Some(diagnostic),
                             }
                         }
                     };
@@ -1072,6 +1088,7 @@ fn run_query(
     options: &CheckOptions,
     env: &Env,
     everything: &Env,
+    mut validator: Option<&mut query::Validator>,
     querying: &mut Querying,
     show: &dyn Fn(usize, &str) -> String,
     write: &dyn Fn(usize, &str) -> String,
@@ -1147,7 +1164,17 @@ fn run_query(
                         None => check_value_typed(env, options.widening, value)
                             .map(|typed| inferred_type(&typed, value, options.infer_limit)),
                     };
-                    checked.map_err(|e| Diagnostic::new(&sources[index].name, e.pos, e.message))
+                    let checked = checked.map_err(|e| Diagnostic::new(&sources[index].name, e.pos, e.message));
+                    // The values that the query is given are validated, and not those that it makes.
+                    checked.and_then(|ty| {
+                        if let Some(validator) = validator.as_mut() {
+                            let of = target.clone().or_else(|| ty.clone());
+                            validator
+                                .validate(value, of, &sources[index].name)
+                                .map_err(|diagnostic| *diagnostic)?;
+                        }
+                        Ok(ty)
+                    })
                 }
             };
             match checked {

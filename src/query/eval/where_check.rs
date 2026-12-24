@@ -229,8 +229,9 @@ impl Validator {
         let count = params.map_or(args.len(), |(params, _)| params.len());
         for n in 0..count {
             let child = argument(item, ctor, args, Param::At(n)).map_err(|e| failure(item, e))?;
-            // A default is made at the position of the constructor, where no argument that is written can be.
-            let left_out = child.value.pos == item.value.pos;
+            // A default is not one of the arguments that are written. A value that was read from another notation can
+            // have an argument at the position of its constructor, so the position does not tell.
+            let left_out = !args.iter().any(|a| a.value == child.value);
             self.walk(&child).map_err(|mut e| {
                 if left_out {
                     add_note(

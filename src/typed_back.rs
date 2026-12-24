@@ -29,6 +29,16 @@ pub fn read_typed(ctx: &ReadContext, node: &Node, file: &str, widening: bool) ->
         text: String::new(),
     };
     check_value_as(ctx.env, widening, &value, &scheme).map_err(|e| Diagnostic::new(file, e.pos, e.message))?;
+    if let Some(validator) = ctx.validator {
+        validator
+            .borrow_mut()
+            .validate(&value, Some(ctx.target.clone()), file)
+            .map_err(|mut diagnostic| {
+                diagnostic.message = (ctx.show)(&diagnostic.message);
+                diagnostic.note = diagnostic.note.map(|note| (ctx.show)(note.as_str()));
+                *diagnostic
+            })?;
+    }
     write_names(ctx, &mut value);
     Ok(value)
 }
