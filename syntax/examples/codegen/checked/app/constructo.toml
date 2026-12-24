@@ -1,0 +1,8 @@
+# A schema that has a where of each kind, for the codegen harness, which holds validate() to check.
+[project]
+name = "example.checked"
+
+[[import]]
+project-name = "example.ids"
+group = "ids"
+path = "../lib"

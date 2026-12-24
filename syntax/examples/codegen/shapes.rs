@@ -11,10 +11,24 @@ pub enum Shape {
     Polygon(self::Polygon),
 }
 
+impl self::Shape {
+    /// Whether the value satisfies every `where` of its parts, from the inside out.
+    pub fn validate(&self) -> ::std::result::Result<(), ::constructo_runtime::validate::Violation> {
+        ::std::result::Result::Ok(())
+    }
+}
+
 /// The constructor `com.example.shapes::Circle`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Circle {
     pub radius: ::std::primitive::f64,
+}
+
+impl self::Circle {
+    /// Whether the value satisfies every `where` of its parts, from the inside out.
+    pub fn validate(&self) -> ::std::result::Result<(), ::constructo_runtime::validate::Violation> {
+        ::std::result::Result::Ok(())
+    }
 }
 
 /// The constructor `com.example.shapes::Box`.
@@ -24,15 +38,36 @@ pub struct Box {
     pub height: ::std::primitive::f64,
 }
 
+impl self::Box {
+    /// Whether the value satisfies every `where` of its parts, from the inside out.
+    pub fn validate(&self) -> ::std::result::Result<(), ::constructo_runtime::validate::Violation> {
+        ::std::result::Result::Ok(())
+    }
+}
+
 /// The constructor `com.example.shapes::Polygon`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Polygon(pub ::std::vec::Vec<self::Point>);
+
+impl self::Polygon {
+    /// Whether the value satisfies every `where` of its parts, from the inside out.
+    pub fn validate(&self) -> ::std::result::Result<(), ::constructo_runtime::validate::Violation> {
+        ::std::result::Result::Ok(())
+    }
+}
 
 /// The enum `com.example.shapes::Point`, of one constructor, `Point`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Point {
     pub x: ::std::primitive::f64,
     pub y: ::std::primitive::f64,
+}
+
+impl self::Point {
+    /// Whether the value satisfies every `where` of its parts, from the inside out.
+    pub fn validate(&self) -> ::std::result::Result<(), ::constructo_runtime::validate::Violation> {
+        ::std::result::Result::Ok(())
+    }
 }
 
 /// The enum `com.example.shapes::Colour`.
@@ -43,12 +78,26 @@ pub enum Colour {
     Blue,
 }
 
+impl self::Colour {
+    /// Whether the value satisfies every `where` of its parts, from the inside out.
+    pub fn validate(&self) -> ::std::result::Result<(), ::constructo_runtime::validate::Violation> {
+        ::std::result::Result::Ok(())
+    }
+}
+
 /// The enum `com.example.shapes::Styled`, of one constructor, `Styled`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Styled<T> {
     pub item: T,
     pub colour: ::std::option::Option<self::Colour>,
     pub offset: self::dx_dy,
+}
+
+impl<T> self::Styled<T> {
+    /// Whether the value satisfies every `where` of its parts, from the inside out.
+    pub fn validate(&self) -> ::std::result::Result<(), ::constructo_runtime::validate::Violation> {
+        ::std::result::Result::Ok(())
+    }
 }
 
 /// The enum `com.example.shapes::Drawing`, of one constructor, `Drawing`.
@@ -58,6 +107,13 @@ pub struct Drawing {
     pub title: ::std::string::String,
     pub shapes: ::std::vec::Vec<self::Styled<self::Shape>>,
     pub layer: ::std::primitive::u64,
+}
+
+impl self::Drawing {
+    /// Whether the value satisfies every `where` of its parts, from the inside out.
+    pub fn validate(&self) -> ::std::result::Result<(), ::constructo_runtime::validate::Violation> {
+        ::std::result::Result::Ok(())
+    }
 }
 
 /// The record type without a name whose fields are `dx`, `dy`.
@@ -974,6 +1030,17 @@ impl self::Codec {
     }
 }
 
+impl self::Codec {
+    /// Whether the value satisfies every `where` of its parts, which it does, since these types
+    /// have none.
+    pub fn validate<T>(&self, _value: &T) -> ::std::result::Result<(), ::constructo_runtime::validate::Violation>
+    where
+        Self: self::WriteValue<T>,
+    {
+        ::std::result::Result::Ok(())
+    }
+}
+
 impl self::ReadValue<::std::primitive::bool> for self::Codec {
     fn read_value(&self, value: &::constructo_runtime::ast::Value, depth: u32) -> ::std::result::Result<::std::primitive::bool, ::constructo_runtime::codec::Error> {
         self.read_with::<::std::primitive::bool>(value, depth, |value, _| {
@@ -1265,6 +1332,13 @@ pub mod com_example_ids {
     /// The enum `com.example.ids::Uuid`, of one constructor, `Uuid`.
     #[derive(Debug, Clone, PartialEq)]
     pub struct Uuid(pub ::std::string::String);
+
+    impl self::Uuid {
+        /// Whether the value satisfies every `where` of its parts, from the inside out.
+        pub fn validate(&self) -> ::std::result::Result<(), ::constructo_runtime::validate::Violation> {
+            ::std::result::Result::Ok(())
+        }
+    }
 
     impl super::ReadValue<self::Uuid> for super::Codec {
         fn read_value(&self, value: &::constructo_runtime::ast::Value, depth: u32) -> ::std::result::Result<self::Uuid, ::constructo_runtime::codec::Error> {

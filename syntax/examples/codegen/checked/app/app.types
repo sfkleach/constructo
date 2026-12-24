@@ -1,0 +1,21 @@
+const limit = 100;
+const low: Float = 0.5;
+
+enum Span = Span(lo: Nat, hi: Nat)
+  where lo < hi and hi <= limit;
+
+enum Shape =
+  Circle { radius: Float } where radius > low,
+  Polygon[Span] where self.iter().count() > 1,
+  Dot;
+
+enum Same<T> = Same(of: T, rest: [T])
+  where rest.iter().all(|x| x == of);
+
+enum Tree =
+  Leaf,
+  Node(left: Tree, value: Nat, right: Tree) where value > 0 && not(left == right and left != Leaf);
+
+enum Doc = Doc { owner: ids::Id, spans: [Span], shape: Shape?, same: Same<Float>, pair: { a: Nat, b: Span } };
+
+enum Plain = Plain(Nat);

@@ -8,6 +8,7 @@ mod adopt;
 mod codec;
 mod names;
 mod regular;
+mod validate;
 
 pub use adopt::{Adoption, Adoptions, RustPath};
 pub use codec::Defaults;
@@ -46,6 +47,8 @@ pub fn generate(model: &Model, defaults: &Defaults, adoptions: &Adoptions) -> Re
         adopted_enums: adoptions.enums.iter().map(|a| (a.name.clone(), a)).collect(),
         adopted_constructors: adoptions.constructors.iter().map(|a| (a.name.clone(), a)).collect(),
         adopted_basics,
+        conditional: validate::conditional(model),
+        default_limit: defaults.default_limit,
     };
     let mut text = String::new();
     let root = &model.projects[model.root];
@@ -124,6 +127,9 @@ struct Writer<'m> {
     adopted_constructors: HashMap<String, &'m Adoption>,
     /// The adoptions of basic types, by their names, such as `Date`.
     adopted_basics: HashMap<String, &'m Adoption>,
+    /// Which of the enums may hold a value that a `where` constrains, or `None` if the run has no `where`.
+    conditional: Option<Vec<bool>>,
+    default_limit: usize,
 }
 
 impl<'m> Writer<'m> {
@@ -202,6 +208,7 @@ impl<'m> Writer<'m> {
             let generics = generics(&|p| kept[p]);
             let fields = &self.names.fields[at][0];
             self.struct_item(name, &generics, &constructor.body, fields, decl.project, &rename, lines);
+            self.validate_method(at, decl.project, name, &generics, None, lines);
             return;
         }
         lines.push(format!("/// The enum `{}`.", decl.name));
@@ -239,12 +246,20 @@ impl<'m> Writer<'m> {
             }
         }
         lines.push("}".to_string());
+        let all = generics(&|p| kept[p]);
+        self.validate_method(at, decl.project, name, &all, None, lines);
         for (c, rust, generics) in structs {
             let constructor = &decl.constructors[c];
             lines.push(String::new());
             lines.push(format!("/// The constructor `{}`.", constructor.name));
             let fields = &self.names.fields[at][c];
             self.struct_item(rust, &generics, &constructor.body, fields, decl.project, &rename, lines);
+            // The struct of a constructor is validated as a value of its enum, whose type it can only give if it has
+            // every parameter of the enum.
+            if generics == all {
+                let variant = format!("self::{}::{}", name, self.names.variants[at][c]);
+                self.validate_method(at, decl.project, rust, &generics, Some(&variant), lines);
+            }
         }
     }
 

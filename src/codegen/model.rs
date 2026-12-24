@@ -172,6 +172,19 @@ pub struct Constructor {
     /// Every name by which a values file of the root project refers to the constructor, as
     /// `Resolution::read_in_project` gives them: the full name, and each other form that resolves to it there.
     pub read: Vec<String>,
+    /// The `where` of the constructor, if it has one.
+    pub condition: Option<Condition>,
+}
+
+/// The `where` of a constructor, which its values must satisfy. It is in the same file as the constructor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Condition {
+    /// The text of the expression, as the file has it.
+    pub text: String,
+    /// The position of its first character.
+    pub pos: Pos,
+    /// The names of the constructors and consts in the expression, in the order in which they are written.
+    pub names: Vec<FullName>,
 }
 
 /// What a constructor holds.
@@ -420,6 +433,11 @@ impl Builder {
                     body,
                     written,
                     read: Vec::new(),
+                    condition: variant.where_clause.as_ref().map(|clause| Condition {
+                        text: clause.text.clone(),
+                        pos: clause.pos,
+                        names: clause.names.iter().map(|n| FullName::from_canonical(n)).collect(),
+                    }),
                 }
             })
             .collect();

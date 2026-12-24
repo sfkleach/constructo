@@ -1,0 +1,2 @@
+enum Id = Id(code: String)
+  where code =~ full ⫽[A-Z]{2}[0-9]+⫽;
