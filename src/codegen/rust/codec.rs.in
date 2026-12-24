@@ -69,11 +69,11 @@ impl<'c, R: ::std::io::BufRead> self::Reader<'c, R> {
     /// The next value as a `T`, or `None` at the end of the stream.
     pub fn read<T>(&mut self) -> ::std::result::Result<::std::option::Option<T>, ::constructo_runtime::codec::Error>
     where
-        self::Codec: self::ReadValue<T>,
+        self::Codec: self::ReadValue<T>@SCHEMA_BOUND@,
     {
         match self.inner.read()? {
             ::std::option::Option::Some(value) => {
-                <self::Codec as self::ReadValue<T>>::read_value(self.codec, &value, 0).map(::std::option::Option::Some)
+                self.codec.read_tree::<T>(&value).map(::std::option::Option::Some)
             }
             ::std::option::Option::None => ::std::result::Result::Ok(::std::option::Option::None),
         }
@@ -85,7 +85,7 @@ impl<'c, R: ::std::io::BufRead> self::Reader<'c, R> {
         &'r mut self,
     ) -> impl ::std::iter::Iterator<Item = ::std::result::Result<T, ::constructo_runtime::codec::Error>> + 'r
     where
-        self::Codec: self::ReadValue<T>,
+        self::Codec: self::ReadValue<T>@SCHEMA_BOUND@,
         T: 'r,
     {
         let mut done = false;
@@ -123,13 +123,24 @@ impl<'c, R: ::std::io::BufRead> self::Reader<'c, R> {
 }
 
 impl self::Codec {
+    /// Reads a value from its tree@AND_VALIDATES@.
+    fn read_tree<T>(
+        &self,
+        value: &::constructo_runtime::ast::Value,
+    ) -> ::std::result::Result<T, ::constructo_runtime::codec::Error>
+    where
+        Self: self::ReadValue<T>@SCHEMA_BOUND@,
+    {
+@READ_TREE@
+    }
+
     /// Reads the one value of a text as a `T`.
     pub fn read<T>(&self, text: &str) -> ::std::result::Result<T, ::constructo_runtime::codec::Error>
     where
-        Self: self::ReadValue<T>,
+        Self: self::ReadValue<T>@SCHEMA_BOUND@,
     {
         let value = ::constructo_runtime::codec::parse_one(text)?;
-        <Self as self::ReadValue<T>>::read_value(self, &value, 0)
+        self.read_tree::<T>(&value)
     }
 
     /// Reads every value of a text, each as a `T`.
@@ -138,11 +149,11 @@ impl self::Codec {
         text: &str,
     ) -> ::std::result::Result<::std::vec::Vec<T>, ::constructo_runtime::codec::Error>
     where
-        Self: self::ReadValue<T>,
+        Self: self::ReadValue<T>@SCHEMA_BOUND@,
     {
         ::constructo_runtime::codec::parse(text)?
             .iter()
-            .map(|value| <Self as self::ReadValue<T>>::read_value(self, value, 0))
+            .map(|value| self.read_tree::<T>(value))
             .collect()
     }
 

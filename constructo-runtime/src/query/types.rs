@@ -69,6 +69,11 @@ impl Types {
         types
     }
 
+    /// Sets the most nodes that the default value of an omitted argument may have.
+    pub fn set_default_limit(&mut self, limit: usize) {
+        self.default_limit = limit;
+    }
+
     /// The constructor with the canonical name, with the enum that declares it.
     pub fn ctor(&self, name: &str) -> Option<(&EnumDecl, &Variant)> {
         self.ctors

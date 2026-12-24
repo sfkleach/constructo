@@ -197,7 +197,7 @@ impl<'c, R: ::std::io::BufRead> self::Reader<'c, R> {
     {
         match self.inner.read()? {
             ::std::option::Option::Some(value) => {
-                <self::Codec as self::ReadValue<T>>::read_value(self.codec, &value, 0).map(::std::option::Option::Some)
+                self.codec.read_tree::<T>(&value).map(::std::option::Option::Some)
             }
             ::std::option::Option::None => ::std::result::Result::Ok(::std::option::Option::None),
         }
@@ -247,13 +247,24 @@ impl<'c, R: ::std::io::BufRead> self::Reader<'c, R> {
 }
 
 impl self::Codec {
+    /// Reads a value from its tree.
+    fn read_tree<T>(
+        &self,
+        value: &::constructo_runtime::ast::Value,
+    ) -> ::std::result::Result<T, ::constructo_runtime::codec::Error>
+    where
+        Self: self::ReadValue<T>,
+    {
+        <Self as self::ReadValue<T>>::read_value(self, value, 0)
+    }
+
     /// Reads the one value of a text as a `T`.
     pub fn read<T>(&self, text: &str) -> ::std::result::Result<T, ::constructo_runtime::codec::Error>
     where
         Self: self::ReadValue<T>,
     {
         let value = ::constructo_runtime::codec::parse_one(text)?;
-        <Self as self::ReadValue<T>>::read_value(self, &value, 0)
+        self.read_tree::<T>(&value)
     }
 
     /// Reads every value of a text, each as a `T`.
@@ -266,7 +277,7 @@ impl self::Codec {
     {
         ::constructo_runtime::codec::parse(text)?
             .iter()
-            .map(|value| <Self as self::ReadValue<T>>::read_value(self, value, 0))
+            .map(|value| self.read_tree::<T>(value))
             .collect()
     }
 

@@ -259,6 +259,14 @@ impl Validator {
         })
     }
 
+    /// Sets the most nodes that the default of an omitted argument may have, in place of that of the schema, as a
+    /// reader that is given another limit does.
+    pub fn set_default_limit(&mut self, limit: usize) {
+        if let Some(clauses) = &mut self.clauses {
+            clauses.set_default_limit(limit);
+        }
+    }
+
     /// Validates a value of the type, from the inside out, and stops at the first clause that fails.
     pub fn validate(&mut self, value: &Value, ty: &Type) -> Result<(), Violation> {
         let Some(clauses) = &mut self.clauses else {

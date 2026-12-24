@@ -50,6 +50,8 @@ pub struct Error {
     path: Vec<Step>,
     /// The consts that the error is inside, from the outermost in.
     consts: Vec<String>,
+    /// What is said after the position, as of a value that fails a `where`.
+    note: Option<String>,
 }
 
 impl Error {
@@ -60,6 +62,7 @@ impl Error {
             pos: Some(pos),
             path: Vec::new(),
             consts: Vec::new(),
+            note: None,
         }
     }
 
@@ -70,6 +73,7 @@ impl Error {
             pos: None,
             path: Vec::new(),
             consts: Vec::new(),
+            note: None,
         }
     }
 
@@ -121,6 +125,12 @@ impl Error {
         out
     }
 
+    /// What is said after the position: for a value that fails a `where`, where the `where` is, and whether it was a
+    /// default that failed it.
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+
     /// The steps of the path, from the innermost out.
     pub(crate) fn steps(&self) -> &[Step] {
         &self.path
@@ -132,7 +142,21 @@ impl Error {
     }
 }
 
-/// Shown as `shapes[0].colour: in the value of const c: MESSAGE (line 3, col 12)`, with each part only if there is one.
+/// A value that was read and fails a `where` is an error of reading it.
+impl From<crate::validate::Violation> for Error {
+    fn from(violation: crate::validate::Violation) -> Error {
+        Error {
+            message: violation.message().to_string(),
+            pos: Some(violation.pos()),
+            path: violation.steps().to_vec(),
+            consts: Vec::new(),
+            note: violation.note().map(str::to_string),
+        }
+    }
+}
+
+/// Shown as `shapes[0].colour: in the value of const c: MESSAGE (line 3, col 12); NOTE`, with each part only if there
+/// is one.
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let path = self.path();
@@ -145,6 +169,9 @@ impl fmt::Display for Error {
         write!(f, "{}", self.message)?;
         if let Some(pos) = self.pos {
             write!(f, " ({})", pos)?;
+        }
+        if let Some(note) = &self.note {
+            write!(f, "; {}", note)?;
         }
         Ok(())
     }

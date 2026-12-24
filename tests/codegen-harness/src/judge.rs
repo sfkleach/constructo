@@ -1,11 +1,20 @@
-//! Holds `validate` of the code that is generated for `syntax/examples/codegen/checked` to `constructo check`: each
-//! value is built in Rust, validated, and then written and checked, and the two have to agree, with the same message.
+//! Holds the validation of the code that is generated for `syntax/examples/codegen/checked` to `constructo check`.
+//! Each value of `validate` is built in Rust, and each value of the readers is a text, and in both the generated code
+//! and `check` have to agree, with the same message.
 
 use crate::checked::{self, a_b, example_ids::Id, Circle, Doc, Node, Plain, Polygon, Same, Shape, Span, Tree};
 use crate::Harness;
 
 fn span(lo: u64, hi: u64) -> Span {
     Span { lo, hi }
+}
+
+/// A codec of the schema reads the value of a text as a `T` or refuses it as `check` does.
+fn reading<T>(text: &str) -> Option<constructo_runtime::codec::Error>
+where
+    checked::Codec: checked::ReadValue<T> + checked::SchemaType<T>,
+{
+    checked::codec().read::<T>(text).err()
 }
 
 fn node(left: Tree, value: u64, right: Tree) -> Tree {
@@ -63,7 +72,81 @@ impl Harness {
         }
     }
 
+    /// Passes if reading the text as a `T` and checking it agree, and if it is accepted as `valid` says.
+    fn read_as<T>(&self, name: &str, valid: bool, text: &str)
+    where
+        checked::Codec: checked::ReadValue<T> + checked::SchemaType<T>,
+    {
+        let name = format!("reading agrees with check: {}", name);
+        let file = self.file("read.values", text);
+        let project = self.path("codegen/checked/app");
+        let by_check = self.constructo(&["check", "--dev", &format!("--project={}", project), &file]);
+        match (reading::<T>(text), by_check) {
+            (None, Ok(_)) => self.expect(&name, valid, || "both accept it".to_string()),
+            (Some(ours), Err(error)) => {
+                // `check` says where the value is, then where the `where` is, naming each file as it was given it.
+                let at = ours.pos().map(|pos| format!(", line {}, col {})", pos.line, pos.col));
+                let condition = ours.note().and_then(|note| note.rsplit_once(", line ")).map(|n| n.1);
+                let same = error.contains(ours.message())
+                    && at.is_some_and(|at| error.contains(&at))
+                    && condition.is_some_and(|c| error.ends_with(c));
+                self.expect(&name, !valid && same, || format!("reading: {}; check: {}", ours, error));
+            }
+            (ours, theirs) => self.fail(&name, &format!("reading: {:?}; check: {:?}", ours, theirs)),
+        }
+    }
+
+    fn read_judged(&self) {
+        self.read_as::<Span>("a span", true, "Span(1, 2);");
+        self.read_as::<Span>("a span that is backwards", false, "Span(5, 1);");
+        self.read_as::<Span>("a default that is valid", true, "Span(hi: 3);");
+        self.read_as::<Span>("a default that fails", false, "Span(3);");
+        self.read_as::<Shape>("a number that widens", true, "Circle { radius: 1 };");
+        self.read_as::<Shape>("a const in a value", false, "Circle { radius: low };");
+        self.read_as::<Same<Option<u64>>>("a const of the prelude", true, "Same(null, [None]);");
+        self.read_as::<Same<bool>>("a generic type", false, "Same(true, [false]);");
+        self.read_as::<Tree>("a tree with a zero", false, "Node(Node(Leaf, 0, Leaf), 1, Leaf);");
+        self.read_as::<Doc>(
+            "a value inside a document",
+            false,
+            "Doc {\n  owner: ids::Id(\"AB1\"),\n  spans: [Span(1, 2), Span(2, 2)],\n  shape: null,\n  \
+             same: Same(1.0, []),\n  pair: { a: 0, b: Span(1, 2) }\n};",
+        );
+
+        let codec = checked::codec();
+        let shown = |error: Option<constructo_runtime::codec::Error>| {
+            error.map_or_else(|| "accepted".to_string(), |e| e.to_string())
+        };
+        let refusal = shown(codec.read::<Vec<Span>>("[Span(1, 2), Span(2, 1)];").err());
+        self.expect(
+            "reading gives the path to the value that fails",
+            refusal.starts_with("[1]: Span fails its where clause: lo < hi, with lo = 2, hi = 1 (line 1, col 14); "),
+            || refusal.clone(),
+        );
+        let refusal = shown(codec.read_all::<Span>("Span(1, 2);\nSpan(2, 1);\n").err());
+        self.expect(
+            "read_all validates each value",
+            refusal.contains("(line 2, col 1)"),
+            || refusal.clone(),
+        );
+        let mut reader = codec.reader("Span(1, 2); Span(2, 1); Span(3, 4);".as_bytes());
+        let outcomes: Vec<bool> = (0..3).map(|_| reader.read::<Span>().is_ok()).collect();
+        self.expect(
+            "a stream reader validates each value, and reads on",
+            outcomes == [true, false, true],
+            || format!("{:?}", outcomes),
+        );
+        let mut small = checked::codec();
+        small.set_default_limit(0);
+        self.expect(
+            "validation has the codec's limit on defaults",
+            small.read::<Span>("Span(hi: 3);").is_err() && codec.read::<Span>("Span(hi: 3);").is_ok(),
+            || "the limit made no difference".to_string(),
+        );
+    }
+
     pub fn judge(&self) {
+        self.read_judged();
         self.judged("a document that is valid", true, &doc());
         self.judged(
             "a tree that is valid",
