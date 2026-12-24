@@ -42,8 +42,6 @@ pub struct Enum<'a> {
     pub written: &'a str,
     /// The type parameters.
     pub params: &'a [&'a str],
-    /// The types file that declares it.
-    pub file: &'a str,
     /// The constructors, in the order of the declaration.
     pub constructors: &'a [Constructor<'a>],
 }
@@ -107,10 +105,6 @@ pub struct Const<'a> {
 pub struct Condition<'a> {
     /// The text of the expression, as the types file has it.
     pub text: &'a str,
-    /// The line of its first character in the types file.
-    pub line: u32,
-    /// The column of its first character.
-    pub col: u32,
     /// The names in the schema of the constructors and consts that the expression names, in the order in which they are
     /// written.
     pub names: &'a [&'a str],
@@ -122,7 +116,6 @@ pub struct Violation {
     message: String,
     note: Option<String>,
     pos: Pos,
-    condition: Option<(String, Pos)>,
     /// The steps from the innermost out.
     steps: Vec<Step>,
 }
@@ -133,7 +126,7 @@ impl Violation {
         &self.message
     }
 
-    /// What `check` adds after the position: where the `where` is, and whether a default failed it.
+    /// What `check` adds after the position, without where the `where` is: whether a default failed it.
     pub fn note(&self) -> Option<&str> {
         self.note.as_deref()
     }
@@ -141,11 +134,6 @@ impl Violation {
     /// The position of the value that failed, which means something only for a value that was read from text.
     pub fn pos(&self) -> Pos {
         self.pos
-    }
-
-    /// The types file and the position of the part of the `where` that failed.
-    pub fn condition(&self) -> Option<(&str, Pos)> {
-        self.condition.as_ref().map(|(file, pos)| (file.as_str(), *pos))
     }
 
     /// The steps from the value that was validated to the one that failed, from the innermost out.
@@ -182,14 +170,13 @@ impl fmt::Display for Violation {
 impl std::error::Error for Violation {}
 
 /// A value that cannot be written, such as one that is nested too deeply, cannot be validated either, and is not
-/// valid. The violation has the message and the path of the error, and no `where`.
+/// valid. The violation has the message and the path of the error.
 impl From<codec::Error> for Violation {
     fn from(error: codec::Error) -> Violation {
         Violation {
             message: error.message().to_string(),
             note: None,
             pos: error.pos().unwrap_or(NOWHERE),
-            condition: None,
             steps: error.steps().to_vec(),
         }
     }
@@ -227,28 +214,15 @@ impl Validator {
         written.retain(|(name, shown)| name.contains('@') && name != shown);
         written.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
 
-        // One file is made for each enum, since each has a file of its own to name in a message.
-        let mut files = Vec::new();
-        let mut parsed = Vec::new();
-        for decl in schema.enums {
-            files.push(decl.file);
-            parsed.push(Parsed::Types(TypesFile {
-                enums: vec![enum_decl(decl)?],
-                consts: Vec::new(),
-            }));
-        }
+        let enums = schema.enums.iter().map(enum_decl).collect::<Result<Vec<_>, _>>()?;
         let consts = schema
             .consts
             .iter()
             .map(|c| const_decl(c, &names))
             .collect::<Result<Vec<_>, _>>()?;
-        files.push("");
-        parsed.push(Parsed::Types(TypesFile {
-            enums: Vec::new(),
-            consts,
-        }));
+        let parsed = [Parsed::Types(TypesFile { enums, consts })];
 
-        let mut clauses = Clauses::new(&files, &parsed, &Scope(schema.default_limit)).map_err(|e| e.message)?;
+        let mut clauses = Clauses::new(&[""], &parsed, &Scope(schema.default_limit)).map_err(|e| e.message)?;
         if let Some(clauses) = &mut clauses {
             clauses.assume_consts(schema.consts.iter().map(|c| c.name));
         }
@@ -276,7 +250,7 @@ impl Validator {
         let value = show_names(value, &|name| names.get(name).map_or(name, String::as_str).to_string());
         let ty: Ty = instantiate(&ast_type(ty), &[], &[]);
         clauses.validate(&value, Some(ty), "").map_err(|diagnostic| {
-            let (condition, steps) = clauses.take_failure();
+            let steps = clauses.take_failure();
             let show = |text: &str| {
                 self.written
                     .iter()
@@ -286,7 +260,6 @@ impl Validator {
                 message: show(&diagnostic.message),
                 note: diagnostic.note.as_deref().map(show),
                 pos: diagnostic.pos,
-                condition,
                 steps,
             }
         })
@@ -372,10 +345,7 @@ fn enum_decl(decl: &Enum) -> Result<EnumDecl, String> {
             if let Some(condition) = &constructor.condition {
                 let clause = WhereClause {
                     text: condition.text.to_string(),
-                    pos: Pos {
-                        line: condition.line,
-                        col: condition.col,
-                    },
+                    pos: NOWHERE,
                     names: condition.names.iter().map(|n| n.to_string()).collect(),
                 };
                 variant.where_clause = Some(clause);

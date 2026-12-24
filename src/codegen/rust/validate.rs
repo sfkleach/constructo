@@ -1,6 +1,6 @@
 //! What the generated code has for validating values against the `where` clauses of its types: a description of the
-//! types as a `Schema` of the runtime, the trait that gives the type in the schema of each Rust type, `Codec::validate`,
-//! and the `validate` method of each generated type.
+//! types as a `Schema` of the runtime, the trait that gives the type in the schema of each Rust type,
+//! `Codec::validate`, and the `validate` method of each generated type.
 //!
 //! A value is validated by writing it as a tree, as the codec's writer does, and giving the tree to the validator of
 //! the runtime, which is the one that `check` uses.
@@ -157,10 +157,6 @@ impl Writer<'_> {
                 "            params: {},",
                 slice(decl.params.iter().map(|p| literal(&p.name)))
             ));
-            lines.push(format!(
-                "            file: {},",
-                literal(&self.model.files[decl.at.file])
-            ));
             lines.push("            constructors: &[".to_string());
             for constructor in &decl.constructors {
                 let body = match &constructor.body {
@@ -186,11 +182,9 @@ impl Writer<'_> {
                 let condition = match &constructor.condition {
                     None => "::std::option::Option::None".to_string(),
                     Some(condition) => format!(
-                        "::std::option::Option::Some({}::Condition {{ text: {}, line: {}, col: {}, names: {} }})",
+                        "::std::option::Option::Some({}::Condition {{ text: {}, names: {} }})",
                         SCHEMA,
                         literal(&condition.text),
-                        condition.pos.line,
-                        condition.pos.col,
                         slice(condition.names.iter().map(|n| literal(&canonical(n))))
                     ),
                 };

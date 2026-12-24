@@ -61,8 +61,9 @@ pub fn lex(text: &str) -> Vec<Token> {
     scan(&chars, Pos { line: 1, col: 1 }, false)
 }
 
-/// Splits a part of a longer text into tokens, from `start` in it up to and including the first `;`, which no expression
-/// holds as a token of its own. It is for the expression of a `where`, which is followed by the rest of its file.
+/// Splits a part of a longer text into tokens, from `start` in it up to and including the first `;`, which no
+/// expression holds as a token of its own. It is for the expression of a `where`, which is followed by the rest of its
+/// file.
 pub fn lex_to_semicolon(chars: &[char], start: Pos) -> Vec<Token> {
     scan(chars, start, true)
 }

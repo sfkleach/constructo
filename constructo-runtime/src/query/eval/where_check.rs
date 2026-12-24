@@ -22,8 +22,6 @@ pub struct Validator {
     /// The consts that a walk has met that are not yet validated, each with the constructor whose clause needs it, or
     /// with none if it is a part of the value.
     missing: Vec<(String, Option<String>)>,
-    /// The types file and position of the part of a clause that was last found to fail.
-    failed: Option<(String, Pos)>,
     /// The steps to the value that was last found to fail, from the innermost out.
     steps: Vec<Step>,
 }
@@ -31,8 +29,9 @@ pub struct Validator {
 struct Clause {
     /// The names of the fields and parameters that the clause sees bare.
     fields: Vec<String>,
-    /// The name of the types file that holds the clause.
-    file: String,
+    /// The name of the types file that holds the clause, if a failure is to say where the clause is. Generated code
+    /// has no types files.
+    file: Option<String>,
     /// The consts that the expression refers to, which have to be validated before it can rely on them.
     consts: Vec<String>,
     conjuncts: Vec<Conjunct>,
@@ -67,7 +66,7 @@ impl Validator {
                 let compiled = Clause {
                     conjuncts: conjuncts(clause, &expr, &fields),
                     fields,
-                    file: names[index].to_string(),
+                    file: Some(names[index]).filter(|name| !name.is_empty()).map(str::to_string),
                     consts: crate::query::constructor_names(&expr)
                         .into_iter()
                         .map(|(name, _)| name)
@@ -90,7 +89,6 @@ impl Validator {
             clauses,
             sound: HashSet::new(),
             missing: Vec::new(),
-            failed: None,
             steps: Vec::new(),
         }))
     }
@@ -106,7 +104,6 @@ impl Validator {
             file: 0,
         };
         let typing = Some(self.typing.clone());
-        self.failed = None;
         self.steps.clear();
         with_typing(typing, || self.walk(&item))?;
         // Every const is validated when its file is read, so this is a defensive check that no value is passed with a
@@ -134,9 +131,9 @@ impl Validator {
         self.sound.extend(names.into_iter().map(str::to_string));
     }
 
-    /// Where the last failure was: the part of the clause that failed, and the steps to the value.
-    pub fn take_failure(&mut self) -> (Option<(String, Pos)>, Vec<Step>) {
-        (self.failed.take(), std::mem::take(&mut self.steps))
+    /// The steps to the value of the last failure, from the innermost out.
+    pub fn take_failure(&mut self) -> Vec<Step> {
+        std::mem::take(&mut self.steps)
     }
 
     /// Notes the step by which a failure passes out of a part of a value.
@@ -318,15 +315,16 @@ impl Validator {
                 Err(Failure::Error(e)) => format!(", which cannot be evaluated: {}", e.message),
                 Err(Failure::Input(message)) => format!(", which cannot be evaluated: {}", message),
             };
-            self.failed = Some((clause.file.clone(), conjunct.pos));
             let message = format!("{} fails its where clause: {}{}", ctor, conjunct.text, why);
-            let note = format!(
-                "the where is at {}, line {}, col {}",
-                clause.file, conjunct.pos.line, conjunct.pos.col
-            );
-            return Err(Box::new(
-                Diagnostic::new(&item.src, item.value.pos, message).with_note(note),
-            ));
+            let mut diagnostic = Diagnostic::new(&item.src, item.value.pos, message);
+            if let Some(file) = &clause.file {
+                let note = format!(
+                    "the where is at {}, line {}, col {}",
+                    file, conjunct.pos.line, conjunct.pos.col
+                );
+                diagnostic = diagnostic.with_note(note);
+            }
+            return Err(Box::new(diagnostic));
         }
         Ok(())
     }
@@ -515,11 +513,19 @@ fn shown_parts(source: &Source, mut part: &[Token], expr: &Expr, fields: &[Strin
             return shown;
         }
     }
+    // A name that a closure or a pattern binds is not the field of that name. The names that are free are the ones that
+    // become consts when nothing is taken to be bound.
+    let mut free = expr.clone();
+    crate::query::free_names_are_consts(&mut free, &mut Vec::new());
+    let free: HashSet<String> = crate::query::constructor_names(&free)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
     let mut shown: Vec<(String, Expr)> = Vec::new();
     for (at, token) in part.iter().enumerate() {
         let Tok::Name(name) = &token.tok else { continue };
         let of_another = at > 0 && part[at - 1].tok == Tok::Punct(".");
-        let own = name == "self" || fields.contains(name);
+        let own = (name == "self" || fields.contains(name)) && free.contains(name);
         if own && !of_another && !shown.iter().any(|(n, _)| n == name) {
             let expr = Expr {
                 pos: token.pos,

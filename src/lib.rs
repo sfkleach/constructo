@@ -121,8 +121,8 @@ impl Report {
     }
 }
 
-/// Classifies and parses the text of a file, as `parser::parse_file` does, and reads the `where` of a constructor, which
-/// takes the parser of queries.
+/// Classifies and parses the text of a file, as `parser::parse_file` does, and reads the `where` of a constructor,
+/// which takes the parser of queries.
 pub(crate) fn parse_source(
     text: &str,
     experimental: Experimental,

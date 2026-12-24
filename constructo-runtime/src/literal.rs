@@ -1,5 +1,6 @@
 //! A [`Literal`] is a value of one of the basic types, whose type is known: `Nat`, `Int`, `Float`, `String`, `Date`,
-//! `TimeOfDay`, `DateTime`, `OffsetDateTime` or `Regex`. The types are named by the markers in [`kind`], as `Literal<kind::Nat>`.
+//! `TimeOfDay`, `DateTime`, `OffsetDateTime` or `Regex`. The types are named by the markers in [`kind`], as
+//! `Literal<kind::Nat>`.
 //!
 //! A literal holds the whole of the value, as its text, and not only what fits a Rust type: a `Nat` of any size, and a
 //! `Float` with its exact decimal digits. So a program that holds a value in a type of its own, such as an exact

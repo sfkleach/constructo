@@ -4,10 +4,11 @@
 use crate::iregexp;
 use crate::limits::MAX_GROUP_DEPTH;
 use ::regex::RegexBuilder;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 /// The most memory that a compiled pattern may take, in bytes. It is the default of the `regex` crate. The engine
 /// compiles a counted repetition by copying what is repeated, so a short pattern such as `(a{1000}){1000}` can ask for
@@ -75,6 +76,44 @@ struct Inner {
     substring: OnceLock<::regex::Regex>,
 }
 
+/// The regexes that are in use, by their patterns, so that each distinct one is compiled once and held once, however
+/// often it is written. It holds none of them alive.
+struct InUse {
+    by_pattern: BTreeMap<String, Weak<Inner>>,
+    /// The number of entries at which those of regexes that are no longer in use are next removed.
+    prune_at: usize,
+}
+
+impl InUse {
+    fn find(&self, pattern: &str) -> Option<Arc<Inner>> {
+        self.by_pattern.get(pattern).and_then(Weak::upgrade)
+    }
+
+    /// The regex to use for a pattern that has been compiled, which is another one if that was kept first.
+    fn keep(&mut self, compiled: Inner) -> Arc<Inner> {
+        if let Some(kept) = self.find(&compiled.pattern) {
+            return kept;
+        }
+        // Removing them each time the number doubles costs no more than a constant for each regex.
+        if self.by_pattern.len() >= self.prune_at {
+            self.by_pattern.retain(|_, kept| kept.strong_count() > 0);
+            self.prune_at = 2 * self.by_pattern.len() + 1;
+        }
+        let kept = Arc::new(compiled);
+        self.by_pattern.insert(kept.pattern.clone(), Arc::downgrade(&kept));
+        kept
+    }
+}
+
+fn in_use() -> MutexGuard<'static, InUse> {
+    static IN_USE: Mutex<InUse> = Mutex::new(InUse {
+        by_pattern: BTreeMap::new(),
+        prune_at: 0,
+    });
+    // Nothing that can panic leaves the map half changed, so a poisoned lock is still good.
+    IN_USE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Compiles a translated pattern with the anchors of `how`.
 fn compile(translated: &str, how: Match, size_limit: usize) -> Result<::regex::Regex, ::regex::Error> {
     // The group keeps the anchors outside every alternative of the pattern.
@@ -93,6 +132,17 @@ fn compile(translated: &str, how: Match, size_limit: usize) -> Result<::regex::R
 impl Regex {
     /// Checks and compiles `pattern`.
     pub fn new(pattern: &str) -> Result<Regex, Error> {
+        if let Some(inner) = in_use().find(pattern) {
+            return Ok(Regex { inner });
+        }
+        // The lock is not held while compiling, which can take a while.
+        let compiled = Regex::compile_new(pattern)?;
+        Ok(Regex {
+            inner: in_use().keep(compiled),
+        })
+    }
+
+    fn compile_new(pattern: &str) -> Result<Inner, Error> {
         let translated = iregexp::translate(pattern).map_err(|error| Error {
             offset: Some(error.offset),
             message: error.message,
@@ -107,15 +157,13 @@ impl Regex {
                 error => error.to_string(),
             },
         })?;
-        Ok(Regex {
-            inner: Arc::new(Inner {
-                pattern: pattern.to_string(),
-                translated,
-                full,
-                prefix: OnceLock::new(),
-                suffix: OnceLock::new(),
-                substring: OnceLock::new(),
-            }),
+        Ok(Inner {
+            pattern: pattern.to_string(),
+            translated,
+            full,
+            prefix: OnceLock::new(),
+            suffix: OnceLock::new(),
+            substring: OnceLock::new(),
         })
     }
 
@@ -311,6 +359,18 @@ mod tests {
     fn a_pattern_that_is_not_an_i_regexp_is_refused_where_it_is_wrong() {
         let error = Regex::new(r"ab\d").unwrap_err();
         assert_eq!(error.offset(), Some(2));
+    }
+
+    #[test]
+    fn a_pattern_that_is_in_use_is_not_compiled_again() {
+        // No other test uses this pattern, so nothing else keeps it in use.
+        let pattern = "compiled-once{1,3}";
+        let first = regex(pattern);
+        assert!(Arc::ptr_eq(&first.inner, &regex(pattern).inner));
+        let held = Arc::downgrade(&first.inner);
+        drop(first);
+        assert!(held.upgrade().is_none());
+        assert!(regex(pattern).is_match(Match::Full, "compiled-once"));
     }
 
     #[test]

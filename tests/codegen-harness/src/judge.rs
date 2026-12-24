@@ -59,11 +59,8 @@ impl Harness {
         match (codec.validate(value), by_check) {
             (Ok(()), Ok(_)) => self.expect(&name, valid, || "both accept it".to_string()),
             (Err(violation), Err(error)) => {
-                // The note names the types file as each was given it, so only the place in the file is compared.
-                let place = violation
-                    .condition()
-                    .map(|(_, pos)| format!("line {}, col {}", pos.line, pos.col));
-                let same = error.contains(violation.message()) && place.is_some_and(|p| error.contains(&p));
+                // Unlike `check`, it does not say where the `where` is.
+                let same = error.contains(violation.message()) && violation.note().is_none_or(|n| error.contains(n));
                 self.expect(&name, !valid && same, || {
                     format!("validate: {}; check: {}", violation, error)
                 });
@@ -84,12 +81,12 @@ impl Harness {
         match (reading::<T>(text), by_check) {
             (None, Ok(_)) => self.expect(&name, valid, || "both accept it".to_string()),
             (Some(ours), Err(error)) => {
-                // `check` says where the value is, then where the `where` is, naming each file as it was given it.
+                // `check` says where the value is, naming the file as it was given it, then where the `where` is, which the
+                // generated code does not say.
                 let at = ours.pos().map(|pos| format!(", line {}, col {})", pos.line, pos.col));
-                let condition = ours.note().and_then(|note| note.rsplit_once(", line ")).map(|n| n.1);
                 let same = error.contains(ours.message())
                     && at.is_some_and(|at| error.contains(&at))
-                    && condition.is_some_and(|c| error.ends_with(c));
+                    && ours.note().is_none_or(|n| error.contains(n));
                 self.expect(&name, !valid && same, || format!("reading: {}; check: {}", ours, error));
             }
             (ours, theirs) => self.fail(&name, &format!("reading: {:?}; check: {:?}", ours, theirs)),
@@ -120,7 +117,7 @@ impl Harness {
         let refusal = shown(codec.read::<Vec<Span>>("[Span(1, 2), Span(2, 1)];").err());
         self.expect(
             "reading gives the path to the value that fails",
-            refusal.starts_with("[1]: Span fails its where clause: lo < hi, with lo = 2, hi = 1 (line 1, col 14); "),
+            refusal == "[1]: Span fails its where clause: lo < hi, with lo = 2, hi = 1 (line 1, col 14)",
             || refusal.clone(),
         );
         let refusal = shown(codec.read_all::<Span>("Span(1, 2);\nSpan(2, 1);\n").err());
