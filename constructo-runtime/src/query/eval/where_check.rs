@@ -121,6 +121,14 @@ impl Validator {
         }
     }
 
+    /// Sets the most nodes that the default of an omitted argument may have.
+    pub fn set_default_limit(&mut self, limit: usize) {
+        // Nothing else holds the types between walks, which is when this is called.
+        if let Some(typing) = Rc::get_mut(&mut self.typing) {
+            typing.types.set_default_limit(limit);
+        }
+    }
+
     /// Takes the consts to be valid, for a caller that knows that they have been validated.
     pub fn assume_consts<'c>(&mut self, names: impl IntoIterator<Item = &'c str>) {
         self.sound.extend(names.into_iter().map(str::to_string));

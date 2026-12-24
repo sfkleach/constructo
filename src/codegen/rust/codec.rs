@@ -30,6 +30,15 @@ const LITERAL: &str = "::constructo_runtime::literal::Literal";
 /// The part of the codec that is the same in every file.
 const FIXED: &str = include_str!("codec.rs.in");
 
+/// The body of `Codec::read_tree` where there is no `where`.
+const READ_TREE: &str = "        <Self as self::ReadValue<T>>::read_value(self, value, 0)\n";
+
+/// The body of `Codec::read_tree` where there is one.
+const READ_AND_VALIDATE: &str = "        let read = <Self as self::ReadValue<T>>::read_value(self, value, 0)?;
+        self::Codec::validate_tree(value, &<Self as self::SchemaType<T>>::TYPE, self.default_limit)?;
+        ::std::result::Result::Ok(read)
+";
+
 /// The defaults of the settings of a codec that `check` has options for, so that a codec reads what `check` reads with
 /// the same options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -298,7 +307,15 @@ impl<'w> Writer<'w> {
         } else {
             format!("the project `{}`", root.name)
         };
+        // With a `where`, what is read is validated, once it has been read and so is known to fit its type.
+        let (bound, and_validates, read_tree) = match self.conditional {
+            None => ("", "", READ_TREE),
+            Some(_) => (" + self::SchemaType<T>", ", and validates it", READ_AND_VALIDATE),
+        };
         let fixed = FIXED
+            .replace("@SCHEMA_BOUND@", bound)
+            .replace("@AND_VALIDATES@", and_validates)
+            .replace("@READ_TREE@\n", read_tree)
             .replace("@WHAT@", &what)
             .replace("@CONSTS@", &self.model.consts.len().to_string())
             .replace("@DEFAULT_LIMIT@", &defaults.default_limit.to_string())
