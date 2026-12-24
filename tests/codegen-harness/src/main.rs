@@ -9,7 +9,8 @@
 //! - `temporal`, from `syntax/examples/codegen/temporal.types`, for the date and time types;
 //! - `basics`, from `syntax/examples/codegen/basics/basics.types`, with the adoptions of the basic types in
 //!   `syntax/examples/codegen/basics/adopt.toml`, whose functions and types are in `basic_adopt`;
-//! - `checked`, from the project `syntax/examples/codegen/checked/app`, whose types have `where` clauses.
+//! - `checked`, from the project `syntax/examples/codegen/checked/app`, whose types have `where` clauses, and
+//!   `unchecked`, from the same with `--no-validate`.
 //!
 //! It is run as `codegen-harness CONSTRUCTO EXAMPLES OUT`, with the binary of `constructo`, the folder
 //! `syntax/examples`, and a folder for the files that it writes, and it prints a line for each test, `PASS NAME` or
@@ -25,6 +26,7 @@ mod paint;
 mod scenario;
 mod schema;
 mod temporal;
+mod unchecked;
 
 use constructo_runtime::codec::{self, Error, Names};
 use schema::{Cell, Cells, Config, Holder, Image, Job, JoinList, Linked, List, Shape};

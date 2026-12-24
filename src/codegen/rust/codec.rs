@@ -39,12 +39,14 @@ const READ_AND_VALIDATE: &str = "        let read = <Self as self::ReadValue<T>>
         ::std::result::Result::Ok(read)
 ";
 
-/// The defaults of the settings of a codec that `check` has options for, so that a codec reads what `check` reads with
-/// the same options.
+/// What the options of a run decide about the generated code: the defaults of the settings of a codec that `check` has
+/// options for, so that a codec reads what `check` reads with the same options, and whether its readers validate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Defaults {
     pub widening: bool,
     pub default_limit: usize,
+    /// Whether the readers check what they read against the `where` clauses.
+    pub validate: bool,
 }
 
 impl Default for Defaults {
@@ -52,6 +54,7 @@ impl Default for Defaults {
         Defaults {
             widening: true,
             default_limit: crate::limits::DEFAULT_VALUE_LIMIT,
+            validate: true,
         }
     }
 }
@@ -308,7 +311,7 @@ impl<'w> Writer<'w> {
             format!("the project `{}`", root.name)
         };
         // With a `where`, what is read is validated, once it has been read and so is known to fit its type.
-        let (bound, and_validates, read_tree) = match self.conditional {
+        let (bound, and_validates, read_tree) = match self.conditional.as_ref().filter(|_| defaults.validate) {
             None => ("", "", READ_TREE),
             Some(_) => (" + self::SchemaType<T>", ", and validates it", READ_AND_VALIDATE),
         };

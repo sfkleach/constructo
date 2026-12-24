@@ -19,6 +19,15 @@ pub struct Config {
     pub experimental: ExperimentalSettings,
     /// Settings of `constructo check`.
     pub check: CheckSettings,
+    /// Settings of `constructo codegen`.
+    pub codegen: CodegenSettings,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct CodegenSettings {
+    /// Whether the generated readers validate what they read.
+    pub validate: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -98,6 +107,8 @@ impl Config {
                 default_limit: Some(options.default_limit),
                 dev: Some(dev),
             },
+            // `constructo check` has no setting of codegen.
+            codegen: CodegenSettings::default(),
         }
     }
 
@@ -250,6 +261,14 @@ mod tests {
     fn error(text: &str) -> (u32, u32, String) {
         let d = Config::parse(text, "c.toml").unwrap_err();
         (d.pos.line, d.pos.col, d.message)
+    }
+
+    #[test]
+    fn codegen_has_a_table_of_its_own_with_validate() {
+        let config = Config::parse("[codegen]\nvalidate = false\n", "c.toml").unwrap();
+        assert_eq!(config.codegen.validate, Some(false));
+        assert_eq!(Config::parse("", "c.toml").unwrap().codegen.validate, None);
+        assert_eq!(error("[codegen]\nvalidat = false\n").0, 2);
     }
 
     #[test]

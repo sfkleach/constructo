@@ -3,7 +3,7 @@
 //! and `check` have to agree, with the same message.
 
 use crate::checked::{self, a_b, example_ids::Id, Circle, Doc, Node, Plain, Polygon, Same, Shape, Span, Tree};
-use crate::Harness;
+use crate::{unchecked, Harness};
 
 fn span(lo: u64, hi: u64) -> Span {
     Span { lo, hi }
@@ -145,7 +145,18 @@ impl Harness {
         );
     }
 
+    /// With `--no-validate` the readers accept what a `where` refuses, and `validate` still refuses it.
+    fn not_validated(&self) {
+        let read = unchecked::codec().read::<unchecked::Span>("Span(5, 1);");
+        self.expect(
+            "a reader made with --no-validate does not check a where",
+            read.as_ref().is_ok_and(|span| span.validate().is_err()),
+            || format!("{:?}", read),
+        );
+    }
+
     pub fn judge(&self) {
+        self.not_validated();
         self.read_judged();
         self.judged("a document that is valid", true, &doc());
         self.judged(
