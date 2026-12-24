@@ -140,8 +140,8 @@ pub fn lex_from(text: &str, start: Pos) -> Vec<Token> {
     scan(text, start, None)
 }
 
-/// Splits `text` into tokens, as `lex` does, reading the expression of each `where` with `read_where`, so that it is one
-/// token. An expression that cannot be read ends the tokens with its error.
+/// Splits `text` into tokens, as `lex` does, reading the expression of each `where` with `read_where`, so that it is
+/// one token. An expression that cannot be read ends the tokens with its error.
 pub fn lex_with(text: &str, read_where: ReadWhere) -> Vec<Token> {
     scan(strip_bom(text), Pos { line: 1, col: 1 }, Some(read_where))
 }

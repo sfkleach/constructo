@@ -49,6 +49,7 @@ impl shapes::Span {
   stops at the first failure. A type with no `where` anywhere inside it answers `Ok(())` at once.
 - `Violation` has the message, the place of the `where` in its types file, and the path to the value that failed. It
   implements `Display` and `std::error::Error`.
+  The place of the `where` was taken out again in step 7, since a compiled program need not have the types files.
 - A reader reports a violation as a `codec::Error`, with the position in the text, as other errors of reading are.
 - `write` does not validate.
 

@@ -5,12 +5,7 @@ const NAT: Type = Type::Named("Nat", &[]);
 const FLOAT: Type = Type::Named("Float", &[]);
 
 fn condition<'a>(text: &'a str, names: &'a [&'a str]) -> Option<Condition<'a>> {
-    Some(Condition {
-        text,
-        line: 3,
-        col: 7,
-        names,
-    })
+    Some(Condition { text, names })
 }
 
 /// Validates the value of the text as a `ty`, and gives the violation as it is shown.
@@ -46,14 +41,12 @@ fn spans<T>(with: impl FnOnce(&Schema) -> T) -> T {
             name: "Span@p",
             written: "Span",
             params: &[],
-            file: "span.types",
             constructors: &span_constructors,
         },
         Enum {
             name: "Doc@p",
             written: "Doc",
             params: &[],
-            file: "doc.types",
             constructors: &doc_constructors,
         },
     ];
@@ -73,15 +66,19 @@ fn a_failure_has_the_message_of_check_and_the_path_to_the_value() {
             None
         );
         assert_eq!(
-            validate(schema, doc, "Doc { spans: [Span(1, 2), p::Span(9, 1)], last: Span(1, 2) };").as_deref(),
-            Some("spans[1]: Span fails its where clause: lo < hi, with lo = 9, hi = 1; the where is at span.types, line 3, col 7")
+            validate(
+                schema,
+                doc,
+                "Doc { spans: [Span(1, 2), p::Span(9, 1)], last: Span(1, 2) };"
+            )
+            .as_deref(),
+            Some("spans[1]: Span fails its where clause: lo < hi, with lo = 9, hi = 1")
         );
         let value = parse_values("Span(2, 1);").expect("the value parses").remove(0);
         let violation = Validator::new(schema)
             .expect("the schema is read")
             .validate(&value, &Type::Named("Span@p", &[]))
             .expect_err("the value fails");
-        assert_eq!(violation.condition(), Some(("span.types", Pos { line: 3, col: 7 })));
         assert_eq!(violation.path(), "");
     });
 }
@@ -123,14 +120,12 @@ fn types_are_those_of_the_value_and_consts_are_seen_into() {
             name: "Box",
             written: "Box",
             params: &["T"],
-            file: "a.types",
             constructors: &box_constructors,
         },
         Enum {
             name: "Part",
             written: "Part",
             params: &[],
-            file: "a.types",
             constructors: &part_constructors,
         },
     ];
@@ -163,4 +158,30 @@ fn a_schema_without_a_where_accepts_every_value() {
         default_limit: 100,
     };
     assert_eq!(validate(&schema, NAT, "Anything(1);"), None);
+}
+
+#[test]
+fn a_name_that_a_closure_binds_is_not_shown_as_the_field() {
+    let values = Type::Array(&NAT);
+    let fields = [("n", NAT), ("xs", values)];
+    let constructors = [Constructor {
+        name: "P",
+        written: "P",
+        read: &["P"],
+        body: Body::Record(&fields),
+        condition: condition("xs.iter().all(|n| n > 0)", &[]),
+    }];
+    let enums = [Enum {
+        name: "P",
+        written: "P",
+        params: &[],
+        constructors: &constructors,
+    }];
+    let schema = Schema {
+        enums: &enums,
+        consts: &[],
+        default_limit: 100,
+    };
+    let shown = validate(&schema, Type::Named("P", &[]), "P { n: 7, xs: [1, 0] };").expect("the value fails");
+    assert!(shown.ends_with("with xs = [1, 0]"), "{shown}");
 }

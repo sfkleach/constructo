@@ -420,24 +420,28 @@ if let Err(violation) = span.validate() {
   it is `Ok(())`. The `struct` of one constructor of several has it only if it has every type parameter of the enum.
 - **`codec().validate(&value)`** is the same for a value of any type that the codec writes, such as a `Vec` or an
   [adopted type](#adoption), which has no method of its own.
-- **A `constructo_runtime::validate::Violation`** has `message()`, which is `check`'s, `note()`, which says where the
-  `where` is and whether a default failed it, `condition()`, the types file and position of the part that failed, and
-  `path()`, to the value that failed. A value that cannot be written, such as one that holds `NaN`, is a violation too.
+- **A `constructo_runtime::validate::Violation`** has `message()`, which is `check`'s, `note()`, which says whether a
+  default failed the `where`, and `path()`, to the value that failed. Unlike `check`, it does not say where the `where`
+  is, since the program that reads a value need not have the types files. A value that cannot be written, such as one
+  that holds `NaN`, is a violation too.
 - **`write` does not validate.**
 
 ### Reading
 
 `read`, `read_all` and the stream reader validate each value after they have read it, with the codec's `default_limit`,
 so the defaults that they fill in are checked. A failure is an error of reading, with the position and path of the
-value, and `Error::note()` says where the `where` is:
+value:
 
 ```text
-spans[1]: Span fails its where clause: lo < hi, with lo = 4, hi = 3 (line 3, col 4); the where is at app.types, line 5, col 9
+spans[1]: Span fails its where clause: lo < hi, with lo = 4, hi = 3 (line 3, col 4)
 ```
 
 With `--no-validate` the readers do not validate, the types still have `validate()`, and the header of the file says
 so: `//! Its readers do not check the where clauses of the types, which validate() does.`
 
+- **A value that was read can fail `validate()`.** Reading judges the text, whose numbers are exact, and `validate()`
+  judges what the program holds, such as an `f64` or an adopted type that tidies what it is given. So
+  `where x > 0.1` accepts the text `0.10000000000000000000001`, and refuses the `f64` that holds it, which is `0.1`.
 - **The `from` function of an adopted type runs before the `where` of its value is checked,** so it can be given a
   value that fails one, and its refusal is then what is reported.
 - **A program that implements `ReadValue` for a type of its own** and reads it with `read`, in a schema with a `where`,

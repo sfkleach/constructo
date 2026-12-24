@@ -159,7 +159,8 @@ pub fn check_query(expr: &Expr, typed: bool) -> Result<(), Diagnostic> {
     checker.expr(expr).map(|_| ())
 }
 
-/// Checks what the expression of a `where` fixes. The `names` are those of the constructor's own: its fields and `self`.
+/// Checks what the expression of a `where` fixes. The `names` are those of the constructor's own: its fields and
+/// `self`.
 pub fn check_where(expr: &Expr, names: Vec<String>) -> Result<(), Diagnostic> {
     let mut checker = Checker {
         names,

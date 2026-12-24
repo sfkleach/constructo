@@ -21,6 +21,9 @@ crate, could not.
   reader has and which the writer makes. The text of each `where` and const is read when the program runs.
 - **The description is not the text of the types files,** which could only be used with the resolver of names and with
   the checker, to infer the types of consts.
+- **A failure does not say where the `where` is,** as `check` does. The program that reads a value need not have the
+  types files, and naming them would put the folders of the machine that ran `codegen` into the code. The message has
+  the constructor and the text of the clause, which are enough to find it.
 
 ## Consequences
 
