@@ -117,6 +117,8 @@ generated runs on data that is read.
 - **`to` takes a reference to the value and returns the arguments in the same form,** as `Result<A, String>`. It gives
   them owned, so that it can make arguments that the type does not hold, as a `String` from the bytes of a UUID.
 - **For a whole enum,** `from` takes the generated enum, and `to` returns it.
+- **In a schema with a `where`,** `from` is given its arguments before they are
+  [validated](codegen-command.md#reading).
 - **A refusal of `from` is an error of reading** at the value, with the function's message, as
   `id: "not-a-uuid" is not a UUID`, followed by the position.
 - **A refusal of `to` is an error of writing,** with the path of the value, as

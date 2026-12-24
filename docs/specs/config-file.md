@@ -44,8 +44,8 @@ other formats, since they need no types. With `--from=json-typed` or `--from=jso
 with the other values of `--from` it uses no setting and the options for experimental features and for types are
 refused, though the file is still read and has to be valid. It has no table of its own, because `--to-array` and
 `--compact` are choices for a run and not settings.
-`constructo codegen` reads `[global]` and `[experimental]`, and the same keys of `[check]` as `convert` does for the
-typed formats. It has no table of its own, since `--lang`, `--out-file` and `--adopt` are choices for a run, and the
+`constructo codegen` reads `[global]`, `[experimental]` and `[codegen]`, and the same keys of `[check]` as `convert`
+does for the typed formats. `--lang`, `--out-file` and `--adopt` are choices for a run and have no keys, and the
 adoptions have [a file of their own](adopt-file-format.md).
 `constructo project init` uses no setting, though the file named by `--config` is still read and has to be valid.
 
@@ -83,6 +83,15 @@ unless a folder was given, so that the template does not carry the environment o
 | `dev`           | boolean | `false` | `--dev`, `--no-dev`                     |
 
 A limit is a whole number that is not negative.
+
+### `[codegen]`
+
+| Key        | Type    | Default | Option                        |
+|------------|---------|---------|-------------------------------|
+| `validate` | boolean | `true`  | `--validate`, `--no-validate` |
+
+`validate` says whether the readers of the generated code check [`where` clauses](codegen-command.md#validation).
+`check --print-config` does not write this table, since it has only the settings of `check`.
 
 ## What is not in the file
 

@@ -19,6 +19,9 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   `LiteralError` rather than a temporal error, and the token `Tok::Temporal` is now `Tok::Fenced`.
 - Also in the API of `constructo-runtime`, `Variant` has the new field `where_clause`, and `Tok` the new variant
   `Where`.
+- The code that `codegen` generates reserves the name `SchemaType`, so a type of that name is `SchemaType_` in Rust.
+- In the API of the crate `constructo`, `codegen::rust::Defaults` has the new field `validate`,
+  `codegen::model::Constructor` the new field `condition`, and `Config` the new field `codegen`.
 
 ### Fixed
 
@@ -29,8 +32,12 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 
 - A constructor may have a `where`, an expression of the query language that its values must satisfy, as in
   `Span(lo: Nat, hi: Nat) where lo < hi`. It is type-checked when the types file is read. `check`, `convert` and `query`
-  validate the values that they read against it, and consts are validated when their types file is read. `codegen`
-  refuses a schema that has one, for now.
+  validate the values that they read against it, and consts are validated when their types file is read.
+- The code that `codegen --lang=rust` generates checks `where` clauses, with the evaluator that `check` uses. Its types
+  have `validate()`, its codec has `validate`, and its readers validate what they read, unless `--no-validate` or
+  `validate = false` in the new table `[codegen]` of the settings file says otherwise.
+- `constructo-runtime` has the module `validate`, and `codec::Error` has `note()`. It now depends on `num-bigint` and
+  `num-traits`, which the numbers of a `where` need.
 - `Regex`, a basic type of patterns in I-Regexp (RFC 9485), written `Regex@"…"`, `Regex@r"…"` or `⫽…⫽`, in values,
   types and queries. A pattern is checked when it is read. `constructo-runtime` now depends on the `regex` crate, its
   first dependency, to match them.

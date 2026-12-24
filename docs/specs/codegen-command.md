@@ -39,6 +39,7 @@ codec reads and writes the names and consts of the run and no others.
 | `--out-file=FILE_PATH`            | The file to write, for a language that writes one file.                        |
 | `--out-dir=FOLDER`                | The folder to write, for a language that writes a folder. Rust does not.       |
 | `--adopt=FILE_PATH`               | The file of adoptions: the program's own types in place of some.               |
+| `--validate`, `--no-validate`     | Whether the generated readers check [`where` clauses](#validation).           |
 | `--stdin`                         | Also read the standard input, as one more file, after the others.              |
 | `--project=FOLDER`                | The project whose types files come first.                                      |
 | `--prelude`, `--no-prelude`       | Whether the prelude is loaded.                                                 |
@@ -51,6 +52,9 @@ codec reads and writes the names and consts of the run and no others.
 
 **The languages are listed by `--help`,** under `--lang`, each with what it writes, and a language that is not one of
 them is refused by the argument parser, which lists them: `[possible values: rust]`.
+
+**`--validate` is the default.** The key `validate` of [`[codegen]`](config-file.md#codegen) in a settings file sets it
+too.
 
 The options for the types mean what they mean for [the check command](check-command.md), and the keys of `[check]` of a
 settings file with the same names, `prelude`, `widening`, `allow-refs`, `infer-limit`, `default-limit` and `dev`, set
@@ -205,8 +209,8 @@ is written.
 - A named parameter that has a name of the form `_0` gets a `_`, since those name the parameters that have none.
 - A constructor that has the name of an enum of its project, its own included, takes the name of its own enum in front,
   as `ShapeCircle`, and a number after that if that is taken too. An enum keeps its name.
-- A type with a name that the generated code adds, `Codec`, `Reader`, `ReadValue`, `WriteValue` or `DefaultValue`,
-  gets a `_`.
+- A type with a name that the generated code adds, `Codec`, `Reader`, `ReadValue`, `WriteValue`, `DefaultValue` or
+  `SchemaType`, gets a `_`.
 - A module whose name is taken, by another module or a type of the root, is numbered, and the other keeps its name.
 - A type parameter that is left out, and whose name does not start with `_`, is a warning too, though it is not a
   change of name.
@@ -396,6 +400,51 @@ array` for a constructor written with the wrong body.
 **The generated code never panics** on a text, or on a value that the program is allowed to hold, and it never writes
 something in place of what it cannot write.
 
+## Validation
+
+A [`where` clause](type-checking.md#where-clauses) is checked by the generated code with the evaluator that `check`
+uses, which is in `constructo-runtime`, so the two make the same judgement in the same words. See
+[decision 70](../decisions/0070-generated-code-validates-with-the-evaluator-of-check.md).
+
+### What a program calls
+
+```rust
+let span = shapes::Span { lo: 5, hi: 1 };
+if let Err(violation) = span.validate() {
+    eprintln!("{violation}");
+}
+```
+
+- **`validate()`** is on each generated `struct` and `enum` of the declarations, and checks the whole value, from the
+  inside out. It stops at the first failure. In a schema with no `where`, or for a type that can hold nothing with one,
+  it is `Ok(())`. The `struct` of one constructor of several has it only if it has every type parameter of the enum.
+- **`codec().validate(&value)`** is the same for a value of any type that the codec writes, such as a `Vec` or an
+  [adopted type](#adoption), which has no method of its own.
+- **A `constructo_runtime::validate::Violation`** has `message()`, which is `check`'s, `note()`, which says where the
+  `where` is and whether a default failed it, `condition()`, the types file and position of the part that failed, and
+  `path()`, to the value that failed. A value that cannot be written, such as one that holds `NaN`, is a violation too.
+- **`write` does not validate.**
+
+### Reading
+
+`read`, `read_all` and the stream reader validate each value after they have read it, with the codec's `default_limit`,
+so the defaults that they fill in are checked. A failure is an error of reading, with the position and path of the
+value, and `Error::note()` says where the `where` is:
+
+```text
+spans[1]: Span fails its where clause: lo < hi, with lo = 4, hi = 3 (line 3, col 4); the where is at app.types, line 5, col 9
+```
+
+With `--no-validate` the readers do not validate, the types still have `validate()`, and the header of the file says
+so: `//! Its readers do not check the where clauses of the types, which validate() does.`
+
+- **The `from` function of an adopted type runs before the `where` of its value is checked,** so it can be given a
+  value that fails one, and its refusal is then what is reported.
+- **A program that implements `ReadValue` for a type of its own** and reads it with `read`, in a schema with a `where`,
+  has to implement `SchemaType` for it as well.
+- **The generated file holds a description of the types,** and the text of each `where` and of each const, which are
+  read once in each thread that validates.
+
 ## Adoption
 
 **A program can have its own types hold the values of some constructors and enums,** in place of the generated ones, by
@@ -408,8 +457,6 @@ for it, and its errors are in [the file of adoptions](adopt-file-format.md). See
 
 ## What is not supported
 
-- **`where` clauses.** The generated code does not check them yet, so a schema that has one is refused, after the
-  checks: `codegen does not yet support where, so it writes no code for C, which has one`, with exit code 1.
 - **serde.** The generated types do not derive `Serialize` or `Deserialize`. A program that wants them implements them,
   and a generation setting may derive them later. JSON and the other notations are what `convert` is for.
 - **Rust items for the consts.** A program has its own constants, and a function for each would bring back the
