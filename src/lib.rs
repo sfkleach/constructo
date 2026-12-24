@@ -532,26 +532,6 @@ fn check_wheres(sources: &[Source], parsed: &[Parsed], env: &Env) -> Vec<(usize,
     errors
 }
 
-/// The first `where` of the sources, as an error with the index of its source. The code that is generated does not yet
-/// check a `where`, so none is written for a schema that has one, rather than a reader that accepts what `check`
-/// refuses.
-fn unsupported_where(sources: &[Source], parsed: &[Parsed]) -> Option<(usize, Diagnostic)> {
-    parsed.iter().enumerate().find_map(|(index, parsed)| {
-        let Parsed::Types(file) = parsed else { return None };
-        let variant = file
-            .enums
-            .iter()
-            .flat_map(|decl| &decl.variants)
-            .find(|variant| variant.where_clause.is_some())?;
-        let clause = variant.where_clause.as_ref()?;
-        let message = format!(
-            "codegen does not yet support where, so it writes no code for {}, which has one",
-            variant.name
-        );
-        Some((index, Diagnostic::new(&sources[index].name, clause.pos, message)))
-    })
-}
-
 /// The function of the caller that runs a query, with the sources that the query adds to those of the run.
 struct Querying<'w> {
     run: &'w mut dyn FnMut(query::types::QueryInputs) -> Result<(), query::RunError>,
@@ -786,12 +766,6 @@ fn check_with_layout(
         );
     }
     if let ValueMode::Model(modelling) = mode {
-        if type_checked && found.is_empty() {
-            if let Some((index, diagnostic)) = unsupported_where(sources, &parsed_sources) {
-                outcomes[index] = Outcome::Failed;
-                found.push((index, diagnostic));
-            }
-        }
         if type_checked && found.is_empty() {
             modelling.model = Some(codegen::model::build(
                 &file_names,

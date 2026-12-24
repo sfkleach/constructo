@@ -104,22 +104,22 @@ struct Plan<'m> {
 
 /// The type of an impl: its Rust type, its parameters, the name that a message gives it, and the path from its module
 /// to the root, where the codec is: `self` or `super`.
-struct Target {
-    ty: String,
-    params: Vec<String>,
-    shown: String,
-    up: &'static str,
+pub(super) struct Target {
+    pub(super) ty: String,
+    pub(super) params: Vec<String>,
+    pub(super) shown: String,
+    pub(super) up: &'static str,
 }
 
 impl Target {
     /// `impl<T> TRAIT<TYPE> for self::Codec where self::Codec: BOUNDS<T>`, with each bound on each parameter.
-    fn header(&self, trait_name: &str, bounds: &[&str]) -> String {
+    pub(super) fn header(&self, trait_name: &str, bounds: &[&str]) -> String {
         self.header_with(trait_name, bounds, false)
     }
 
     /// The header, and with `cloned` a bound of `Clone` on each parameter, which the impl that writes an adopted
     /// generic type has, since the function of the adoption gives the arguments back owned, and may clone them to.
-    fn header_with(&self, trait_name: &str, bounds: &[&str], cloned: bool) -> String {
+    pub(super) fn header_with(&self, trait_name: &str, bounds: &[&str], cloned: bool) -> String {
         let up = self.up;
         let mut header = format!(
             "impl{} {}::{}<{}> for {}::Codec",
@@ -275,12 +275,12 @@ fn substitute(ty: &TypeRef, params: &[String], args: &[TypeRef]) -> TypeRef {
 }
 
 /// A name as a Rust string literal.
-fn quoted(name: &str) -> String {
+pub(super) fn quoted(name: &str) -> String {
     format!("{:?}", name)
 }
 
 /// The form in which the root project writes a constructor.
-fn written(name: &FullName, written: &Written) -> String {
+pub(super) fn written(name: &FullName, written: &Written) -> String {
     match written {
         Written::Bare(name) => name.clone(),
         Written::Group(group, name) => format!("{}::{}", group, name),
@@ -305,6 +305,7 @@ impl<'w> Writer<'w> {
             .replace("@WIDENING@", &defaults.widening.to_string());
         let mut lines: Vec<String> = fixed.lines().map(str::to_string).collect();
         lines.extend(self.tables());
+        lines.extend(self.validation());
         for (at, decl) in self.model.enums.iter().enumerate() {
             if is_rusts_own(&decl.name) {
                 self.enum_impls(at, decl, &mut lines);
@@ -401,7 +402,7 @@ impl<'w> Writer<'w> {
     }
 
     /// The path from the module of the project to the root.
-    fn up(&self, project: usize) -> &'static str {
+    pub(super) fn up(&self, project: usize) -> &'static str {
         if project == self.model.root {
             "self"
         } else {
@@ -478,8 +479,11 @@ impl<'w> Writer<'w> {
         self.read_impl(&target, &plans, lines);
         self.write_impl(&target, &plans, lines);
         self.default_impl(&target, decl.has_default.then(|| &plans[0]), lines);
+        self.schema_impl(at, &target, &target.ty, lines);
         if let Some(adoption) = self.adopted_whole(at) {
             self.whole_impls(&target, adoption, lines);
+            let ty = format!("{}{}", adoption.ty.path, generic_list(target.params.iter().cloned()));
+            self.schema_impl(at, &target, &ty, lines);
         }
     }
 
@@ -942,6 +946,7 @@ impl<'w> Writer<'w> {
             .iter()
             .map(|f| self.field_type(&f.ty, f.boxed, project, &rename))
             .collect();
+        self.record_schema_impl(at, &target, lines);
         let deep = !record.fields.is_empty();
         let names: Vec<String> = record.fields.iter().map(|f| quoted(&f.name)).collect();
         let slots: Vec<String> = (0..names.len()).map(|i| format!("f{}", i)).collect();
@@ -1044,7 +1049,7 @@ fn has_parts(body: &Body) -> bool {
 }
 
 /// The text of the value of a const, compact, with every name in full.
-fn const_text(constant: &Const) -> String {
+pub(super) fn const_text(constant: &Const) -> String {
     crate::values_text::render(&constant.value, true)
         .trim_end_matches(";\n")
         .to_string()

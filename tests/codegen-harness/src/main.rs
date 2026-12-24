@@ -8,7 +8,8 @@
 //! - `names`, from the project `syntax/examples/codegen/names-project/app`;
 //! - `temporal`, from `syntax/examples/codegen/temporal.types`, for the date and time types;
 //! - `basics`, from `syntax/examples/codegen/basics/basics.types`, with the adoptions of the basic types in
-//!   `syntax/examples/codegen/basics/adopt.toml`, whose functions and types are in `basic_adopt`.
+//!   `syntax/examples/codegen/basics/adopt.toml`, whose functions and types are in `basic_adopt`;
+//! - `checked`, from the project `syntax/examples/codegen/checked/app`, whose types have `where` clauses.
 //!
 //! It is run as `codegen-harness CONSTRUCTO EXAMPLES OUT`, with the binary of `constructo`, the folder
 //! `syntax/examples`, and a folder for the files that it writes, and it prints a line for each test, `PASS NAME` or
@@ -17,6 +18,8 @@
 mod adopt;
 mod basic_adopt;
 mod basics;
+mod checked;
+mod judge;
 mod names;
 mod paint;
 mod scenario;
@@ -886,4 +889,5 @@ fn main() {
     harness.streams();
     harness.temporal();
     harness.basics();
+    harness.judge();
 }

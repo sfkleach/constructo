@@ -181,6 +181,20 @@ impl fmt::Display for Violation {
 
 impl std::error::Error for Violation {}
 
+/// A value that cannot be written, such as one that is nested too deeply, cannot be validated either, and is not
+/// valid. The violation has the message and the path of the error, and no `where`.
+impl From<codec::Error> for Violation {
+    fn from(error: codec::Error) -> Violation {
+        Violation {
+            message: error.message().to_string(),
+            note: None,
+            pos: error.pos().unwrap_or(NOWHERE),
+            condition: None,
+            steps: error.steps().to_vec(),
+        }
+    }
+}
+
 /// Validates the values of the types of a schema.
 pub struct Validator {
     /// `None` if the schema has no `where`, and then every value is valid.

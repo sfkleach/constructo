@@ -121,6 +121,11 @@ impl Error {
         out
     }
 
+    /// The steps of the path, from the innermost out.
+    pub(crate) fn steps(&self) -> &[Step] {
+        &self.path
+    }
+
     /// The consts that the error is inside, from the outermost in.
     pub fn consts(&self) -> &[String] {
         &self.consts

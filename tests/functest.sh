@@ -2630,7 +2630,7 @@ expect_codegen_error "a folder for Rust" 2 \
     --lang=rust --out-dir="$codegen_dir/package" "$CODEGEN/names.types"
 expect_codegen_error "both a file and a folder" 2 "ERROR: --out-file and --out-dir cannot both be given." \
     --lang=rust --out-dir="$codegen_dir/package" --out-file="$codegen_dir/both.rs" "$CODEGEN/names.types"
-# A where is read by check, and codegen writes nothing for a schema that has one, since its code would not check it.
+# A where is read by check. The harness, below, holds the validation of the generated code to it.
 cat >"$codegen_dir/where.types" <<'EOF'
 enum Range =
     Span(lo: Nat, hi: Nat) where lo < hi and match lo with 0 => false, _ => true endmatch,
@@ -2658,8 +2658,8 @@ expect_exit "convert --from=json-typed refuses a value that breaks its where" 1 
     --type Range "$codegen_dir/where.types" "$codegen_dir/where.json"
 expect_exit "convert --from=jsonl-typed refuses a value that breaks its where" 1 convert --from=jsonl-typed \
     --type Range "$codegen_dir/where.types" "$codegen_dir/where.json"
-expect_codegen_error "a schema that has a where is refused" 1 "codegen does not yet support where" \
-    --lang=rust "$codegen_dir/where.types"
+expect_compiles "codegen compiles: a schema with where clauses" "2021 2024" "$codegen_dir/where.types"
+expect_compiles "codegen compiles: where clauses across projects" "2021 2024" --dev --project="$CODEGEN/checked/app"
 expect_codegen_error "a file that cannot be written" 2 "ERROR: Cannot write $codegen_dir/missing/out.rs" \
     --lang=rust --out-file="$codegen_dir/missing/out.rs" "$CODEGEN/names.types"
 [[ ! -e "$codegen_dir/package" && ! -e "$codegen_dir/both.rs" ]] \
@@ -2721,6 +2721,8 @@ if "$CONSTRUCTO" codegen --lang=rust --out-file="$harness_dir/src/schema.rs" \
         "$CODEGEN/temporal.types" 2>"$harness_dir/err" \
     && "$CONSTRUCTO" codegen --lang=rust --out-file="$harness_dir/src/basics.rs" \
         --adopt="$CODEGEN/basics/adopt.toml" "$CODEGEN/basics/basics.types" 2>"$harness_dir/err" \
+    && "$CONSTRUCTO" codegen --lang=rust --dev --out-file="$harness_dir/src/checked.rs" \
+        --project="$CODEGEN/checked/app" 2>"$harness_dir/err" \
     && (cd "$harness_dir" && cargo build --quiet) >"$harness_dir/cargo" 2>&1; then
     while IFS= read -r line; do
         case "$line" in
