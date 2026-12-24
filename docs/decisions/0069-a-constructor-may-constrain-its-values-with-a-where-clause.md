@@ -4,7 +4,7 @@
 
 **Fork.** Types say what shape a value has, and a schema often has to say more, as that one field is less than another
 or that a string is a colour. The record was written after `check`, `convert` and `query` were done, and before the
-generated code. The details are those of the decisions of `docs/tasks/2026-12-03-where-clause/where-clause.md`.
+generated code, and was amended when that was. The details are those of the decisions of `docs/tasks/2026-12-03-where-clause/where-clause.md`.
 
 ## Factors
 
@@ -24,7 +24,8 @@ generated code. The details are those of the decisions of `docs/tasks/2026-12-03
   whatever type is chosen.
 - **Values are validated inside out,** and the first false part of the top-level `and`s is reported.
 - **Consts are validated when they are read, and defaults where they are used.**
-- **`codegen` refuses a schema with a `where`** until it can generate the check.
+- **The generated code checks it too,** as
+  [decision 70](0070-generated-code-validates-with-the-evaluator-of-check.md) says.
 
 ## Consequences
 
