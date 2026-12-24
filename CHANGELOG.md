@@ -13,6 +13,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   methods, conditions, guards, indexes and literal patterns must fit the types. So a query such as
   `e.name < e.count` is now refused even where no value would have reached the mistake. So are branches of an `if`,
   arms of a `match` and elements of an array that differ in type, such as `if c then e.names else e.name endif`.
+- `constructo-runtime`, and so the programs that use generated code, needs Rust 1.82 or later, and `constructo` needs
+  Rust 1.88 or later. Both crates now declare it.
 - `Regex` is the name of a basic type, so a schema that declares its own type, constructor or type parameter of that
   name has to rename it.
 - In the API of `constructo-runtime`, `ValueKind` has the new variant `Regex`, `ValueKind::literal` gives a

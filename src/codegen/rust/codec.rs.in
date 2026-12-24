@@ -91,7 +91,7 @@ impl<'c, R: ::std::io::BufRead> self::Reader<'c, R> {
         let mut done = false;
         // The iterator is boxed so that its type mentions only `'r` and `T`. A closure has the lifetime `'c` of the
         // reader in its type, which Rust 2021 does not let a returned `impl Trait` capture unless it is named with
-        // `use<...>`, and that needs Rust 1.82. The box costs one allocation for the whole iterator.
+        // `use<...>`. The box costs one allocation for the whole iterator.
         let values: ::std::boxed::Box<
             dyn ::std::iter::Iterator<Item = ::std::result::Result<T, ::constructo_runtime::codec::Error>> + 'r,
         > = ::std::boxed::Box::new(::std::iter::from_fn(move || {
