@@ -8,25 +8,17 @@ use crate::diagnostics::Pos;
 use crate::limits::MAX_DEPTH;
 use crate::parser::Parsed;
 use crate::temporal;
-use crate::typecheck::{fill, instantiate, instantiate_fields, Env, TemporalType, Ty};
+use crate::typing::{fill, instantiate, instantiate_fields, TemporalType, Ty};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// What the run of a typed query is given, once every value has been checked.
-pub struct QueryInputs<'s> {
-    pub types: Types,
-    /// Each value, resolved, with the index of its source and the type that the check inferred for it, which is `None`
-    /// with `--type`, or if the type was too large to work out.
-    pub values: Vec<(usize, Value, Option<Ty>)>,
-    /// The type of every value, if `--type` gave one.
-    pub target: Option<Ty>,
-    /// The constructor names of the query, resolved, in the order in which they are written.
-    pub names: Vec<String>,
-    /// The index that the values that the query makes are shown as if they were in, which is that of its names.
-    pub names_source: usize,
-    pub source_names: Vec<String>,
-    /// Writes one canonical name as the source with the index writes it: bare, else through a group, else in full.
-    pub write: &'s dyn Fn(usize, &str) -> String,
+/// What the gathering of the declarations asks of the check that read them.
+pub trait ConstScope {
+    /// The most nodes that the default value of an omitted argument may have.
+    fn default_limit(&self) -> usize;
+
+    /// The inferred type of a const that was declared without one, with the number of types that it leaves open.
+    fn inferred(&self, name: &str) -> Option<(&Ty, usize)>;
 }
 
 /// The declarations of a run, owned.
@@ -50,7 +42,7 @@ pub fn known(ty: &Ty) -> bool {
 impl Types {
     /// Gathers the declarations of the types files, with the types of the consts from the environment that checked
     /// them.
-    pub fn from_parsed(parsed: &[Parsed], env: &Env) -> Types {
+    pub fn from_parsed(parsed: &[Parsed], env: &dyn ConstScope) -> Types {
         let mut types = Types {
             ctors: HashMap::new(),
             enums: HashMap::new(),
@@ -265,16 +257,16 @@ impl Types {
 
 /// The type of a const: its declared type, or the type that was inferred for it, with the types that it leaves open
 /// not known.
-fn const_type(constant: &ConstDecl, env: &Env) -> Option<Ty> {
+fn const_type(constant: &ConstDecl, env: &dyn ConstScope) -> Option<Ty> {
     match &constant.ty {
         Some(ty) => {
             let args: Vec<Ty> = constant.params.iter().map(|_| unknown()).collect();
             Some(instantiate(ty, &constant.params, &args))
         }
         None => {
-            let scheme = env.inferred_type(&constant.name)?;
-            let args: Vec<Ty> = (0..scheme.arity).map(|_| unknown()).collect();
-            Some(fill(&scheme.ty, &args))
+            let (ty, arity) = env.inferred(&constant.name)?;
+            let args: Vec<Ty> = (0..arity).map(|_| unknown()).collect();
+            Some(fill(ty, &args))
         }
     }
 }
@@ -304,5 +296,98 @@ pub fn type_name(ty: &Ty) -> String {
             }
         }
         _ => "_".to_string(),
+    }
+}
+
+/// Whether two types agree, comparing their arguments, elements and fields. A part that is not known agrees with
+/// anything when `lenient`, and with nothing otherwise.
+pub fn agree(a: &Ty, b: &Ty, lenient: bool) -> bool {
+    if !known(a) || !known(b) {
+        return lenient;
+    }
+    match (a, b) {
+        (Ty::Enum(x, xs), Ty::Enum(y, ys)) => {
+            x == y && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| agree(p, q, lenient))
+        }
+        (Ty::Array(x), Ty::Array(y)) => agree(x, y, lenient),
+        (Ty::Record(xs), Ty::Record(ys)) => {
+            xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys.iter())
+                    .all(|((n, p), (m, q))| n == m && agree(p, q, lenient))
+        }
+        (Ty::Temporal(x), Ty::Temporal(y)) => x == y,
+        (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
+    }
+}
+
+/// The type that values of two types have when they are put in one array: the same type, with each number the wider
+/// of the two, as the inference of the types joins `[1, 2.5]` into `[Float]`. A part that is not known in either stays
+/// not known, since a type that is narrower than one of the values would misread it. Types that do not join have none.
+pub fn join(a: &Ty, b: &Ty) -> Option<Ty> {
+    if !known(a) {
+        return Some(a.clone());
+    }
+    if !known(b) {
+        return Some(b.clone());
+    }
+    let rank = |t: &Ty| match t {
+        Ty::Nat => Some(0),
+        Ty::Int => Some(1),
+        Ty::Float => Some(2),
+        _ => None,
+    };
+    match (a, b) {
+        (x, y) if rank(x).is_some() && rank(y).is_some() => {
+            Some(if rank(x) >= rank(y) { x.clone() } else { y.clone() })
+        }
+        (Ty::Str, Ty::Str) => Some(Ty::Str),
+        (Ty::Temporal(x), Ty::Temporal(y)) if x == y => Some(Ty::Temporal(*x)),
+        (Ty::Regex, Ty::Regex) => Some(Ty::Regex),
+        (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(std::rc::Rc::new(join(x, y)?))),
+        (Ty::Record(xs), Ty::Record(ys)) if xs.len() == ys.len() => {
+            // The fields are paired by name and not by position, as `compatible` pairs them, and the join keeps the
+            // order of the first. The lengths are equal and the names of a record differ, so every field of one is a
+            // field of the other.
+            let mut fields = Vec::new();
+            for (n, p) in xs.iter() {
+                let (_, q) = ys.iter().find(|(m, _)| m == n)?;
+                fields.push((n.clone(), join(p, q)?));
+            }
+            Some(Ty::Record(std::rc::Rc::new(fields)))
+        }
+        (Ty::Enum(x, xs), Ty::Enum(y, ys)) if x == y && xs.len() == ys.len() => {
+            let args = xs
+                .iter()
+                .zip(ys.iter())
+                .map(|(p, q)| join(p, q))
+                .collect::<Option<Vec<_>>>()?;
+            Some(Ty::Enum(x.clone(), std::rc::Rc::new(args)))
+        }
+        _ => None,
+    }
+}
+
+/// Whether a value of one type can go where another is expected, with the widening of numbers.
+pub fn compatible(new: &Ty, at: &Ty) -> bool {
+    match (new, at) {
+        (Ty::Nat, Ty::Int | Ty::Float) | (Ty::Int, Ty::Float) => true,
+        (x, y) if !known(x) || !known(y) => true,
+        // A number widens where it is inside another type too, as it does when the value is fitted as the query runs.
+        (Ty::Array(x), Ty::Array(y)) => compatible(x, y),
+        // The fields are paired by name and not by position, as `fits` and the checker do, so the order that the
+        // fields are declared in makes no difference. The lengths are equal and the names of a record differ, so
+        // every field of one is a field of the other.
+        (Ty::Record(xs), Ty::Record(ys)) => {
+            xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .all(|(n, p)| ys.iter().any(|(m, q)| n == m && compatible(p, q)))
+        }
+        (Ty::Enum(x, xs), Ty::Enum(y, ys)) => {
+            x == y && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| compatible(p, q))
+        }
+        (x, y) => agree(x, y, true),
     }
 }

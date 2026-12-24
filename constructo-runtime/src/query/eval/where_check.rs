@@ -5,14 +5,14 @@ use super::*;
 use crate::ast::{ConstDecl, WhereClause};
 use crate::parser::Parsed;
 use crate::query::lexer::{lex_to_semicolon, Tok, Token};
-use crate::typecheck::Env as TypeEnv;
+use crate::query::types::ConstScope;
 use std::collections::HashSet;
 
 /// The most characters of a value that a message shows.
 const SHOWN_VALUE: usize = 60;
 
 /// The `where` clauses of the types, ready to be evaluated.
-pub(crate) struct Validator {
+pub struct Validator {
     typing: Rc<Typing>,
     /// The clause of each constructor that has one, by the canonical name.
     clauses: HashMap<String, Rc<Clause>>,
@@ -48,7 +48,7 @@ type Checked = Result<(), Box<Diagnostic>>;
 impl Validator {
     /// Prepares the clauses of types that have been checked. It is `None` if there is no clause, and then no value
     /// needs to be walked.
-    pub(crate) fn new(names: &[&str], parsed: &[Parsed], env: &TypeEnv) -> Result<Option<Validator>, Diagnostic> {
+    pub fn new(names: &[&str], parsed: &[Parsed], env: &dyn ConstScope) -> Result<Option<Validator>, Diagnostic> {
         let mut clauses = HashMap::new();
         for (index, file) in parsed.iter().enumerate() {
             let Parsed::Types(file) = file else { continue };
@@ -90,7 +90,7 @@ impl Validator {
 
     /// Validates a value that has been type-checked, from the inside out, and stops at the first clause that fails.
     /// The type is the one that the check inferred, if it could be worked out.
-    pub(crate) fn validate(&mut self, value: &Value, ty: Option<Ty>, src: &str) -> Checked {
+    pub fn validate(&mut self, value: &Value, ty: Option<Ty>, src: &str) -> Checked {
         let item = Item {
             value: value.clone(),
             src: Rc::from(src),
@@ -116,7 +116,7 @@ impl Validator {
     /// them. A const is validated after those that it needs. The order is found with a stack of its own, since a chain
     /// of consts can be longer than the call stack is deep: a walk of a value notes the consts that it lacks, and is
     /// made again once they are validated.
-    pub(crate) fn consts(&mut self, declared: &[(usize, &str, &ConstDecl)]) -> Vec<(usize, Diagnostic)> {
+    pub fn consts(&mut self, declared: &[(usize, &str, &ConstDecl)]) -> Vec<(usize, Diagnostic)> {
         let by_name: HashMap<&str, (usize, &str, &ConstDecl)> =
             declared.iter().map(|&found| (found.2.name.as_str(), found)).collect();
         let mut errors = Vec::new();
@@ -191,7 +191,7 @@ impl Validator {
         match &item.value.kind {
             ValueKind::Array(items) => self.elements(item, items),
             ValueKind::Record(members) => self.members(item, members),
-            ValueKind::Tagged { name, body: None } if crate::convert::is_const_name(name) => {
+            ValueKind::Tagged { name, body: None } if crate::query::is_const_name(name) => {
                 if is_const(name) && !self.sound.contains(name) {
                     self.missing.push((name.clone(), None));
                 }
@@ -289,7 +289,7 @@ impl Validator {
 
 /// Whether a name is that of a const of the types, and not one of those of the prelude that are values of their own.
 fn is_const(name: &str) -> bool {
-    crate::convert::is_const_name(name) && !matches!(canonical(name), "true" | "false" | "None")
+    crate::query::is_const_name(name) && !matches!(canonical(name), "true" | "false" | "None")
 }
 
 /// Adds to what a diagnostic says after its position.

@@ -12,4 +12,6 @@ categories = ["parser-implementations", "encoding"]
 exclude = ["tests/"]
 
 [dependencies]
+num-bigint = "0.4"
+num-traits = "0.2"
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-gencat", "perf"] }

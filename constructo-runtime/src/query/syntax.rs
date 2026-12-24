@@ -3,7 +3,7 @@
 
 use crate::ast::ValueKind;
 use crate::diagnostics::Pos;
-use constructo_runtime::regex::Match;
+use crate::regex::Match;
 use std::rc::Rc;
 
 /// The kinds of number, as `as` names them.

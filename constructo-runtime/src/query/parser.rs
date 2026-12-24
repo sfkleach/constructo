@@ -9,7 +9,7 @@ use super::syntax::*;
 use crate::ast::ValueKind;
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::limits::MAX_DEPTH;
-use constructo_runtime::regex::Match;
+use crate::regex::Match;
 use std::collections::HashMap;
 use std::rc::Rc;
 

@@ -13,6 +13,7 @@ use super::number::kind_of;
 use super::parser::QUERY_NAME;
 use super::syntax::*;
 use super::temporal;
+use super::types::{agree, compatible};
 use super::types::{known, Types};
 use crate::ast::ValueKind;
 use crate::ast::{EnumDecl, Variant, VariantBody};
@@ -1476,99 +1477,6 @@ fn is_option(name: &str) -> bool {
 
 fn same(a: &Ty, b: &Ty) -> bool {
     agree(a, b, false)
-}
-
-/// Whether two types agree, comparing their arguments, elements and fields. A part that is not known agrees with
-/// anything when `lenient`, and with nothing otherwise.
-fn agree(a: &Ty, b: &Ty, lenient: bool) -> bool {
-    if !known(a) || !known(b) {
-        return lenient;
-    }
-    match (a, b) {
-        (Ty::Enum(x, xs), Ty::Enum(y, ys)) => {
-            x == y && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| agree(p, q, lenient))
-        }
-        (Ty::Array(x), Ty::Array(y)) => agree(x, y, lenient),
-        (Ty::Record(xs), Ty::Record(ys)) => {
-            xs.len() == ys.len()
-                && xs
-                    .iter()
-                    .zip(ys.iter())
-                    .all(|((n, p), (m, q))| n == m && agree(p, q, lenient))
-        }
-        (Ty::Temporal(x), Ty::Temporal(y)) => x == y,
-        (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
-    }
-}
-
-/// The type that values of two types have when they are put in one array: the same type, with each number the wider
-/// of the two, as the inference of the types joins `[1, 2.5]` into `[Float]`. A part that is not known in either stays
-/// not known, since a type that is narrower than one of the values would misread it. Types that do not join have none.
-pub(super) fn join(a: &Ty, b: &Ty) -> Option<Ty> {
-    if !known(a) {
-        return Some(a.clone());
-    }
-    if !known(b) {
-        return Some(b.clone());
-    }
-    let rank = |t: &Ty| match t {
-        Ty::Nat => Some(0),
-        Ty::Int => Some(1),
-        Ty::Float => Some(2),
-        _ => None,
-    };
-    match (a, b) {
-        (x, y) if rank(x).is_some() && rank(y).is_some() => {
-            Some(if rank(x) >= rank(y) { x.clone() } else { y.clone() })
-        }
-        (Ty::Str, Ty::Str) => Some(Ty::Str),
-        (Ty::Temporal(x), Ty::Temporal(y)) if x == y => Some(Ty::Temporal(*x)),
-        (Ty::Regex, Ty::Regex) => Some(Ty::Regex),
-        (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(std::rc::Rc::new(join(x, y)?))),
-        (Ty::Record(xs), Ty::Record(ys)) if xs.len() == ys.len() => {
-            // The fields are paired by name and not by position, as `compatible` pairs them, and the join keeps the
-            // order of the first. The lengths are equal and the names of a record differ, so every field of one is a
-            // field of the other.
-            let mut fields = Vec::new();
-            for (n, p) in xs.iter() {
-                let (_, q) = ys.iter().find(|(m, _)| m == n)?;
-                fields.push((n.clone(), join(p, q)?));
-            }
-            Some(Ty::Record(std::rc::Rc::new(fields)))
-        }
-        (Ty::Enum(x, xs), Ty::Enum(y, ys)) if x == y && xs.len() == ys.len() => {
-            let args = xs
-                .iter()
-                .zip(ys.iter())
-                .map(|(p, q)| join(p, q))
-                .collect::<Option<Vec<_>>>()?;
-            Some(Ty::Enum(x.clone(), std::rc::Rc::new(args)))
-        }
-        _ => None,
-    }
-}
-
-/// Whether a value of one type can go where another is expected, with the widening of numbers.
-pub(super) fn compatible(new: &Ty, at: &Ty) -> bool {
-    match (new, at) {
-        (Ty::Nat, Ty::Int | Ty::Float) | (Ty::Int, Ty::Float) => true,
-        (x, y) if !known(x) || !known(y) => true,
-        // A number widens where it is inside another type too, as it does when the value is fitted as the query runs.
-        (Ty::Array(x), Ty::Array(y)) => compatible(x, y),
-        // The fields are paired by name and not by position, as `fits` and the checker do, so the order that the
-        // fields are declared in makes no difference. The lengths are equal and the names of a record differ, so
-        // every field of one is a field of the other.
-        (Ty::Record(xs), Ty::Record(ys)) => {
-            xs.len() == ys.len()
-                && xs
-                    .iter()
-                    .all(|(n, p)| ys.iter().any(|(m, q)| n == m && compatible(p, q)))
-        }
-        (Ty::Enum(x, xs), Ty::Enum(y, ys)) => {
-            x == y && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| compatible(p, q))
-        }
-        (x, y) => agree(x, y, true),
-    }
 }
 
 #[cfg(test)]

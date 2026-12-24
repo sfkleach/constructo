@@ -71,7 +71,9 @@ assert!(digits.is_match(Match::Suffix, "c. 2026"));
 
 ## Dependencies
 
-The crate depends on [`regex`](https://crates.io/crates/regex), which matches the patterns, and on what that needs.
+The crate depends on [`regex`](https://crates.io/crates/regex), which matches the patterns, on
+[`num-bigint`](https://crates.io/crates/num-bigint) and [`num-traits`](https://crates.io/crates/num-traits), which the
+numbers of a `where` need, and on what those need.
 The other modules use nothing outside the standard library.
 
 ## Reading a stream

@@ -1,12 +1,12 @@
 //! The methods that a query has on dates and times: their parts, their arithmetic and the differences between them.
 
 use crate::ast::ValueKind;
-use crate::typecheck::TemporalType;
-use constructo_runtime::codec;
+use crate::codec;
+use crate::typing::TemporalType;
 
 /// What a method is given and gives back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Method {
+pub enum Method {
     /// A part that is a number, which is a `Nat`.
     Part,
     /// `offset_minutes`, which is an `Int`.
@@ -20,7 +20,7 @@ pub(super) enum Method {
 }
 
 /// The method of the name, whichever types have it.
-pub(super) fn method(name: &str) -> Option<Method> {
+pub fn method(name: &str) -> Option<Method> {
     Some(match name {
         "year" | "month" | "day" | "hour" | "minute" | "second" | "nanosecond" => Method::Part,
         "offset_minutes" => Method::Offset,
@@ -34,7 +34,7 @@ pub(super) fn method(name: &str) -> Option<Method> {
 }
 
 /// Whether the type has the method.
-pub(super) fn has(ty: TemporalType, name: &str) -> bool {
+pub fn has(ty: TemporalType, name: &str) -> bool {
     use TemporalType::{Date, DateTime, OffsetDateTime, TimeOfDay};
     let dated = matches!(ty, Date | DateTime | OffsetDateTime);
     let timed = matches!(ty, TimeOfDay | DateTime | OffsetDateTime);
@@ -55,7 +55,7 @@ fn nat(number: impl Into<u64>) -> ValueKind {
 }
 
 /// The value of a part of a date or time, or `None` if the value does not have it.
-pub(super) fn part(of: &ValueKind, name: &str) -> Option<ValueKind> {
+pub fn part(of: &ValueKind, name: &str) -> Option<ValueKind> {
     let (date, time) = match of {
         ValueKind::Date { value, .. } => (Some(*value), None),
         ValueKind::TimeOfDay { value, .. } => (None, Some(*value)),
@@ -105,7 +105,7 @@ fn amount(name: &str, count: i64) -> Option<Amount> {
 
 /// The value with `count` of the unit of the method added to it, for a value whose type has the method. `None` if the
 /// result is outside the years 0000 to 9999.
-pub(super) fn add(of: &ValueKind, name: &str, count: i64) -> Option<ValueKind> {
+pub fn add(of: &ValueKind, name: &str, count: i64) -> Option<ValueKind> {
     let amount = amount(name, count)?;
     macro_rules! dated {
         ($value:expr) => {
@@ -137,7 +137,7 @@ pub(super) fn add(of: &ValueKind, name: &str, count: i64) -> Option<ValueKind> {
 
 /// The difference from `other` to `of`, in days for dates and in whole seconds, truncated toward zero, for date-times.
 /// `None` if the two are not of one type that has differences.
-pub(super) fn since(of: &ValueKind, other: &ValueKind) -> Option<i64> {
+pub fn since(of: &ValueKind, other: &ValueKind) -> Option<i64> {
     let seconds = |nanoseconds: i128| i64::try_from(nanoseconds / 1_000_000_000).ok();
     match (of, other) {
         (ValueKind::Date { value: a, .. }, ValueKind::Date { value: b, .. }) => Some(a.days_since(*b)),

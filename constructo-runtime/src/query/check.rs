@@ -13,7 +13,7 @@ use super::syntax::*;
 use super::temporal;
 use crate::ast::{Value, ValueKind};
 use crate::diagnostics::{Diagnostic, Pos};
-use crate::typecheck::TemporalType;
+use crate::typing::TemporalType;
 
 /// What the expression fixes about a value's type, as far as its kind can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,19 +86,19 @@ impl Fixed {
     }
 }
 
-pub(super) fn widens(from: NumKind, to: NumKind) -> bool {
+pub fn widens(from: NumKind, to: NumKind) -> bool {
     matches!(
         (from, to),
         (NumKind::Nat, NumKind::Int) | (NumKind::Nat, NumKind::Float) | (NumKind::Int, NumKind::Float)
     )
 }
 
-pub(super) fn compatible_numbers(a: NumKind, a_lit: bool, b: NumKind, b_lit: bool) -> bool {
+pub fn compatible_numbers(a: NumKind, a_lit: bool, b: NumKind, b_lit: bool) -> bool {
     a == b || (a_lit && widens(a, b)) || (b_lit && widens(b, a))
 }
 
 /// Why a range is refused where `in` and a method of a range do not take it.
-pub(super) const RANGE_NOT_A_VALUE: &str =
+pub const RANGE_NOT_A_VALUE: &str =
     "A range is not a value to keep: use it with in, or call .iter() or .contains() on it";
 
 /// Fails if a value of the kind is not one that `<` and `in` compare: a number, a string, or a date or time.
@@ -225,7 +225,7 @@ const TEMPORAL: [TemporalType; 4] = [
 ];
 
 /// The name of the type as a message gives it.
-pub(super) fn article(ty: TemporalType) -> &'static str {
+pub fn article(ty: TemporalType) -> &'static str {
     match ty {
         TemporalType::Date => "a Date",
         TemporalType::TimeOfDay => "a TimeOfDay",
@@ -235,12 +235,12 @@ pub(super) fn article(ty: TemporalType) -> &'static str {
 }
 
 /// The error of a left side of `=~` that is not a string, where `found` says what it is, as `a Nat`.
-pub(super) fn needs_string(found: &str) -> String {
+pub fn needs_string(found: &str) -> String {
     format!("=~ needs a String on its left, and was given {}", found)
 }
 
 /// The error of a right side of `=~` that is not a regex.
-pub(super) fn needs_regex(found: &str) -> String {
+pub fn needs_regex(found: &str) -> String {
     format!(
         "=~ needs a Regex on its right, and was given {}; write Regex@\"…\" or ⫽…⫽",
         found
@@ -249,7 +249,7 @@ pub(super) fn needs_regex(found: &str) -> String {
 
 /// The error of `len()` on a string, which counts bytes as Rust does, though many who write it expect characters. It
 /// is refused with the names of the two counts instead, so that neither meaning is chosen silently.
-pub(super) const STRING_LEN: &str = "Strings have no len(); use char_count() for characters or byte_len() for bytes";
+pub const STRING_LEN: &str = "Strings have no len(); use char_count() for characters or byte_len() for bytes";
 
 /// The methods of a value, which the kind of the value decides when it arrives.
 fn value_method(name: &str) -> Option<(Arg, K)> {
@@ -282,7 +282,7 @@ fn value_method(name: &str) -> Option<(Arg, K)> {
 
 /// Whether a value of a kind has a method. A constructor may have an array body, or be an Option, so it is allowed
 /// the methods of either, and the value is checked when it arrives.
-pub(super) fn receiver_has(name: &str, kind: Fixed) -> bool {
+pub fn receiver_has(name: &str, kind: Fixed) -> bool {
     match name {
         "contains" => matches!(kind, Fixed::Str | Fixed::Array | Fixed::Ctor),
         "starts_with" | "ends_with" | "trim" | "to_lowercase" | "to_uppercase" | "char_strings" | "split" => {
