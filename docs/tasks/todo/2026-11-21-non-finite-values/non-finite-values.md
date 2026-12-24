@@ -39,3 +39,10 @@ Nat and Int versions of the same concepts)
     0n0
     +0n0
     -0n0
+
+## Comparisons in a `where`
+
+This task has to decide what comparisons in a [`where` clause](../../../specs/type-checking.md#where-clauses) mean for
+these values: `==`, `!=`, `<` and the others, ranges and `in`. `check` and the generated `validate()` must agree. Today
+no text holds such a value, and `validate()` reports a value that a program built with a `NaN` as a violation, since it
+cannot be written.

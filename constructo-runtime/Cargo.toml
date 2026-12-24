@@ -2,7 +2,7 @@
 name = "constructo-runtime"
 version = "0.2.1"
 edition = "2021"
-description = "The syntax of Constructo data-values: the lexer, parser and printer that generated code depends on"
+description = "The syntax of Constructo data-values: the lexer, parser, printer and validator that generated code depends on"
 license = "MIT"
 repository = "https://github.com/sfkleach/constructo"
 readme = "README.md"

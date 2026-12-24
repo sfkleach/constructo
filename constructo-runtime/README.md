@@ -1,7 +1,8 @@
 # constructo-runtime
 
 The syntax of [Constructo](https://github.com/sfkleach/constructo) data-values: the lexer, the parser, the tree of a
-value, the printer of values, and what the codecs that `constructo codegen` writes call.
+value, the printer of values, and what the code that `constructo codegen` writes calls, which includes the validator of
+`where` clauses.
 
 ## Who needs it
 
