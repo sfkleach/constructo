@@ -2036,3 +2036,43 @@ fn nested_membership_is_checked_without_doubling_the_work_at_each_level() {
         assert_eq!(typed("enum E = E;", "", &query, Some("Nat")).unwrap(), "");
     });
 }
+
+#[test]
+fn a_where_is_kept_with_its_position_and_ends_where_its_expression_does() {
+    let types = "enum R =\n    Span(lo: Nat, hi: Nat) where lo < hi\n        and hi in [1, 2], // two, or; more\n    \
+                 Pick(x: Nat) where match x with 0 => false, _ => true endmatch,\n    \
+                 Code { where: String } where where == r\";\",\n    Plain;";
+    let parsed = crate::parse_source(types, crate::parser::Experimental::default()).1;
+    let Ok(crate::parser::Parsed::Types(file)) = parsed else {
+        panic!("the types parse")
+    };
+    let clauses: Vec<_> = file.enums[0]
+        .variants
+        .iter()
+        .map(|v| {
+            v.where_clause
+                .as_ref()
+                .map(|w| (w.text.as_str(), w.pos.line, w.pos.col))
+        })
+        .collect();
+    assert_eq!(
+        clauses,
+        vec![
+            Some(("lo < hi\n        and hi in [1, 2]", 2, 34)),
+            Some(("match x with 0 => false, _ => true endmatch", 4, 24)),
+            Some(("where == r\";\"", 5, 34)),
+            None,
+        ]
+    );
+}
+
+#[test]
+fn a_name_in_a_where_is_resolved_as_the_file_writes_it() {
+    let source = crate::Source {
+        name: "a.types".to_string(),
+        text: "enum A = P(x: Nat) where x < other::y;".to_string(),
+    };
+    let found = crate::check_sources(&[source]).diagnostics;
+    assert!(found[0].message.contains("Unknown group other"), "{}", found[0].message);
+    assert_eq!((found[0].pos.line, found[0].pos.col), (1, 30));
+}

@@ -7,10 +7,10 @@
 
 use crate::ast::{
     Argument, ConstDecl, EnumDecl, Field, Member, Parameter, TaggedBody, Type, TypeParam, TypesFile, Value, ValueKind,
-    Variant, VariantBody,
+    Variant, VariantBody, WhereClause,
 };
 use crate::diagnostics::{shown, Pos};
-use crate::lexer::{lex, lex_from, Tok, Token};
+use crate::lexer::{lex, lex_from, lex_with, ReadWhere, Tok, Token};
 use crate::limits::MAX_DEPTH;
 
 /// The first syntax error found in a text.
@@ -89,7 +89,20 @@ pub fn parse_values_with(text: &str, experimental: Experimental) -> Result<Vec<V
 /// as in `const::Circle`. A file with no tokens is treated as a types file, which is how it was handled before values
 /// files were supported. The kind is returned even when parsing fails.
 pub fn parse_file(text: &str, experimental: Experimental) -> (SourceKind, Result<Parsed>) {
-    let mut parser = Parser::new(text, experimental);
+    classify(Parser::new(text, experimental))
+}
+
+/// Classifies and parses a file, as `parse_file` does, reading the `where` of a constructor with `read_where`. Without
+/// it a `where` is a syntax error.
+pub fn parse_file_with(text: &str, experimental: Experimental, read_where: ReadWhere) -> (SourceKind, Result<Parsed>) {
+    let parser = Parser {
+        tokens: lex_with(text, read_where),
+        ..Parser::new("", experimental)
+    };
+    classify(parser)
+}
+
+fn classify(mut parser: Parser) -> (SourceKind, Result<Parsed>) {
     let kind = match parser.peek() {
         Tok::Enum | Tok::Const if !parser.at_qualifier() => SourceKind::Types,
         Tok::Eof => SourceKind::Types,
@@ -401,7 +414,40 @@ impl Parser {
             Tok::LBracket => VariantBody::Array(self.array_body()?),
             _ => VariantBody::Unit,
         };
-        Ok(Variant { name, pos, body })
+        let where_clause = match self.peek() {
+            Tok::Where { text, at } => {
+                let clause = WhereClause {
+                    text: text.clone(),
+                    pos: *at,
+                    names: Vec::new(),
+                };
+                let nothing = match &body {
+                    VariantBody::Unit => true,
+                    VariantBody::Record(fields) => fields.is_empty(),
+                    VariantBody::Tuple(parameters) => parameters.is_empty(),
+                    VariantBody::Array(_) => false,
+                };
+                if nothing {
+                    return Err(SyntaxError {
+                        pos: self.pos(),
+                        message: format!(
+                            "Constructor {} has no fields or parameters for a where to constrain",
+                            name
+                        ),
+                        context: self.context.clone(),
+                    });
+                }
+                self.bump();
+                Some(clause)
+            }
+            _ => None,
+        };
+        Ok(Variant {
+            name,
+            pos,
+            body,
+            where_clause,
+        })
     }
 
     /// The element type in the brackets of a variant such as `Users[User]`. There is exactly one.

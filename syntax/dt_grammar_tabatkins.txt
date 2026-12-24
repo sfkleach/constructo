@@ -84,6 +84,12 @@ Diagram(
                 NonTerminal('TupleBody'),
                 NonTerminal('ArrayBody')
             )
+        ),
+        Optional(
+            Sequence(
+                Terminal('where'),
+                NonTerminal('Disjunction')
+            )
         )
     )
 )

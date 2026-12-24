@@ -63,6 +63,21 @@ pub struct Variant {
     pub pos: Pos,
     /// What the constructor takes.
     pub body: VariantBody,
+    /// The `where` that follows the constructor, if it has one.
+    pub where_clause: Option<WhereClause>,
+}
+
+/// The `where` of a constructor, which is a query expression that its values must satisfy. It is kept as it is written,
+/// since queries are not read by this crate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WhereClause {
+    /// The text of the expression.
+    pub text: String,
+    /// The position of the first character of the expression.
+    pub pos: Pos,
+    /// The names of constructors and consts in the expression, in the order in which they are written, as resolved in
+    /// the project of the file. It is empty until the names of the file have been resolved.
+    pub names: Vec<String>,
 }
 
 /// What the constructor of a variant takes.

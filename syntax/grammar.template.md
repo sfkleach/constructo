@@ -43,6 +43,11 @@ An `enum` declaration has optional type parameters and one or more variants, whi
 tuples or arrays. An array variant such as `Users[User]` holds an array whose elements have the one type in the
 brackets, and it is a different form from the tuple `Users([User])`: a value of one is never accepted for the other.
 
+A variant may be followed by `where` and an expression of the [query grammar](#query-grammar), which says what its
+values must satisfy. The expression ends where a query expression would, so it may hold commas of its own, as the arms
+of a `match` do, and it has no assignment. A bare constructor, and one with an empty body, has nothing to constrain, so
+it cannot have one. `where` is not reserved: it is read this way only after a variant.
+
 A `const` declaration gives a name to a value. Its type is the `Type` after the colon, and it may be left out, in which
 case the type of the value is used. The type parameters, as in `const none<T>: Option<T> = None;`, say that the const
 has that type for every `T`. They belong to the type, so they can only be given together with it. The grammar shows

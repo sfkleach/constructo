@@ -14,7 +14,7 @@
 //! are the exception: a full name there can be that of any project that is used at all, since a value is only the use
 //! of a name that the types have already fixed.
 
-use crate::ast::{ConstDecl, EnumDecl, TaggedBody, Type, TypesFile, Value, ValueKind, VariantBody};
+use crate::ast::{ConstDecl, EnumDecl, TaggedBody, Type, TypesFile, Value, ValueKind, Variant, VariantBody};
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::parser::Parsed;
 use crate::validate::BASIC_TYPES;
@@ -535,7 +535,38 @@ impl<'a> Resolver<'a> {
                 }
                 VariantBody::Array(element) => self.ty(context, &params, element),
             }
+            self.where_clause(context, variant);
         }
+    }
+
+    /// Resolves the names of constructors and consts in the `where` of a variant, which the file writes as it writes
+    /// those of a value. The names of the fields, and `self`, are the constructor's own.
+    fn where_clause(&self, context: &mut Context, variant: &mut Variant) {
+        let mut fields: Vec<String> = match &variant.body {
+            VariantBody::Record(fields) => fields.iter().map(|f| f.name.clone()).collect(),
+            VariantBody::Tuple(parameters) => parameters.iter().filter_map(|p| p.name.clone()).collect(),
+            VariantBody::Unit | VariantBody::Array(_) => Vec::new(),
+        };
+        fields.push("self".to_string());
+        let Some(clause) = &mut variant.where_clause else {
+            return;
+        };
+        // The lexer has read the expression once, so a failure here would be a defect, and is reported rather than
+        // passed over so that no clause is left unresolved without a word.
+        let expr = match crate::query::where_expr(clause, fields) {
+            Ok(expr) => expr,
+            Err(e) => return context.error(e.pos, e.message),
+        };
+        clause.names = crate::query::constructor_names(&expr)
+            .into_iter()
+            .map(|(written, pos)| {
+                let (resolved, error) = self.name(context.home, Ns::Value, &written, &[], false);
+                if let Some(message) = error {
+                    context.error(pos, message);
+                }
+                resolved
+            })
+            .collect();
     }
 
     fn const_decl(&self, context: &mut Context, constant: &mut ConstDecl) {

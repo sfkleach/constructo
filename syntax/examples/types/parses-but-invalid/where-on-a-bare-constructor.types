@@ -1,0 +1,2 @@
+// A bare constructor has no fields or parameters for a where to constrain.
+enum Shape = Point where true;

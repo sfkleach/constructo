@@ -36,7 +36,7 @@ pub mod xml_tree;
 use ast::{ConstDecl, TypesFile};
 use convert::Json;
 use diagnostics::{Diagnostic, Pos};
-use parser::{parse_file, Parsed};
+use parser::{parse_file_with, Parsed};
 use typecheck::{check_consts, check_value, check_value_typed, Env, Ty};
 use typed::encode_typed;
 use validate::{validate, ParsedFile};
@@ -120,6 +120,15 @@ impl Report {
     }
 }
 
+/// Classifies and parses the text of a file, as `parser::parse_file` does, and reads the `where` of a constructor, which
+/// takes the parser of queries.
+pub(crate) fn parse_source(
+    text: &str,
+    experimental: Experimental,
+) -> (SourceKind, Result<Parsed, parser::SyntaxError>) {
+    parse_file_with(text, experimental, query::read_where)
+}
+
 pub(crate) fn syntax_diagnostic(source: &Source, e: parser::SyntaxError) -> Diagnostic {
     let diagnostic = Diagnostic::new(&source.name, e.pos, e.message);
     match e.context {
@@ -133,7 +142,7 @@ pub(crate) fn syntax_diagnostic(source: &Source, e: parser::SyntaxError) -> Diag
 /// This lets a caller that reads its inputs one at a time stop reading at the first syntax error, before any later
 /// input could fail for some unrelated reason.
 pub fn syntax_error(source: &Source, experimental: Experimental) -> Option<Diagnostic> {
-    parse_file(&source.text, experimental)
+    parse_source(&source.text, experimental)
         .1
         .err()
         .map(|e| syntax_diagnostic(source, e))
@@ -142,7 +151,7 @@ pub fn syntax_error(source: &Source, experimental: Experimental) -> Option<Diagn
 /// Whether the source is a types file or a values file, which its first token decides. A file that fails to parse is
 /// still classified by its first token.
 pub fn source_kind(source: &Source, experimental: Experimental) -> SourceKind {
-    parse_file(&source.text, experimental).0
+    parse_source(&source.text, experimental).0
 }
 
 /// The options that change how sources are checked.
@@ -498,6 +507,26 @@ pub fn build_model(
         .expect("a run with no errors and the types checked builds a model"))
 }
 
+/// The first `where` of the sources, as an error with the index of its source. The code that is generated does not yet
+/// check a `where`, so none is written for a schema that has one, rather than a reader that accepts what `check`
+/// refuses.
+fn unsupported_where(sources: &[Source], parsed: &[Parsed]) -> Option<(usize, Diagnostic)> {
+    parsed.iter().enumerate().find_map(|(index, parsed)| {
+        let Parsed::Types(file) = parsed else { return None };
+        let variant = file
+            .enums
+            .iter()
+            .flat_map(|decl| &decl.variants)
+            .find(|variant| variant.where_clause.is_some())?;
+        let clause = variant.where_clause.as_ref()?;
+        let message = format!(
+            "codegen does not yet support where, so it writes no code for {}, which has one",
+            variant.name
+        );
+        Some((index, Diagnostic::new(&sources[index].name, clause.pos, message)))
+    })
+}
+
 /// The function of the caller that runs a query, with the sources that the query adds to those of the run.
 struct Querying<'w> {
     run: &'w mut dyn FnMut(query::types::QueryInputs) -> Result<(), query::RunError>,
@@ -643,7 +672,7 @@ fn check_with_layout(
     let mut kinds = vec![None; sources.len()];
     let mut parsed_sources = Vec::new();
     for (index, source) in sources.iter().enumerate() {
-        let (kind, parsed) = parse_file(&source.text, options.experimental);
+        let (kind, parsed) = parse_source(&source.text, options.experimental);
         kinds[index] = Some(kind);
         match parsed {
             Ok(parsed) => parsed_sources.push(parsed),
@@ -730,6 +759,12 @@ fn check_with_layout(
         );
     }
     if let ValueMode::Model(modelling) = mode {
+        if type_checked && found.is_empty() {
+            if let Some((index, diagnostic)) = unsupported_where(sources, &parsed_sources) {
+                outcomes[index] = Outcome::Failed;
+                found.push((index, diagnostic));
+            }
+        }
         if type_checked && found.is_empty() {
             modelling.model = Some(codegen::model::build(
                 &file_names,
