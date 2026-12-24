@@ -23,4 +23,5 @@ pub mod regex;
 pub mod temporal;
 #[doc(hidden)]
 pub mod typing;
+pub mod validate;
 pub mod values_text;

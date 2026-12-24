@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::ast::{ConstDecl, WhereClause};
+use crate::codec::Step;
 use crate::parser::Parsed;
 use crate::query::lexer::{lex_to_semicolon, Tok, Token};
 use crate::query::types::ConstScope;
@@ -21,6 +22,10 @@ pub struct Validator {
     /// The consts that a walk has met that are not yet validated, each with the constructor whose clause needs it, or
     /// with none if it is a part of the value.
     missing: Vec<(String, Option<String>)>,
+    /// The types file and position of the part of a clause that was last found to fail.
+    failed: Option<(String, Pos)>,
+    /// The steps to the value that was last found to fail, from the innermost out.
+    steps: Vec<Step>,
 }
 
 struct Clause {
@@ -85,6 +90,8 @@ impl Validator {
             clauses,
             sound: HashSet::new(),
             missing: Vec::new(),
+            failed: None,
+            steps: Vec::new(),
         }))
     }
 
@@ -99,6 +106,8 @@ impl Validator {
             file: 0,
         };
         let typing = Some(self.typing.clone());
+        self.failed = None;
+        self.steps.clear();
         with_typing(typing, || self.walk(&item))?;
         // Every const is validated when its file is read, so this is a defensive check that no value is passed with a
         // part of it left out of the validation.
@@ -109,6 +118,24 @@ impl Validator {
                 value.pos,
                 format!("The const {} has not been validated", name),
             ))),
+        }
+    }
+
+    /// Takes the consts to be valid, for a caller that knows that they have been validated.
+    pub fn assume_consts<'c>(&mut self, names: impl IntoIterator<Item = &'c str>) {
+        self.sound.extend(names.into_iter().map(str::to_string));
+    }
+
+    /// Where the last failure was: the part of the clause that failed, and the steps to the value.
+    pub fn take_failure(&mut self) -> (Option<(String, Pos)>, Vec<Step>) {
+        (self.failed.take(), std::mem::take(&mut self.steps))
+    }
+
+    /// Notes the step by which a failure passes out of a part of a value.
+    fn out_of(&mut self, step: Step) -> impl FnOnce(Box<Diagnostic>) -> Box<Diagnostic> + '_ {
+        move |e| {
+            self.steps.push(step);
+            e
         }
     }
 
@@ -212,27 +239,36 @@ impl Validator {
 
     fn elements(&mut self, item: &Item, items: &[Value]) -> Checked {
         let ty = element_type(item);
-        items
-            .iter()
-            .try_for_each(|v| self.walk(&typed_part(item, v, ty.clone())))
+        items.iter().enumerate().try_for_each(|(at, v)| {
+            let outcome = self.walk(&typed_part(item, v, ty.clone()));
+            outcome.map_err(self.out_of(Step::Index(at)))
+        })
     }
 
     fn members(&mut self, item: &Item, members: &[Member]) -> Checked {
-        members
-            .iter()
-            .try_for_each(|m| self.walk(&typed_part(item, &m.value, field_type(item, &m.name))))
+        members.iter().try_for_each(|m| {
+            let outcome = self.walk(&typed_part(item, &m.value, field_type(item, &m.name)));
+            outcome.map_err(self.out_of(Step::Field(m.name.clone())))
+        })
     }
 
     /// Walks every parameter of a tuple constructor, with its default if it was left out.
     fn arguments(&mut self, item: &Item, ctor: &str, args: &[Argument]) -> Checked {
         let params = self.typing.types.tuple_params(ctor, item.ty.as_ref());
-        let count = params.map_or(args.len(), |(params, _)| params.len());
+        let count = params.as_ref().map_or(args.len(), |(params, _)| params.len());
+        let names: Vec<Option<String>> =
+            params.map_or_else(Vec::new, |(params, _)| params.iter().map(|p| p.name.clone()).collect());
         for n in 0..count {
             let child = argument(item, ctor, args, Param::At(n)).map_err(|e| failure(item, e))?;
             // A default is not one of the arguments that are written. A value that was read from another notation can
             // have an argument at the position of its constructor, so the position does not tell.
             let left_out = !args.iter().any(|a| a.value == child.value);
-            self.walk(&child).map_err(|mut e| {
+            let step = match names.get(n).cloned().flatten() {
+                Some(name) => Step::Field(name),
+                None => Step::Position(n),
+            };
+            let outcome = self.walk(&child).map_err(self.out_of(step));
+            outcome.map_err(|mut e| {
                 if left_out {
                     add_note(
                         &mut e,
@@ -274,6 +310,7 @@ impl Validator {
                 Err(Failure::Error(e)) => format!(", which cannot be evaluated: {}", e.message),
                 Err(Failure::Input(message)) => format!(", which cannot be evaluated: {}", message),
             };
+            self.failed = Some((clause.file.clone(), conjunct.pos));
             let message = format!("{} fails its where clause: {}{}", ctor, conjunct.text, why);
             let note = format!(
                 "the where is at {}, line {}, col {}",
