@@ -2538,9 +2538,15 @@ codegen_dir="$(cd "$(dirname "$0")/../_build/functest-codegen" && pwd)"
 # The generated code depends on the runtime crate, which is built once, in the target folder of the workspace.
 runtime_target="$(cd "$(dirname "$0")/.." && pwd)/_build/target/debug"
 if ! cargo build --quiet --manifest-path="$(dirname "$0")/../Cargo.toml" -p constructo-runtime \
-    >"$codegen_dir/cargo" 2>&1; then
-    fail "codegen: the runtime crate builds ($(head -1 "$codegen_dir/cargo"))"
+    --message-format=json-render-diagnostics >"$codegen_dir/artifacts" 2>"$codegen_dir/cargo"; then
+    fail "codegen: the runtime crate builds ($(grep -m1 '^error' "$codegen_dir/cargo"))"
 fi
+# Where the libraries that the runtime depends on are is taken from Cargo, since its versions differ in where they put
+# them: all in the deps folder, or each in a folder of its own.
+dependency_dirs=()
+while IFS= read -r dir; do
+    dependency_dirs+=(-L "dependency=$dir")
+done < <(grep -oE '"[^"]+\.(rlib|rmeta)"' "$codegen_dir/artifacts" | tr -d '"' | sed 's|/[^/]*$||' | sort -u)
 
 # Generates the Rust for the arguments, and compiles it as a library against the runtime with every warning an error,
 # in each edition that is given. The output of the run is kept in the folder, for a failure to be looked at.
@@ -2556,7 +2562,7 @@ expect_compiles() {
     for edition in $editions; do
         if ! rustc --edition="$edition" --crate-type=lib --crate-name=generated -D warnings \
             --extern constructo_runtime="$runtime_target/libconstructo_runtime.rlib" \
-            -L dependency="$runtime_target/deps" --out-dir="$codegen_dir" "$out" >"$codegen_dir/rustc" 2>&1; then
+            "${dependency_dirs[@]}" --out-dir="$codegen_dir" "$out" >"$codegen_dir/rustc" 2>&1; then
             fail "$name (rustc --edition=$edition: $(grep -m1 '^error' "$codegen_dir/rustc"))"
             return
         fi
