@@ -2638,6 +2638,10 @@ enum Range =
     Whole;
 EOF
 expect_exit "a types file with where clauses is checked" 0 check "$codegen_dir/where.types"
+printf 'Span(2, 1);\n' >"$codegen_dir/where.values"
+expect_exit "a value that breaks its where is refused" 1 check "$codegen_dir/where.types" "$codegen_dir/where.values"
+expect_exit "a where is not validated with --no-type-check" 0 check --no-type-check \
+    "$codegen_dir/where.types" "$codegen_dir/where.values"
 expect_codegen_error "a schema that has a where is refused" 1 "codegen does not yet support where" \
     --lang=rust "$codegen_dir/where.types"
 expect_codegen_error "a file that cannot be written" 2 "ERROR: Cannot write $codegen_dir/missing/out.rs" \

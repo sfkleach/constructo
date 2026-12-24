@@ -957,6 +957,18 @@ fn type_check_values(
         }
         return infos;
     }
+    // Only `check` validates against the `where` clauses so far. The clauses have passed their own checks if no file of
+    // types has an error.
+    let types_failed = types_files.iter().any(|(index, _)| outcomes[*index] == Outcome::Failed);
+    let mut validator = None;
+    if matches!(mode, ValueMode::Check) && !types_failed {
+        let names: Vec<&str> = sources.iter().map(|source| source.name.as_str()).collect();
+        match query::Validator::new(&names, parsed_sources, &env) {
+            Ok(found) => validator = found,
+            // The clauses were read when their files were, so this would be a defect, and is not passed over.
+            Err(diagnostic) => diagnostics.push((0, diagnostic)),
+        }
+    }
     for (index, parsed) in parsed_sources.iter().enumerate() {
         match parsed {
             Parsed::Types(_) => {}
@@ -981,9 +993,18 @@ fn type_check_values(
                         (Some(diagnostic), _) => Some(diagnostic),
                         (None, ValueMode::Read(_)) => unreachable!("a reading returns before the values are met"),
                         (None, ValueMode::Query(_)) => unreachable!("a query returns before the values are met"),
-                        (None, ValueMode::Check | ValueMode::Model(_)) => check_value(&env, options.widening, value)
-                            .err()
-                            .map(|e| Diagnostic::new(&sources[index].name, e.pos, e.message)),
+                        (None, ValueMode::Check | ValueMode::Model(_)) => match validator.as_mut() {
+                            None => check_value(&env, options.widening, value)
+                                .err()
+                                .map(|e| Diagnostic::new(&sources[index].name, e.pos, e.message)),
+                            Some(validator) => match check_value_typed(&env, options.widening, value) {
+                                Ok(typed) => {
+                                    let ty = inferred_type(&typed, value, options.infer_limit);
+                                    validator.validate(value, ty, &sources[index].name).err().map(|d| *d)
+                                }
+                                Err(e) => Some(Diagnostic::new(&sources[index].name, e.pos, e.message)),
+                            },
+                        },
                         (None, ValueMode::Convert(conversion)) => {
                             let json = check_value_typed(&env, options.widening, value)
                                 .and_then(|typed| encode_typed(&typed, options.widening, options.infer_limit, value));

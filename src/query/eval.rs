@@ -19,6 +19,8 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+pub(crate) mod where_check;
+
 /// A value with where it came from: the name of its source and, through its position, where it is in that source.
 #[derive(Debug, Clone)]
 pub struct Item {

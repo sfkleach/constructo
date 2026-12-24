@@ -2138,3 +2138,86 @@ fn a_where_that_does_not_fit_the_types_is_refused_when_the_file_is_read() {
         );
     }
 }
+
+/// The message of checking one value against a types file, with its note, or an empty string.
+fn validation(types: &str, value: &str) -> String {
+    let source = |name: &str, text: &str| crate::Source {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let report = crate::check_sources(&[source("a.types", types), source("a.values", value)]);
+    report
+        .diagnostics
+        .iter()
+        .map(|d| {
+            format!(
+                "{}:{} {}; {}",
+                d.pos.line,
+                d.pos.col,
+                d.message,
+                d.note.as_deref().unwrap_or("")
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_value_that_breaks_its_where_is_refused_with_the_first_false_conjunct() {
+    let types = "enum Span = Span(lo: Nat, hi: Nat)\n    where lo < hi and // the order\n          hi < 100;\n\
+                 enum Name = Name { it: String } where it != \"\" && it.char_count() < 3;\n\
+                 enum Tags = Tags[String] where self.len() > 0;\n\
+                 enum W = W(Span, Span) where self.0.hi < self.1.lo or self.1.hi < self.0.lo;\n\
+                 enum P = P(n: Nat, d: Nat) where d > 0 and n / d < 10;\n\
+                 enum B<T> = B(a: T, b: T) where a == b;";
+    for value in [
+        "Span(1, 2);",
+        "Span(hi: 5);",
+        "Name { it: \"ab\" };",
+        "Tags[\"a\"];",
+        "P(1, 1);",
+        "B(1, 1);",
+    ] {
+        assert_eq!(validation(types, value), "", "{}", value);
+    }
+    for (value, expected) in [
+        (
+            "Span(3, 2);",
+            "1:1 Span fails its where clause: lo < hi, with lo = 3, hi = 2; the where is at a.types, line 2, col 11",
+        ),
+        (
+            "Span(1, 200);",
+            "hi < 100, with hi = 200; the where is at a.types, line 3, col 11",
+        ),
+        ("Name { it: \"abc\" };", "it.char_count() < 3, with it.char_count() = 3"),
+        ("Tags[];", "self.len() > 0, with self.len() = 0"),
+        ("P(1, 0);", "d > 0, with d = 0"),
+        ("B(\"a\", \"b\");", "a == b, with a = \"a\", b = \"b\""),
+        // The values inside are validated first, and a clause that fails there is the one that is reported.
+        ("W(Span(5, 1), Span(2, 3));", "1:3 Span fails its where clause: lo < hi"),
+        (
+            "W(Span(1, 5), Span(2, 3));",
+            "1:1 W fails its where clause: self.0.hi < self.1.lo or",
+        ),
+        ("[Span(1, 2), Span(2, 1)];", "1:14 Span fails"),
+    ] {
+        let found = validation(types, value);
+        assert!(found.contains(expected), "{}: {}", value, found);
+    }
+}
+
+#[test]
+fn a_where_is_validated_on_the_value_of_a_const_and_reports_where_it_is_used() {
+    let types = "const bad: Span = Span(9, 1);\nenum Span = Span(lo: Nat, hi: Nat) where lo < hi;\nenum W = W(Span);";
+    let found = validation(types, "W(bad);");
+    assert!(
+        found.starts_with("1:3 Span fails") && found.contains("in the const bad"),
+        "{}",
+        found
+    );
+}
+
+#[test]
+fn an_error_while_a_where_is_evaluated_is_reported_with_its_conjunct() {
+    let found = validation("enum P = P(n: Nat, d: Nat) where n / d < 10;", "P(1, 0);");
+    assert!(found.contains("n / d < 10, which cannot be evaluated: "), "{}", found);
+}
