@@ -1,0 +1,2 @@
+// A where must be a Bool.
+enum Range = Range(lo: Nat, hi: Nat) where hi + lo;

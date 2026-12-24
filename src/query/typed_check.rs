@@ -15,7 +15,7 @@ use super::syntax::*;
 use super::temporal;
 use super::types::{known, Types};
 use crate::ast::ValueKind;
-use crate::ast::VariantBody;
+use crate::ast::{EnumDecl, Variant, VariantBody};
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::typecheck::TemporalType;
 use crate::typecheck::Ty;
@@ -65,8 +65,37 @@ pub fn check_typed(expr: &Expr, types: &Types, target: Option<&Ty>) -> R<()> {
         target: target.cloned(),
         scope: Vec::new(),
         checked: HashMap::new(),
+        own: None,
     };
     checker.expr(expr).map(|_| ())
+}
+
+/// Checks the expression of the `where` of a constructor, whose names have been resolved: the types of its fields are
+/// those that the constructor declares, with nothing known of a type parameter, and what it gives is a `Bool`.
+pub fn check_where(expr: &Expr, types: &Types, decl: &EnumDecl, variant: &Variant) -> R<()> {
+    let args = decl.params.iter().map(|p| opaque_type(&p.name)).collect();
+    let own = Ty::Enum(decl.name.clone(), std::rc::Rc::new(args));
+    let mut checker = Checker {
+        types,
+        target: None,
+        scope: vec![("self".to_string(), Some(own))],
+        checked: HashMap::new(),
+        own: Some(variant.name.clone()),
+    };
+    // A field that is called `self` hides the value, as a later name hides an earlier one.
+    for (name, ty) in checker.own_arguments() {
+        checker.scope.extend(name.map(|name| (name, Some(ty))));
+    }
+    let found = checker.expr(expr)?;
+    let needs = "A where must be a Bool, and";
+    match found {
+        TK::Iter(_) => fail(expr.pos, format!("{} this is an iterator", needs)),
+        TK::Val(ty) => match fixed(expr, &ty) {
+            Some(Fixed::Bool) => Ok(()),
+            Some(_) => fail(expr.pos, format!("{} this is {}", needs, a_value(expr, &ty))),
+            None => fail(expr.pos, format!("{} the types do not show that this is one", needs)),
+        },
+    }
 }
 
 struct Checker<'t> {
@@ -78,6 +107,8 @@ struct Checker<'t> {
     /// is nested in a child, since the child is checked and then fitted. The query is not changed while it is checked,
     /// and each expression is checked with the same names in scope every time, so what is kept stays true.
     checked: HashMap<*const Expr, TK>,
+    /// The constructor whose `where` is being checked, of which `self` is a value.
+    own: Option<String>,
 }
 
 impl Checker<'_> {
@@ -155,6 +186,65 @@ impl Checker<'_> {
         }
         let first = found[0].clone();
         Ok(found.iter().all(|t| same(t, &first)).then_some(first))
+    }
+
+    /// The variant of the constructor whose `where` is being checked, if the expression is its `self`. That `self` is
+    /// of this constructor and no other of its enum, which its type alone does not say.
+    fn own_variant(&self, of: &Expr) -> Option<&Variant> {
+        let is_self = matches!(&of.kind, ExprKind::Var(name) if name == "self")
+            && self.scope.iter().rposition(|(name, _)| name == "self") == Some(0);
+        let name = self.own.as_deref().filter(|_| is_self)?;
+        self.types.ctor(name).map(|(_, variant)| variant)
+    }
+
+    /// The arguments of the constructor whose `where` is being checked, in order, with the name of each that has one.
+    fn own_arguments(&self) -> Vec<(Option<String>, Ty)> {
+        let (Some(name), Some((_, ty))) = (&self.own, self.scope.first()) else {
+            return Vec::new();
+        };
+        if let Some(fields) = self.types.ctor_fields(name, ty.as_ref()) {
+            return fields.into_iter().map(|(name, ty)| (Some(name), ty)).collect();
+        }
+        match self.types.tuple_params(name, ty.as_ref()) {
+            Some((params, types)) => params.into_iter().map(|p| p.name).zip(types).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// The type of `self.name`, in a `where`.
+    #[inline(never)]
+    fn own_field(&self, variant: &Variant, field: &str, pos: Pos) -> R<Option<Ty>> {
+        match self
+            .own_arguments()
+            .into_iter()
+            .find(|(n, _)| n.as_deref() == Some(field))
+        {
+            Some((_, ty)) => Ok(Some(ty)),
+            None => fail(
+                pos,
+                format!("{} has no field or parameter {}", shown(&variant.name), field),
+            ),
+        }
+    }
+
+    /// The type of `self.0` and the like, in a `where`.
+    #[inline(never)]
+    fn own_position(&self, variant: &Variant, n: usize, pos: Pos) -> R<Option<Ty>> {
+        let tuple = matches!(variant.body, VariantBody::Tuple(_));
+        match self.own_arguments().into_iter().nth(n).filter(|_| tuple) {
+            Some((_, ty)) => Ok(Some(ty)),
+            None => fail(pos, format!("{} has no argument {}", shown(&variant.name), n)),
+        }
+    }
+
+    /// The type of the elements of the value that an expression gives, which has the type `ty`.
+    fn element_of(&self, of: &Expr, ty: &Ty) -> Option<Ty> {
+        match self.own_variant(of) {
+            Some(variant) if matches!(variant.body, VariantBody::Array(_)) => {
+                self.types.ctor_element(&variant.name, Some(ty))
+            }
+            _ => self.element(ty),
+        }
     }
 
     fn element(&self, ty: &Ty) -> Option<Ty> {
@@ -255,11 +345,17 @@ impl Checker<'_> {
                 val(element.map(|t| Ty::Array(std::rc::Rc::new(t))))
             }
             ExprKind::Field(of, name) => match self.value(of)? {
-                Some(ty) => val(self.field(&ty, name, pos)?),
+                Some(ty) => val(match self.own_variant(of) {
+                    Some(variant) => self.own_field(variant, name, pos)?,
+                    None => self.field(&ty, name, pos)?,
+                }),
                 None => val(None),
             },
             ExprKind::Position(of, n) => match self.value(of)? {
-                Some(ty) => val(self.position(&ty, *n, pos)?),
+                Some(ty) => val(match self.own_variant(of) {
+                    Some(variant) => self.own_position(variant, *n, pos)?,
+                    None => self.position(&ty, *n, pos)?,
+                }),
                 None => val(None),
             },
             ExprKind::Index(of, index) => {
@@ -269,7 +365,7 @@ impl Checker<'_> {
                 wanted("An index", "an array before it", of, &ty, |f| {
                     matches!(f, Fixed::Array | Fixed::Ctor)
                 })?;
-                val(ty.and_then(|t| self.element(&t)))
+                val(ty.and_then(|t| self.element_of(of, &t)))
             }
             ExprKind::Method { receiver, name, args } => self.method(receiver, name, args),
             ExprKind::Closure(_) => val(None),
@@ -419,7 +515,7 @@ impl Checker<'_> {
                         );
                     }
                 }
-                if let Some(element) = ty.and_then(|t| self.element(&t)) {
+                if let Some(element) = ty.and_then(|t| self.element_of(set, &t)) {
                     together(
                         &format!("{} is given", symbol),
                         pos,
@@ -511,7 +607,7 @@ impl Checker<'_> {
                 "contains" => match &r {
                     TK::Val(Some(Ty::Str)) => wanted(name, "a String", arg, ty, |f| f == Fixed::Str)?,
                     TK::Val(Some(of)) => {
-                        let element = self.element(of).filter(known);
+                        let element = self.element_of(receiver, of).filter(known);
                         if element.is_some() {
                             together("contains is given", arg.pos, (arg, ty), (receiver, &element))?;
                         }
@@ -551,9 +647,9 @@ impl Checker<'_> {
                 })
             }
             TK::Val(ty) => match name {
-                "iter" => Ok(TK::Iter(ty.and_then(|t| self.element(&t)))),
+                "iter" => Ok(TK::Iter(ty.and_then(|t| self.element_of(receiver, &t)))),
                 "char_strings" | "split" => Ok(TK::Iter(Some(Ty::Str))),
-                "first" | "last" | "get" => Ok(TK::Val(ty.and_then(|t| self.element(&t)).map(option_of))),
+                "first" | "last" | "get" => Ok(TK::Val(ty.and_then(|t| self.element_of(receiver, &t)).map(option_of))),
                 // The inner type of an `Option` stays known, so that what is made of it is still checked. But `unwrap_or`
                 // gives its fallback as it is, so the result has that type only if the fallback is known to have it.
                 "unwrap_or" => Ok(TK::Val(match (ty, given.first()) {
