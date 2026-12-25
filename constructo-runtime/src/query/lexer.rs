@@ -58,177 +58,197 @@ const PUNCTUATION: [&str; 38] = [
 /// Splits `text` into tokens, always ending with a single `Tok::Eof`.
 pub fn lex(text: &str) -> Vec<Token> {
     let chars: Vec<char> = text.chars().collect();
-    scan(&chars, Pos { line: 1, col: 1 }, false)
+    Lexer::new(&chars, Pos { line: 1, col: 1 }).collect()
 }
 
-/// Splits a part of a longer text into tokens, from `start` in it up to and including the first `;`, which no
-/// expression holds as a token of its own. It is for the expression of a `where`, which is followed by the rest of its
-/// file.
-pub fn lex_to_semicolon(chars: &[char], start: Pos) -> Vec<Token> {
-    scan(chars, start, true)
+/// The tokens of a text, each of which is scanned only when it is asked for, so that a reader of an expression that is
+/// followed by more text does not pay for the rest of it. The last token is a `Tok::Eof`.
+pub struct Lexer<'a> {
+    chars: &'a [char],
+    /// The index of the next character to be scanned.
+    at: usize,
+    line: u32,
+    col: u32,
+    /// Whether the last token was a `.`, after which a number is only digits.
+    after_dot: bool,
+    /// Whether the `Tok::Eof` has been given.
+    done: bool,
 }
 
-fn scan(chars: &[char], start: Pos, to_semicolon: bool) -> Vec<Token> {
-    let mut tokens: Vec<Token> = Vec::new();
-    let (mut i, mut line, mut col) = (0usize, start.line, start.col);
-    while i < chars.len() && !(to_semicolon && matches!(tokens.last(), Some(t) if t.tok == Tok::Punct(";"))) {
-        let c = chars[i];
-        let pos = Pos { line, col };
-        let start = i;
-        let tok = if c == '\n' {
-            i += 1;
-            line += 1;
-            col = 1;
-            continue;
-        } else if c.is_whitespace() {
-            i += 1;
-            col += 1;
-            continue;
-        } else if c == '/' && chars.get(i + 1) == Some(&'/') {
-            while i < chars.len() && chars[i] != '\n' {
-                i += 1;
-                col += 1;
-            }
-            continue;
-        } else if c.is_ascii_digit() {
-            let after_dot = matches!(
-                tokens.last(),
-                Some(Token {
-                    tok: Tok::Punct("."),
-                    ..
-                })
-            );
-            let (tok, end) = scan_number(chars, i, after_dot);
-            i = end;
-            tok
-        } else if c == '"' {
-            match scan_string(chars, i) {
-                Ok((text, end)) => {
-                    i = end;
-                    Tok::Str(text)
+impl<'a> Lexer<'a> {
+    /// A lexer of the characters of a text, which starts at `start` in a longer one.
+    pub fn new(chars: &'a [char], start: Pos) -> Lexer<'a> {
+        Lexer {
+            chars,
+            at: 0,
+            line: start.line,
+            col: start.col,
+            after_dot: false,
+            done: false,
+        }
+    }
+
+    /// Scans the token that comes next, if the text holds another.
+    fn scan(&mut self) -> Option<Token> {
+        let chars = self.chars;
+        // These are short names for the place in the text.
+        let (i, line, col) = (&mut self.at, &mut self.line, &mut self.col);
+        while *i < chars.len() {
+            let c = chars[*i];
+            let pos = Pos { line: *line, col: *col };
+            let start = *i;
+            let tok = if c == '\n' {
+                *i += 1;
+                *line += 1;
+                *col = 1;
+                continue;
+            } else if c.is_whitespace() {
+                *i += 1;
+                *col += 1;
+                continue;
+            } else if c == '/' && chars.get(*i + 1) == Some(&'/') {
+                while *i < chars.len() && chars[*i] != '\n' {
+                    *i += 1;
+                    *col += 1;
                 }
-                Err((index, message, resume)) => {
-                    let at = Pos {
-                        line,
-                        col: col + (index - start) as u32,
-                    };
-                    col += (resume - start) as u32;
-                    i = resume;
-                    tokens.push(Token {
-                        tok: Tok::Error(message),
-                        pos: at,
-                        end: Pos { line, col },
-                    });
-                    continue;
-                }
-            }
-        } else if c == REGEX_QUOTE {
-            let (tok, end, error_at) = scan_slashed_regex(chars, i);
-            let at = Pos {
-                line,
-                col: col + (error_at.unwrap_or(start) - start) as u32,
-            };
-            col += (end - start) as u32;
-            i = end;
-            tokens.push(Token {
-                tok: fenced(tok),
-                pos: at,
-                end: Pos { line, col },
-            });
-            continue;
-        } else if c.is_ascii_alphabetic() || c == '_' {
-            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
-                i += 1;
-            }
-            let word: String = chars[start..i].iter().collect();
-            if starts_raw_string(&word, chars, start, i) {
-                match scan_raw_string(chars, start) {
+                continue;
+            } else if c.is_ascii_digit() {
+                let (tok, end) = scan_number(chars, *i, self.after_dot);
+                *i = end;
+                tok
+            } else if c == '"' {
+                match scan_string(chars, *i) {
                     Ok((text, end)) => {
-                        i = end;
-                        tokens.push(Token {
-                            tok: Tok::Str(text),
-                            pos: Pos { line, col },
-                            end: Pos {
-                                line,
-                                col: col + (end - start) as u32,
-                            },
-                        });
-                        col += (end - start) as u32;
+                        *i = end;
+                        Tok::Str(text)
                     }
                     Err((index, message, resume)) => {
                         let at = Pos {
-                            line,
-                            col: col + (index - start) as u32,
+                            line: *line,
+                            col: *col + (index - start) as u32,
                         };
-                        col += (resume - start) as u32;
-                        i = resume;
-                        tokens.push(Token {
+                        *col += (resume - start) as u32;
+                        *i = resume;
+                        return Some(Token {
                             tok: Tok::Error(message),
                             pos: at,
-                            end: Pos { line, col },
+                            end: Pos { line: *line, col: *col },
                         });
                     }
                 }
-                continue;
-            }
-            // An `@` after a lower-case name binds a pattern, as in `rest @ ..`, but after an upper-case one it can
-            // only start a literal, which is read as one in a values file is.
-            if c.is_ascii_uppercase() && chars.get(i) == Some(&'@') {
-                let (tok, end, error_at) = scan_fenced(&word, chars, start, i);
-                let tok = fenced(tok);
+            } else if c == REGEX_QUOTE {
+                let (tok, end, error_at) = scan_slashed_regex(chars, *i);
                 let at = Pos {
-                    line,
-                    col: col + (error_at.unwrap_or(start) - start) as u32,
+                    line: *line,
+                    col: *col + (error_at.unwrap_or(start) - start) as u32,
                 };
-                col += (end - start) as u32;
-                i = end;
-                tokens.push(Token {
-                    tok,
+                *col += (end - start) as u32;
+                *i = end;
+                return Some(Token {
+                    tok: fenced(tok),
                     pos: at,
-                    end: Pos { line, col },
+                    end: Pos { line: *line, col: *col },
                 });
-                continue;
-            }
-            match KEYWORDS.iter().find(|k| **k == word) {
-                Some(keyword) => Tok::Keyword(keyword),
-                None if c.is_ascii_uppercase() => Tok::TypeName(word),
-                None => Tok::Name(word),
-            }
-        } else if c == '#' && chars.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic()) {
-            i += 1;
-            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
-                i += 1;
-            }
-            Tok::Sigil(chars[start + 1..i].iter().collect())
-        } else {
-            match PUNCTUATION
-                .iter()
-                .find(|p| p.chars().enumerate().all(|(k, pc)| chars.get(i + k) == Some(&pc)))
-            {
-                Some(p) => {
-                    i += p.chars().count();
-                    Tok::Punct(p)
+            } else if c.is_ascii_alphabetic() || c == '_' {
+                while *i < chars.len() && (chars[*i].is_ascii_alphanumeric() || chars[*i] == '_') {
+                    *i += 1;
                 }
-                None => {
-                    i += 1;
-                    Tok::Invalid(c)
+                let word: String = chars[start..*i].iter().collect();
+                if starts_raw_string(&word, chars, start, *i) {
+                    let (tok, at, end) = match scan_raw_string(chars, start) {
+                        Ok((text, end)) => (Tok::Str(text), Pos { line: *line, col: *col }, end),
+                        Err((index, message, resume)) => {
+                            let at = Pos {
+                                line: *line,
+                                col: *col + (index - start) as u32,
+                            };
+                            (Tok::Error(message), at, resume)
+                        }
+                    };
+                    *col += (end - start) as u32;
+                    *i = end;
+                    return Some(Token {
+                        tok,
+                        pos: at,
+                        end: Pos { line: *line, col: *col },
+                    });
                 }
-            }
-        };
-        col += (i - start) as u32;
-        tokens.push(Token {
-            tok,
-            pos,
-            end: Pos { line, col },
-        });
+                // An `@` after a lower-case name binds a pattern, as in `rest @ ..`, but after an upper-case one it can
+                // only start a literal, which is read as one in a values file is.
+                if c.is_ascii_uppercase() && chars.get(*i) == Some(&'@') {
+                    let (tok, end, error_at) = scan_fenced(&word, chars, start, *i);
+                    let tok = fenced(tok);
+                    let at = Pos {
+                        line: *line,
+                        col: *col + (error_at.unwrap_or(start) - start) as u32,
+                    };
+                    *col += (end - start) as u32;
+                    *i = end;
+                    return Some(Token {
+                        tok,
+                        pos: at,
+                        end: Pos { line: *line, col: *col },
+                    });
+                }
+                match KEYWORDS.iter().find(|k| **k == word) {
+                    Some(keyword) => Tok::Keyword(keyword),
+                    None if c.is_ascii_uppercase() => Tok::TypeName(word),
+                    None => Tok::Name(word),
+                }
+            } else if c == '#' && chars.get(*i + 1).is_some_and(|c| c.is_ascii_alphabetic()) {
+                *i += 1;
+                while *i < chars.len() && (chars[*i].is_ascii_alphanumeric() || chars[*i] == '_') {
+                    *i += 1;
+                }
+                Tok::Sigil(chars[start + 1..*i].iter().collect())
+            } else {
+                match PUNCTUATION
+                    .iter()
+                    .find(|p| p.chars().enumerate().all(|(k, pc)| chars.get(*i + k) == Some(&pc)))
+                {
+                    Some(p) => {
+                        *i += p.chars().count();
+                        Tok::Punct(p)
+                    }
+                    None => {
+                        *i += 1;
+                        Tok::Invalid(c)
+                    }
+                }
+            };
+            *col += (*i - start) as u32;
+            return Some(Token {
+                tok,
+                pos,
+                end: Pos { line: *line, col: *col },
+            });
+        }
+        None
     }
-    let end = Pos { line, col };
-    tokens.push(Token {
-        tok: Tok::Eof,
-        pos: end,
-        end,
-    });
-    tokens
+}
+
+impl Iterator for Lexer<'_> {
+    type Item = Token;
+
+    fn next(&mut self) -> Option<Token> {
+        if self.done {
+            return None;
+        }
+        let token = self.scan().unwrap_or_else(|| {
+            self.done = true;
+            let end = Pos {
+                line: self.line,
+                col: self.col,
+            };
+            Token {
+                tok: Tok::Eof,
+                pos: end,
+                end,
+            }
+        });
+        self.after_dot = token.tok == Tok::Punct(".");
+        Some(token)
+    }
 }
 
 /// The token of a query for what the lexer of values scanned as a literal.
