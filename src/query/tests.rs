@@ -2140,6 +2140,26 @@ fn a_where_that_does_not_fit_the_types_is_refused_when_the_file_is_read() {
             "enum A<T> = P(a: T, b: T) where a < b;",
             "a value of the type parameter T",
         ),
+        (
+            "enum A<T> = P(x: T) where x.0 > 0;",
+            "A value of the type parameter T has no argument 0",
+        ),
+        (
+            "enum A<T> = P(x: T) where match x with [a] => true, _ => false endmatch;",
+            "An array never matches a value of the type parameter T",
+        ),
+        (
+            "enum A<T> = P(x: T) where match x with { a: n } => true, _ => false endmatch;",
+            "A record never matches a value of the type parameter T",
+        ),
+        (
+            "enum A<T> = P(x: T) where match x with true => true, _ => false endmatch;",
+            "true never matches a value of the type parameter T",
+        ),
+        (
+            "enum C = D; enum A<T> = P(x: T) where match x with D => true, _ => false endmatch;",
+            "D never matches a value of the type parameter T",
+        ),
     ] {
         let found = types_errors(types);
         assert!(

@@ -167,6 +167,12 @@ impl Checker<'_> {
 
     /// The type of a parameter, by position, of a value of a type, as `field` does for a name.
     fn position(&self, ty: &Ty, n: usize, pos: Pos) -> R<Option<Ty>> {
+        if is_opaque(ty) {
+            return fail(
+                pos,
+                format!("A value of the type parameter {} has no argument {}", ty_text(ty), n),
+            );
+        }
         let Ty::Enum(enum_name, _) = ty else {
             if known(ty) {
                 return fail(pos, format!("A value of {} has no argument {}", ty_text(ty), n));
@@ -961,6 +967,21 @@ impl Checker<'_> {
     /// Binds the names of a pattern with their types, and checks that a constructor in it is of the type it is
     /// matched against.
     fn pattern(&mut self, pattern: &Pattern, ty: Option<&Ty>) -> R<()> {
+        // A value of a type parameter may be of any type, so no pattern that looks inside it can be relied on to apply.
+        if let Some(ty) = ty.filter(|ty| is_opaque(ty)) {
+            let what = match &pattern.kind {
+                PatternKind::Array { .. } => Some("An array"),
+                PatternKind::Record { .. } => Some("A record"),
+                PatternKind::Ctor { name, .. } => Some(shown(name)),
+                _ => None,
+            };
+            if let Some(what) = what {
+                return fail(
+                    pattern.pos,
+                    format!("{} never matches a value of the type parameter {}", what, ty_text(ty)),
+                );
+            }
+        }
         match &pattern.kind {
             PatternKind::Lit(Lit::Fenced(kind)) => {
                 let found = fenced_type(kind);
