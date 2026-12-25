@@ -920,7 +920,7 @@ impl Checker<'_> {
             }
             (ExprKind::Record { .. }, _) => false,
             (ExprKind::Var(name), Ty::Enum(enum_name, _)) if matches!(name.as_str(), "true" | "false") => {
-                canonical(shown(enum_name)) == "Bool"
+                enum_name == BOOL
             }
             (ExprKind::Ctor { name, body }, Ty::Enum(enum_name, _)) => {
                 match self.types.ctor(name) {
@@ -1235,7 +1235,7 @@ fn fixed_of(ty: &Ty) -> Option<Fixed> {
         Ty::Array(_) => Fixed::Array,
         Ty::Record(_) => Fixed::Record,
         Ty::Enum(..) if is_opaque(ty) => Fixed::Opaque,
-        Ty::Enum(name, _) if shown(name) == "Bool" => Fixed::Bool,
+        Ty::Enum(name, _) if name == BOOL => Fixed::Bool,
         Ty::Enum(..) => Fixed::Ctor,
         _ => Fixed::Num(written(ty)?, true),
     })
@@ -1405,6 +1405,10 @@ fn fixed(expr: &Expr, ty: &Option<Ty>) -> Option<Fixed> {
 fn a_value(expr: &Expr, ty: &Option<Ty>) -> String {
     match ty {
         Some(ty) if is_opaque(ty) => format!("a value of the type parameter {}", ty_text(ty)),
+        // A types file may declare a `Bool` of its own, and to call its value one of `Bool` would mislead.
+        Some(ty @ Ty::Enum(..)) if fixed_of(ty) == Some(Fixed::Ctor) && ty_text(ty) == "Bool" => {
+            "a value of a Bool that is not the prelude's".to_string()
+        }
         Some(ty @ Ty::Enum(..)) if fixed_of(ty) == Some(Fixed::Ctor) => format!("a value of {}", ty_text(ty)),
         _ => fixed(expr, ty).map_or_else(|| "a value".to_string(), Fixed::describe),
     }
@@ -1619,9 +1623,9 @@ fn option_of(inner: Ty) -> Ty {
 /// The name that the types give the `Option` of the prelude, which a field declared as `Option<T>` has.
 const OPTION: &str = "Option@constructo.prelude";
 
-/// Whether a name is that of `Option`, as the types write it or as the values do, which have no project.
+/// Whether a type is the `Option` of the prelude, and not one of that name that a types file declares.
 fn is_option(name: &str) -> bool {
-    name == OPTION || name == "Option"
+    name == OPTION
 }
 
 fn same(a: &Ty, b: &Ty) -> bool {
@@ -1680,6 +1684,29 @@ mod tests {
             ("#values.map(|x| -[1][0] == x)", Ty::Int),
         ] {
             check(query, of).unwrap_or_else(|e| panic!("{query}: {e}"));
+        }
+    }
+
+    #[test]
+    fn a_type_that_is_called_bool_or_option_is_not_that_of_the_prelude() {
+        let parsed = parse_file(
+            "enum Bool = Yes, No; enum Option<T> = Nope, Yep(T); enum E = E(b: Bool, o: Option<Nat>);",
+            Experimental::default(),
+        )
+        .1
+        .expect("the types parse");
+        let types = Types::from_parsed(&[parsed], &crate::typecheck::Env::new([], []));
+        let of = Ty::Enum("E".to_string(), std::rc::Rc::new(Vec::new()));
+        for query in [
+            "#values.filter(|e| e.b)",
+            "#values.map(|e| not(e.b))",
+            "#values.map(|e| e.b == true)",
+            "#values.map(|e| e.update(|e| e.b = true))",
+            "#values.map(|e| e.o.is_some())",
+            "#values.map(|e| e.o.unwrap_or(0))",
+        ] {
+            let expr = super::super::prepare(query, true).expect("the query parses");
+            assert!(check_typed(&expr, &types, Some(&of)).is_err(), "{query}");
         }
     }
 

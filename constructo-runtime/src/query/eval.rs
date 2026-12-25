@@ -178,6 +178,10 @@ fn tagged(name: &str, body: Option<TaggedBody>) -> ValueKind {
     }
 }
 
+/// The names that the types give the `Bool` and the `Option` of the prelude.
+const PRELUDE_BOOL: &str = "Bool@constructo.prelude";
+const PRELUDE_OPTION: &str = "Option@constructo.prelude";
+
 fn boolean(b: bool, pos: Pos) -> Item {
     made(tagged(if b { "true" } else { "false" }, None), pos, &query_src(), false)
 }
@@ -190,7 +194,7 @@ fn some(item: Item) -> Item {
     let ty = item
         .ty
         .clone()
-        .map(|t| Ty::Enum("Option".to_string(), Rc::new(vec![t])));
+        .map(|t| Ty::Enum(PRELUDE_OPTION.to_string(), Rc::new(vec![t])));
     let arg = Argument {
         name: None,
         pos,
@@ -1879,9 +1883,10 @@ fn fits(ty: &Ty, value: &Value) -> bool {
                     .all(|m| fields.iter().any(|(name, t)| *name == m.name && fits(t, &m.value)))
         }
         (Ty::Enum(name, args), ValueKind::Tagged { name: ctor, body }) => {
-            match (canonical(shown(name)), canonical(ctor), body) {
-                ("Bool", "true" | "false", None) | ("Option", "None", None) => return true,
-                ("Option", "Some", Some(TaggedBody::Tuple(items))) if items.len() == 1 && args.len() == 1 => {
+            // Only the types of the prelude take its values, and not a type of the same name that a types file declares.
+            match (name.as_str(), canonical(ctor), body) {
+                (PRELUDE_BOOL, "true" | "false", None) | (PRELUDE_OPTION, "None", None) => return true,
+                (PRELUDE_OPTION, "Some", Some(TaggedBody::Tuple(items))) if items.len() == 1 && args.len() == 1 => {
                     return fits(&args[0], &items[0].value)
                 }
                 _ => {}
