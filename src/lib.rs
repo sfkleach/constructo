@@ -1171,7 +1171,9 @@ fn run_query(
 /// `None`, as the unknown type of a query. It is `None` if the type is too large to work out, and the query then makes
 /// do with what the value tells of its type.
 fn inferred_type(typed: &typecheck::Typed, value: &ast::Value, infer_limit: usize) -> Option<Ty> {
-    let scheme = typed.scheme(value, infer_limit)?;
+    // The limit is that of the types of consts. A lower one than the default is not applied here, since a `where` can
+    // need the type of a value, to give an omitted argument its default.
+    let scheme = typed.scheme(value, infer_limit.max(DEFAULT_INFER_LIMIT))?;
     Some(typecheck::fill(
         &scheme.ty,
         &vec![query::types::unknown(); scheme.arity],
