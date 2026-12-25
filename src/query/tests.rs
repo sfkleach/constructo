@@ -2160,6 +2160,15 @@ fn a_where_that_does_not_fit_the_types_is_refused_when_the_file_is_read() {
             "enum C = D; enum A<T> = P(x: T) where match x with D => true, _ => false endmatch;",
             "D never matches a value of the type parameter T",
         ),
+        ("enum M = A[Nat], B(x: Nat) where self.len() > 0;", "has no method len"),
+        (
+            "enum M = A[Nat], B(x: Nat) where x in self;",
+            "needs an array or a range on its right",
+        ),
+        (
+            "enum M = A[Nat], B(x: Nat) where self[0] == x;",
+            "An index needs an array before it",
+        ),
     ] {
         let found = types_errors(types);
         assert!(

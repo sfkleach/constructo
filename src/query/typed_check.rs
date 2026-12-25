@@ -247,6 +247,31 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether the value that an expression gives, which has the type `ty`, may have elements. It may if it is an array
+    /// or some constructor of its type has an array for its body, and if the types do not say.
+    fn has_elements(&self, of: &Expr, ty: &Ty) -> bool {
+        match self.own_variant(of) {
+            Some(variant) => matches!(variant.body, VariantBody::Array(_)),
+            None => self.type_has_elements(ty),
+        }
+    }
+
+    /// Whether a value of a type may have elements, as `has_elements` says.
+    fn type_has_elements(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Array(_) => true,
+            // An enum that is not declared, as `Option` is not in a run without the prelude, is left to the data.
+            Ty::Enum(name, _) => {
+                !is_opaque(ty)
+                    && self
+                        .types
+                        .enum_decl(name)
+                        .is_none_or(|decl| decl.variants.iter().any(|v| matches!(v.body, VariantBody::Array(_))))
+            }
+            _ => !telling(ty),
+        }
+    }
+
     /// The type of the elements of the value that an expression gives, which has the type `ty`.
     fn element_of(&self, of: &Expr, ty: &Ty) -> Option<Ty> {
         match self.own_variant(of) {
@@ -379,9 +404,12 @@ impl Checker<'_> {
                 let ty = self.value(of)?;
                 let at = self.value(index)?;
                 a_nat("An index", index, &at)?;
-                wanted("An index", "an array before it", of, &ty, |f| {
-                    matches!(f, Fixed::Array | Fixed::Ctor)
-                })?;
+                if ty.as_ref().is_some_and(|ty| !self.has_elements(of, ty)) {
+                    return fail(
+                        of.pos,
+                        format!("An index needs an array before it, and this is {}", a_value(of, &ty)),
+                    );
+                }
                 val(ty.and_then(|t| self.element_of(of, &t)))
             }
             ExprKind::Method { receiver, name, args } => self.method(receiver, name, args),
@@ -519,19 +547,17 @@ impl Checker<'_> {
                 agreeing("The elements of an array are", &found)?;
             }
             _ => {
-                // Only an array or a constructor, which can hold the value, is on the right of an `in`.
+                // Only an array, or a constructor with an array for its body, is on the right of an `in`.
                 let ty = self.value(set)?;
-                if let Some(ty) = &ty {
-                    if !matches!(ty, Ty::Array(_) | Ty::Record(_) | Ty::Enum(..)) || is_opaque(ty) {
-                        return fail(
-                            set.pos,
-                            format!(
-                                "{} needs an array or a range on its right, and was given {}",
-                                symbol,
-                                with_article(&ty_text(ty))
-                            ),
-                        );
-                    }
+                if ty.as_ref().is_some_and(|ty| !self.has_elements(set, ty)) {
+                    return fail(
+                        set.pos,
+                        format!(
+                            "{} needs an array or a range on its right, and was given {}",
+                            symbol,
+                            a_value(set, &ty)
+                        ),
+                    );
                 }
                 if let Some(element) = ty.and_then(|t| self.element_of(set, &t)) {
                     together(
@@ -708,17 +734,15 @@ impl Checker<'_> {
         let mut has = receiver_has(name, found);
         // The types tell one constructor from another: only some have the methods of an array, and only `Option` has
         // its own. An enum that is not declared, as `Option` is not in a run without the prelude, is left to the data.
-        if let Some(Ty::Enum(enum_name, _)) = ty {
-            if let Some(decl) = self.types.enum_decl(enum_name) {
-                if found == Fixed::Ctor {
-                    has = match name {
-                        "len" | "first" | "last" | "get" | "iter" | "is_empty" | "contains" => {
-                            decl.variants.iter().any(|v| matches!(v.body, VariantBody::Array(_)))
-                        }
-                        "is_some" | "is_none" | "unwrap_or" => is_option(enum_name),
-                        _ => has,
-                    };
-                }
+        if let Some(Ty::Enum(enum_name, args)) = ty {
+            if self.types.enum_decl(enum_name).is_some() && found == Fixed::Ctor {
+                has = match name {
+                    "len" | "first" | "last" | "get" | "iter" | "is_empty" | "contains" => {
+                        self.has_elements(receiver, &Ty::Enum(enum_name.clone(), args.clone()))
+                    }
+                    "is_some" | "is_none" | "unwrap_or" => is_option(enum_name),
+                    _ => has,
+                };
             }
         }
         // `len` of a string is refused later, with the names of the two counts.
@@ -1132,6 +1156,12 @@ impl Checker<'_> {
                 Ok(())
             }
             PatternKind::Array { items, rest_as, .. } => {
+                if let Some(ty) = ty.filter(|ty| !self.type_has_elements(ty)) {
+                    return fail(
+                        pattern.pos,
+                        format!("An array never matches a value of {}", ty_text(ty)),
+                    );
+                }
                 let element = ty.and_then(|t| self.element(t));
                 self.items(items, rest_as, element)
             }
@@ -1707,6 +1737,35 @@ mod tests {
         ] {
             let expr = super::super::prepare(query, true).expect("the query parses");
             assert!(check_typed(&expr, &types, Some(&of)).is_err(), "{query}");
+        }
+    }
+
+    #[test]
+    fn only_what_may_have_elements_is_indexed_or_searched() {
+        let parsed = parse_file(
+            "enum S = P { a: Nat }; enum M = A[Nat], B; enum E = E(n: Nat, r: { a: Nat }, s: S, m: M);",
+            Experimental::default(),
+        )
+        .1
+        .expect("the types parse");
+        let types = Types::from_parsed(&[parsed], &crate::typecheck::Env::new([], []));
+        let of = Ty::Enum("E".to_string(), std::rc::Rc::new(Vec::new()));
+        let check = |query: &str| {
+            let expr = super::super::prepare(query, true).expect("the query parses");
+            check_typed(&expr, &types, Some(&of))
+        };
+        for query in [
+            "#values.map(|e| e.n in e.r)",
+            "#values.map(|e| e.n in e.s)",
+            "#values.map(|e| e.r[0])",
+            "#values.map(|e| e.s[0])",
+            "#values.map(|e| match e.r with [a] => a, _ => 0 endmatch)",
+            "#values.map(|e| match e.s with [a] => a, _ => 0 endmatch)",
+        ] {
+            assert!(check(query).is_err(), "{query}");
+        }
+        for query in ["#values.map(|e| e.n in e.m)", "#values.map(|e| e.m[0])"] {
+            check(query).unwrap_or_else(|e| panic!("{query}: {e}"));
         }
     }
 
