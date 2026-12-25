@@ -29,6 +29,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 
 - In `query`, arithmetic on a value from the data and a whole number that is written, such as `v.price * 2`, was taken
   to give a `Nat` or an `Int`, so that `v.price * 2 > 1.5` was refused where `price` is a `Float`.
+- In a typed `query`, `==` compared the arguments of a constructor as they were written, so that `P(0)` was not equal
+  to `P(x: 0)` or to `P()`. It now compares the parameters, with their defaults.
 
 ### Added
 

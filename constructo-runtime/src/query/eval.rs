@@ -2220,30 +2220,7 @@ fn equal(a: &Item, b: &Item) -> R<bool> {
                 (None, None) => Ok(true),
                 (Some(TaggedBody::Record(p)), Some(TaggedBody::Record(q))) => members(a, p, b, q),
                 (Some(TaggedBody::Array(p)), Some(TaggedBody::Array(q))) => sequence(a, p, b, q),
-                (Some(TaggedBody::Tuple(p)), Some(TaggedBody::Tuple(q))) => {
-                    if p.len() != q.len() {
-                        return Ok(false);
-                    }
-                    let mut position = 0;
-                    for (u, v) in p.iter().zip(q) {
-                        if u.name != v.name {
-                            return Ok(false);
-                        }
-                        let param = match &u.name {
-                            Some(name) => Param::Named(name),
-                            None => {
-                                position += 1;
-                                Param::At(position - 1)
-                            }
-                        };
-                        let x = typed_part(a, &u.value, param_type(a, n, param));
-                        let y = typed_part(b, &v.value, param_type(b, m, param));
-                        if !equal(&x, &y)? {
-                            return Ok(false);
-                        }
-                    }
-                    Ok(true)
-                }
+                (Some(TaggedBody::Tuple(p)), Some(TaggedBody::Tuple(q))) => tuples(a, n, p, b, m, q),
                 _ => Ok(false),
             }
         }
@@ -2251,14 +2228,29 @@ fn equal(a: &Item, b: &Item) -> R<bool> {
     }
 }
 
-/// The type of a parameter of a tuple constructor, if the types give it.
-fn param_type(of: &Item, ctor: &str, param: Param) -> Option<Ty> {
-    let (params, tys) = typing()?.types.tuple_params(ctor, of.ty.as_ref())?;
-    let index = match param {
-        Param::At(n) => n,
-        Param::Named(name) => params.iter().position(|p| p.name.as_deref() == Some(name))?,
-    };
-    tys.get(index).cloned().filter(known)
+/// Whether the arguments of two values of one tuple constructor are equal. With the types it is the parameters that are
+/// compared, defaults included, so that how the arguments are written does not matter. Without them only the text is
+/// there to compare.
+fn tuples(a: &Item, n: &str, p: &[Argument], b: &Item, m: &str, q: &[Argument]) -> R<bool> {
+    if let Some((params, _)) = typing().and_then(|t| t.types.tuple_params(n, a.ty.as_ref())) {
+        for index in 0..params.len() {
+            let x = argument(a, n, p, Param::At(index))?;
+            let y = argument(b, m, q, Param::At(index))?;
+            if !equal(&x, &y)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    if p.len() != q.len() {
+        return Ok(false);
+    }
+    for (u, v) in p.iter().zip(q) {
+        if u.name != v.name || !equal(&typed_part(a, &u.value, None), &typed_part(b, &v.value, None))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn sequence(a: &Item, p: &[Value], b: &Item, q: &[Value]) -> R<bool> {
