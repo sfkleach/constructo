@@ -234,7 +234,8 @@ generic const is checked with its parameters as unknown types, so it is good wha
 
 If the inferred type has more than 10,000 nodes the const is refused: `The type of const NAME has more than N nodes,
 which is too large to infer; give it a type or raise --infer-limit`. The limit is `--infer-limit=N`. It is there because
-a short value can have a type that is exponentially large when it is written out.
+a short value can have a type that is exponentially large when it is written out. It applies to consts: validating a
+value against a `where` allows its type at least the 10,000 nodes of the default, however low the limit is set.
 
 The types are worked out in the order of the references between the consts, so a const may refer to one that comes
 later. A const whose type cannot be worked out is reported once, and the consts that refer to it are not checked against

@@ -2310,3 +2310,18 @@ fn a_where_that_compares_self_does_not_depend_on_how_the_arguments_are_written()
         assert_eq!(validation(types, value), "", "{}", value);
     }
 }
+
+#[test]
+fn a_low_infer_limit_does_not_change_which_values_pass_a_where() {
+    let types = "enum Pair<T> = Pair(T, other: T) where self.0 == other;";
+    let source = |name: &str, text: &str| crate::Source {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let options = crate::CheckOptions {
+        infer_limit: 1,
+        ..Default::default()
+    };
+    let report = crate::check_sources_with(&[source("a.types", types), source("a.values", "Pair(0);")], &options);
+    assert!(report.diagnostics.is_empty(), "{}", report.diagnostics[0].message);
+}
