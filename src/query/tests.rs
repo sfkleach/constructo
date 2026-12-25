@@ -1138,6 +1138,18 @@ fn typed_equality_uses_the_types_of_the_parts() {
 }
 
 #[test]
+fn typed_equality_sees_the_parameters_and_not_how_the_arguments_are_written() {
+    let types = "enum P = P(x: Nat, y: Nat);";
+    let input = "P(); P(0); P(x: 0); P(y: 0); P(y: 0, x: 0); P(0, y: 0); P(y: 1); P(1);";
+    assert_eq!(typed_ok(types, input, "#values.filter(|p| p == P(0)).count()"), "6;");
+    assert_eq!(typed_ok(types, input, "#values.filter(|p| P(0, 0) != p).count()"), "2;");
+    assert_eq!(
+        typed_ok(types, input, "#values.filter(|p| p in [P(0, 1), P(x: 1)]).count()"),
+        "2;"
+    );
+}
+
+#[test]
 fn typed_fields_of_different_types_are_not_taken_to_be_the_first() {
     let types = "enum W<T> = W(T);\nenum Choice = A { x: W<{ a: Nat }> }, B { x: W<{ b: Nat }> };";
     assert_eq!(
@@ -2289,4 +2301,12 @@ fn a_query_validates_the_values_that_it_is_given_and_not_those_that_it_makes() {
     assert_eq!(typed_ok(types, "Span(1, 2);", made), "Span(2, 1);");
     let e = typed_err(types, "Span(2, 1);", "#values.count()");
     assert!(e.contains("Span fails its where clause: lo < hi"), "{}", e);
+}
+
+#[test]
+fn a_where_that_compares_self_does_not_depend_on_how_the_arguments_are_written() {
+    let types = "enum P = P(x: Nat) where self == P(0);";
+    for value in ["P();", "P(0);", "P(x: 0);"] {
+        assert_eq!(validation(types, value), "", "{}", value);
+    }
 }

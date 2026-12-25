@@ -142,6 +142,10 @@ own. How a query is written is given by the
   compares whole values; `<` and the others compare numbers, strings, and dates
   and times.
 - **Strings** are written as in data, [raw or not](type-checking.md#strings), so `r"\d+"` is the string `\d+`.
+- **Equality of constructors.** Where the types are known, `==`, `!=` and `in`
+  compare the parameters of a tuple constructor, so that `P()`, `P(0)` and
+  `P(x: 0)` are equal if `0` is the default of `x`. Without the types, the
+  arguments are compared as they are written.
 - **Membership and ranges.** `x in xs` asks whether `x` is in an array, by `==`, or in a range, and `xs.contains(x)`
   says the same. `in` is a comparison, so it has their precedence and does not chain. Its negation is `not(x in xs)`, as
   there is no `not in`. A range is written `a..b`, which stops before `b`, or `a..=b`, which includes it, and its
