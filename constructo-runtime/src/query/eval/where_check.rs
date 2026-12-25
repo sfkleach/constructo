@@ -5,7 +5,7 @@ use super::*;
 use crate::ast::{ConstDecl, WhereClause};
 use crate::codec::Step;
 use crate::parser::Parsed;
-use crate::query::lexer::{lex_to_semicolon, Tok, Token};
+use crate::query::lexer::{Lexer, Tok, Token};
 use crate::query::types::ConstScope;
 use std::collections::HashSet;
 
@@ -433,7 +433,7 @@ fn bracket(token: &Token) -> i32 {
 /// Splits a clause at the `and`s that are at its top: in the chain at the root of the expression, and in no bracket.
 fn conjuncts(clause: &WhereClause, expr: &Expr, fields: &[String]) -> Vec<Conjunct> {
     let chars: Vec<char> = clause.text.chars().collect();
-    let mut tokens = lex_to_semicolon(&chars, clause.pos);
+    let mut tokens: Vec<Token> = Lexer::new(&chars, clause.pos).collect();
     tokens.retain(|t| t.tok != Tok::Eof);
     let mut positions = Vec::with_capacity(chars.len());
     let (mut line, mut col) = (clause.pos.line, clause.pos.col);

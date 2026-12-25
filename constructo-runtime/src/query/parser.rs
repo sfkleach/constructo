@@ -4,7 +4,7 @@
 //! except in the braced forms of `if` and `match`, there are no blocks, `if` and `match` also have outfix forms, field
 //! shorthand is allowed only after a constructor name, and `as` names a Constructo type.
 
-use super::lexer::{lex, lex_to_semicolon, Tok, Token};
+use super::lexer::{Lexer, Tok, Token};
 use super::syntax::*;
 use crate::ast::ValueKind;
 use crate::diagnostics::{Diagnostic, Pos};
@@ -20,7 +20,8 @@ type Result<T> = std::result::Result<T, Diagnostic>;
 
 /// Parses a whole query.
 pub fn parse_query(text: &str) -> Result<Expr> {
-    let mut parser = Parser::new(lex(text));
+    let chars: Vec<char> = text.chars().collect();
+    let mut parser = Parser::new(Lexer::new(&chars, Pos { line: 1, col: 1 }));
     let expr = parser.expr()?;
     if parser.peek() != &Tok::Eof {
         return parser.error("the end of the query");
@@ -31,7 +32,7 @@ pub fn parse_query(text: &str) -> Result<Expr> {
 /// Parses the expression that a part of a types file starts with, which is that of a `where`, and returns it with the
 /// positions of its start and of its end. It has no assignment. A diagnostic has the position in the file.
 pub fn parse_prefix(chars: &[char], start: Pos) -> Result<(Expr, Pos, Pos)> {
-    let mut parser = Parser::new(lex_to_semicolon(chars, start));
+    let mut parser = Parser::new(Lexer::new(chars, start));
     let from = parser.pos();
     let expr = parser.or_expr()?;
     // An expression that has been read has at least one token.
@@ -43,7 +44,9 @@ pub fn parse_prefix(chars: &[char], start: Pos) -> Result<(Expr, Pos, Pos)> {
 /// the token after it and whether the nesting limit was passed.
 type ReadCondition = (Result<(Expr, bool)>, usize, bool);
 
-struct Parser {
+struct Parser<'a> {
+    lexer: Lexer<'a>,
+    /// The tokens that have been scanned so far, which are kept since a condition can be read again.
     tokens: Vec<Token>,
     index: usize,
     /// Whether a constructor followed by `{` is read without the record, as in Rust's conditions. This is only set
@@ -86,15 +89,37 @@ const COMPARISONS: &[(&str, BinOp)] = &[
     ("=~", BinOp::Regex(Match::Full)),
 ];
 
-impl Parser {
-    fn new(tokens: Vec<Token>) -> Parser {
-        Parser {
-            tokens,
+impl<'a> Parser<'a> {
+    fn new(lexer: Lexer<'a>) -> Parser<'a> {
+        let mut parser = Parser {
+            lexer,
+            tokens: Vec::new(),
             index: 0,
             no_ctor_record: false,
             depth: 0,
             too_deep: false,
             conditions: HashMap::new(),
+        };
+        parser.fill();
+        parser
+    }
+
+    /// Scans as far ahead of the current token as the parser looks: two tokens, and then to the end of any run of names
+    /// and dots, which may be a qualifier. Nothing more is scanned, since what follows an expression need not be one.
+    fn fill(&mut self) {
+        while self.tokens.len() < self.index + 3
+            || matches!(
+                self.tokens.last(),
+                Some(Token {
+                    tok: Tok::Name(_) | Tok::TypeName(_) | Tok::Punct("."),
+                    ..
+                })
+            )
+        {
+            let Some(token) = self.lexer.next() else {
+                break;
+            };
+            self.tokens.push(token);
         }
     }
 
@@ -114,6 +139,7 @@ impl Parser {
     fn bump(&mut self) {
         if self.index < self.tokens.len() - 1 {
             self.index += 1;
+            self.fill();
         }
     }
 
@@ -1335,5 +1361,19 @@ mod tests {
             "Expected a field, a position or a method after '.' but found the end of the query"
         );
         assert!(error("#input").contains("#values"));
+    }
+
+    #[test]
+    fn nothing_is_scanned_far_past_an_expression() {
+        let chars: Vec<char> = "x < 10, Next(y: Nat) where y =~ full ⫽a+⫽, Last;".chars().collect();
+        let mut parser = Parser::new(Lexer::new(&chars, Pos { line: 1, col: 1 }));
+        parser.or_expr().unwrap();
+        assert_eq!(parser.peek(), &Tok::Punct(","));
+        assert!(parser.tokens.len() <= parser.index + 4, "{:?}", parser.tokens);
+    }
+
+    #[test]
+    fn a_qualifier_longer_than_the_lookahead_is_read() {
+        parses("a.b.c.d.e::Circle");
     }
 }
