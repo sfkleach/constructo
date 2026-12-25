@@ -36,7 +36,7 @@ enum TK {
 }
 
 fn val(ty: Option<Ty>) -> R<TK> {
-    Ok(TK::Val(ty.filter(known)))
+    Ok(TK::Val(ty.filter(telling)))
 }
 
 /// A name as a message shows it, without its project.
@@ -55,7 +55,10 @@ fn ty_text(ty: &Ty) -> String {
         Ty::Array(element) => format!("[{}]", ty_text(element)),
         Ty::Record(_) => "a record".to_string(),
         Ty::Enum(name, _) => shown(name).trim_start_matches(OPAQUE).to_string(),
-        _ => "a type that is not known".to_string(),
+        _ => match written(ty) {
+            Some(kind) => ty_text(&number_type(kind)),
+            None => "a type that is not known".to_string(),
+        },
     }
 }
 
@@ -273,6 +276,13 @@ impl Checker<'_> {
         }
     }
 
+    /// The type of an expression that is a part of another value, such as a field. A number that is written has a type
+    /// there, since the whole is all that the check sees of it afterwards.
+    fn part(&mut self, expr: &Expr) -> R<Option<Ty>> {
+        let ty = self.value(expr)?;
+        Ok(ty.or_else(|| literal_number(expr).map(written_type)))
+    }
+
     fn expr(&mut self, expr: &Expr) -> R<TK> {
         let found = self.expr_unrecorded(expr)?;
         self.checked.insert(std::ptr::from_ref(expr), found.clone());
@@ -333,7 +343,7 @@ impl Checker<'_> {
             ExprKind::Record { fields, base } => {
                 let mut types = Vec::new();
                 for f in fields {
-                    types.extend(self.value(&f.value)?.map(|ty| (f.name.clone(), ty)));
+                    types.extend(self.part(&f.value)?.map(|ty| (f.name.clone(), ty)));
                 }
                 if let Some(base) = base {
                     let ty = self.value(base)?;
@@ -384,7 +394,11 @@ impl Checker<'_> {
             ExprKind::Unary(UnOp::Neg, operand) => {
                 let ty = self.value(operand)?;
                 wanted("-", "a number", operand, &ty, |f| matches!(f, Fixed::Num(..)))?;
-                val(ty.map(|t| if matches!(t, Ty::Nat) { Ty::Int } else { t }))
+                val(ty.map(|t| match (written(&t), t) {
+                    (Some(NumKind::Nat), _) => written_type(NumKind::Int),
+                    (None, Ty::Nat) => Ty::Int,
+                    (_, t) => t,
+                }))
             }
             ExprKind::Cast(operand, to) => {
                 let ty = self.value(operand)?;
@@ -405,7 +419,7 @@ impl Checker<'_> {
                 val(branch_type(&found))
             }
             ExprKind::Match { scrutinee, arms } => {
-                let ty = self.value(scrutinee)?;
+                let ty = self.part(scrutinee)?;
                 let mut found = Vec::new();
                 for arm in arms {
                     let mark = self.scope.len();
@@ -424,7 +438,7 @@ impl Checker<'_> {
                 val(branch_type(&found))
             }
             ExprKind::Matches(subject, pattern) => {
-                let ty = self.value(subject)?;
+                let ty = self.part(subject)?;
                 let mark = self.scope.len();
                 self.pattern(pattern, ty.as_ref())?;
                 self.scope.truncate(mark);
@@ -463,10 +477,7 @@ impl Checker<'_> {
                 together(&said, pos, (a, &left), (b, &right))?;
                 // The result is of the kind of a value, to which a literal adapts. Of two literals it is a literal
                 // still, which `literal_number` knows, and a string that is added to is a string.
-                let value = [(a, &left), (b, &right)]
-                    .into_iter()
-                    .find(|(_, ty)| ty.is_some())
-                    .and_then(|(_, ty)| ty.clone());
+                let value = arithmetic_type((a, &left), (b, &right));
                 val(value.or_else(|| (fixed(a, &left) == Some(Fixed::Str)).then_some(Ty::Str)))
             }
             _ => {
@@ -527,7 +538,7 @@ impl Checker<'_> {
                         &format!("{} is given", symbol),
                         pos,
                         (x, &of),
-                        (set, &Some(element).filter(known)),
+                        (set, &Some(element).filter(telling)),
                     )?;
                 }
             }
@@ -585,7 +596,7 @@ impl Checker<'_> {
             }
             return Ok(match name {
                 // The elements of a range of whole numbers are of the kind of its bounds, when they say.
-                "iter" => TK::Iter(low.or(high).filter(|t| matches!(t, Ty::Nat | Ty::Int))),
+                "iter" => TK::Iter(low.or(high).filter(|t| matches!(plain(t), Ty::Nat | Ty::Int))),
                 _ => TK::Val(None),
             });
         }
@@ -614,7 +625,7 @@ impl Checker<'_> {
                 "contains" => match &r {
                     TK::Val(Some(Ty::Str)) => wanted(name, "a String", arg, ty, |f| f == Fixed::Str)?,
                     TK::Val(Some(of)) => {
-                        let element = self.element_of(receiver, of).filter(known);
+                        let element = self.element_of(receiver, of).filter(telling);
                         if element.is_some() {
                             together("contains is given", arg.pos, (arg, ty), (receiver, &element))?;
                         }
@@ -726,7 +737,7 @@ impl Checker<'_> {
         if let Some(p) = closure.params.first() {
             self.pattern(p, param)?;
         }
-        let body = self.value(&closure.body);
+        let body = self.part(&closure.body);
         self.scope.truncate(mark);
         body
     }
@@ -852,7 +863,8 @@ impl Checker<'_> {
         let new = self.value(value)?;
         let Some(at) = at else { return Ok(()) };
         if let Some(op) = op {
-            let ok = matches!(at, Ty::Nat | Ty::Int | Ty::Float) || (op == BinOp::Add && matches!(at, Ty::Str));
+            let number = written(&at).is_some() || matches!(at, Ty::Nat | Ty::Int | Ty::Float);
+            let ok = number || (op == BinOp::Add && matches!(at, Ty::Str));
             if !ok {
                 return fail(
                     closure.body.pos,
@@ -1225,8 +1237,126 @@ fn fixed_of(ty: &Ty) -> Option<Fixed> {
         Ty::Enum(..) if is_opaque(ty) => Fixed::Opaque,
         Ty::Enum(name, _) if shown(name) == "Bool" => Fixed::Bool,
         Ty::Enum(..) => Fixed::Ctor,
-        _ => return None,
+        _ => Fixed::Num(written(ty)?, true),
     })
+}
+
+/// The type of a number that is written, whose kind adapts to the one that it meets. It is kept as a parameter, which
+/// counts as a type that is not known wherever the kind does not matter. No name in a types file can start with `#`.
+fn written_type(kind: NumKind) -> Ty {
+    Ty::Param(format!("#{}", ty_text(&number_type(kind))))
+}
+
+/// The kind of a written number, if the type is that of one.
+fn written(ty: &Ty) -> Option<NumKind> {
+    match ty {
+        Ty::Param(name) => match name.as_str() {
+            "#Nat" => Some(NumKind::Nat),
+            "#Int" => Some(NumKind::Int),
+            "#Float" => Some(NumKind::Float),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether a type says anything about its values.
+fn telling(ty: &Ty) -> bool {
+    known(ty) || written(ty).is_some()
+}
+
+/// The type, with a written number taken to be of the kind that it is written as.
+fn plain(ty: &Ty) -> Ty {
+    written(ty).map_or_else(|| ty.clone(), number_type)
+}
+
+/// Whether the written numbers inside two types can each be of the kind that the other type has in its place.
+fn literals_fit(a: &Ty, b: &Ty) -> bool {
+    let number = |ty: &Ty| match ty {
+        Ty::Nat => Some(NumKind::Nat),
+        Ty::Int => Some(NumKind::Int),
+        Ty::Float => Some(NumKind::Float),
+        _ => None,
+    };
+    match (written(a), written(b)) {
+        (Some(_), Some(_)) => true,
+        (Some(k), None) => !known(b) || number(b).is_some_and(|l| compatible_numbers(k, true, l, false)),
+        (None, Some(l)) => !known(a) || number(a).is_some_and(|k| compatible_numbers(k, false, l, true)),
+        (None, None) => match (a, b) {
+            (Ty::Array(x), Ty::Array(y)) => literals_fit(x, y),
+            (Ty::Record(xs), Ty::Record(ys)) => xs
+                .iter()
+                .all(|(n, x)| ys.iter().all(|(m, y)| n != m || literals_fit(x, y))),
+            (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs.iter().zip(ys.iter()).all(|(x, y)| literals_fit(x, y)),
+            _ => true,
+        },
+    }
+}
+
+/// Whether two types are the same, written numbers included.
+fn identical(a: &Ty, b: &Ty) -> bool {
+    match (a, b) {
+        (Ty::Array(x), Ty::Array(y)) => identical(x, y),
+        (Ty::Record(xs), Ty::Record(ys)) => {
+            xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys.iter())
+                    .all(|((n, x), (m, y))| n == m && identical(x, y))
+        }
+        (Ty::Enum(n, xs), Ty::Enum(m, ys)) => {
+            n == m && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| identical(x, y))
+        }
+        _ => written(a).map_or_else(|| same(a, b), |kind| written(b) == Some(kind)),
+    }
+}
+
+/// The type that has room for the values of two types: a written number takes the kind of a number that it meets, and
+/// of two written numbers the wider kind is kept.
+fn merge(a: &Ty, b: &Ty) -> Option<Ty> {
+    use std::rc::Rc;
+    match (written(a), written(b)) {
+        (Some(x), Some(y)) => Some(written_type(if widens(x, y) { y } else { x })),
+        (Some(_), None) => matches!(b, Ty::Nat | Ty::Int | Ty::Float).then(|| b.clone()),
+        (None, Some(_)) => matches!(a, Ty::Nat | Ty::Int | Ty::Float).then(|| a.clone()),
+        (None, None) => match (a, b) {
+            (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(Rc::new(merge(x, y)?))),
+            (Ty::Record(xs), Ty::Record(ys)) if xs.len() == ys.len() => {
+                let fields = xs
+                    .iter()
+                    .zip(ys.iter())
+                    .map(|((n, x), (m, y))| (n == m).then(|| merge(x, y))?.map(|ty| (n.clone(), ty)))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(Ty::Record(Rc::new(fields)))
+            }
+            (Ty::Enum(n, xs), Ty::Enum(m, ys)) if n == m && xs.len() == ys.len() => {
+                let args = xs
+                    .iter()
+                    .zip(ys.iter())
+                    .map(|(x, y)| merge(x, y))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(Ty::Enum(n.clone(), Rc::new(args)))
+            }
+            _ => same(a, b).then(|| a.clone()),
+        },
+    }
+}
+
+/// The type of the result of arithmetic: that of an operand that is a value, or else the wider of the written kinds, if
+/// both operands are written numbers.
+fn arithmetic_type(a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty>)) -> Option<Ty> {
+    let value = [a.1, b.1].into_iter().flatten().find(|ty| written(ty).is_none());
+    if let Some(ty) = value {
+        return Some(ty.clone());
+    }
+    let kind = |(expr, ty): (&Expr, &Option<Ty>)| match ty {
+        Some(ty) => written(ty),
+        None => literal_number(expr),
+    };
+    if a.1.is_none() && b.1.is_none() {
+        return None;
+    }
+    merge(&written_type(kind(a)?), &written_type(kind(b)?))
 }
 
 /// The type of a number of a kind.
@@ -1292,7 +1422,7 @@ fn together(said: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty
         _ => {
             x == y
                 && match (a.1, b.1) {
-                    (Some(a), Some(b)) => compatible(a, b) || compatible(b, a),
+                    (Some(a), Some(b)) => (compatible(a, b) || compatible(b, a)) && literals_fit(a, b),
                     _ => true,
                 }
         }
@@ -1327,7 +1457,7 @@ fn agreeing(said: &str, found: &[(&Expr, Option<Ty>)]) -> R<()> {
         let alike = |(e, t): &(&Expr, &Option<Ty>)| {
             fixed(e, t) == Some(kind)
                 && match (t, ty) {
-                    (Some(a), Some(b)) => same(a, b),
+                    (Some(a), Some(b)) => identical(a, b),
                     (a, b) => a.is_none() && b.is_none(),
                 }
         };
@@ -1357,16 +1487,14 @@ fn a_nat(what: &str, expr: &Expr, ty: &Option<Ty>) -> R<()> {
     wanted(what, "a Nat", expr, ty, |f| matches!(f, Fixed::Num(NumKind::Nat, _)))
 }
 
-/// The type that the branches of an `if` or a `match`, or the elements of an array, have together: that of those whose
-/// type is known, if they agree and every other one is a literal number that adapts to it. Otherwise there is no type,
-/// as when one widens to another.
+/// The type that the branches of an `if` or a `match`, or the elements of an array, have together, if every one of them
+/// has a type or is a written number, and the types merge. Otherwise there is no type, as when one widens to another.
 fn branch_type(branches: &[(&Expr, Option<Ty>)]) -> Option<Ty> {
-    let ty = branches.iter().find_map(|(_, t)| t.as_ref())?;
-    let all = branches.iter().all(|(e, t)| match t {
-        Some(t) => same(t, ty),
-        None => literal_number(e).is_some() && matches!(ty, Ty::Nat | Ty::Int | Ty::Float),
-    });
-    all.then(|| ty.clone())
+    let mut types = branches
+        .iter()
+        .map(|(expr, ty)| ty.clone().or_else(|| literal_number(expr).map(written_type)));
+    let first = types.next()??;
+    types.try_fold(first, |all, ty| merge(&all, &ty?))
 }
 
 /// Refuses a value that `<` and `in` do not compare: they compare numbers, strings, and dates and times.
@@ -1453,7 +1581,7 @@ fn comparable(symbol: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Optio
 
 /// Refuses a range of bounds that the types show cannot be iterated, as the untyped check does for literal bounds.
 fn iterable(bound: &Expr, ty: &Option<Ty>) -> R<()> {
-    match ty {
+    match ty.as_ref().map(plain) {
         Some(Ty::Float) => fail(
             bound.pos,
             "A Float range cannot be iterated; use in or contains to ask whether a value is inside it",
@@ -1462,7 +1590,7 @@ fn iterable(bound: &Expr, ty: &Option<Ty>) -> R<()> {
             bound.pos,
             format!(
                 "Only a range of whole numbers can be iterated, and this is {}",
-                ty_text(ty)
+                ty_text(&ty)
             ),
         ),
         _ => Ok(()),
@@ -1513,6 +1641,46 @@ mod tests {
         let types = Types::from_parsed(&[parsed], &crate::typecheck::Env::new([], []));
         let expr = super::super::prepare(query, true)?;
         check_typed(&expr, &types, Some(&opaque_type("T")))
+    }
+
+    #[test]
+    fn a_written_number_is_a_number_wherever_it_is_taken() {
+        let types = Types::from_parsed(&[], &crate::typecheck::Env::new([], []));
+        let check = |query: &str, of: Ty| {
+            let expr = super::super::prepare(query, true)?;
+            check_typed(&expr, &types, Some(&of))
+        };
+        for query in [
+            "#values.map(|x| [1] == [\"a\"])",
+            "#values.map(|x| [1].contains(\"a\"))",
+            "#values.map(|x| [x] == [1])",
+            "#values.map(|x| [1].contains(x))",
+            "#values.map(|x| [[1]].contains([x]))",
+            "#values.map(|x| [1].iter().any(|n| n == \"a\"))",
+            "#values.map(|x| [1][0] == x)",
+            "#values.map(|x| [1, 2].iter().map(|n| n + 1).collect() == [x])",
+            "#values.map(|x| [x].iter().map(|n| 1).collect() == [x])",
+            "#values.map(|x| { a: 1 } == { a: x })",
+            "#values.map(|x| match 1 with n => n == x endmatch)",
+            "#values.map(|x| matches!(1, n if n == x))",
+            "#values.map(|x| (if true then [1] else [2] endif) == [x])",
+        ] {
+            assert!(check(query, Ty::Str).is_err(), "{query}");
+        }
+        for (query, of) in [
+            ("#values.map(|x| [x] == [1])", Ty::Nat),
+            ("#values.map(|x| [1] == [x])", Ty::Float),
+            ("#values.map(|x| [[1], [x]])", Ty::Float),
+            ("#values.map(|x| [1, x, -2])", Ty::Int),
+            ("#values.map(|x| [[1], [2.5], [-1]].contains([x]))", Ty::Float),
+            ("#values.map(|x| [1].iter().any(|n| n + x > 0.5))", Ty::Float),
+            ("#values.map(|x| [x].iter().any(|n| n == [0, 1][1]))", Ty::Nat),
+            ("#values.map(|x| (0..[3][0]).iter().map(|n| n + x).collect())", Ty::Nat),
+            ("#values.map(|x| { a: 1 }.update(|r| r.a += 1))", Ty::Nat),
+            ("#values.map(|x| -[1][0] == x)", Ty::Int),
+        ] {
+            check(query, of).unwrap_or_else(|e| panic!("{query}: {e}"));
+        }
     }
 
     #[test]
