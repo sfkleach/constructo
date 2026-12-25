@@ -138,10 +138,14 @@ fn fenced_regex(pattern: &str) -> String {
     if pattern.chars().any(char::is_control) {
         return fenced("Regex", pattern);
     }
-    let mut hashes = String::new();
-    while pattern.contains(&format!("\"{}", hashes)) {
-        hashes.push('#');
-    }
+    // One more than the longest run of `#`s after a quote, or none if there is no quote. Each run is counted once.
+    let needed = pattern
+        .split('"')
+        .skip(1)
+        .map(|rest| rest.len() - rest.trim_start_matches('#').len() + 1)
+        .max()
+        .unwrap_or(0);
+    let hashes = "#".repeat(needed);
     format!("Regex@r{}\"{}\"{}", hashes, pattern, hashes)
 }
 
@@ -440,6 +444,8 @@ mod tests {
             ("", r#"Regex@r"""#),
             (r#"a"b"#, r##"Regex@r#"a"b"#"##),
             (r##"a"#b"##, r###"Regex@r##"a"#b"##"###),
+            (r###"a"##b"c"#"###, r####"Regex@r###"a"##b"c"#"###"####),
+            (r##"a#b"##, r#"Regex@r"a#b""#),
             // A raw string cannot hold a control character, so these are escaped.
             ("a\nb", r#"Regex@"a\nb""#),
             ("a\tb", r#"Regex@"a\tb""#),
