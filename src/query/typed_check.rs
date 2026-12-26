@@ -516,7 +516,7 @@ impl Checker<'_> {
                     ordered(op.symbol(), a, &left)?;
                     ordered(op.symbol(), b, &right)?;
                 }
-                together(&format!("{} is given", op.symbol()), pos, (a, &left), (b, &right))?;
+                equated(&format!("{} is given", op.symbol()), pos, (a, &left), (b, &right))?;
                 val(Some(bool_type()))
             }
         }
@@ -541,7 +541,7 @@ impl Checker<'_> {
                 let mut found = Vec::new();
                 for item in items {
                     let ty = self.value(item)?;
-                    together(&format!("{} is given", symbol), item.pos, (x, &of), (item, &ty))?;
+                    equated(&format!("{} is given", symbol), item.pos, (x, &of), (item, &ty))?;
                     found.push((item, ty));
                 }
                 agreeing("The elements of an array are", &found)?;
@@ -560,7 +560,7 @@ impl Checker<'_> {
                     );
                 }
                 if let Some(element) = ty.and_then(|t| self.element_of(set, &t)) {
-                    together(
+                    equated(
                         &format!("{} is given", symbol),
                         pos,
                         (x, &of),
@@ -653,7 +653,7 @@ impl Checker<'_> {
                     TK::Val(Some(of)) => {
                         let element = self.element_of(receiver, of).filter(telling);
                         if element.is_some() {
-                            together("contains is given", arg.pos, (arg, ty), (receiver, &element))?;
+                            equated("contains is given", arg.pos, (arg, ty), (receiver, &element))?;
                         }
                     }
                     _ => {}
@@ -672,7 +672,12 @@ impl Checker<'_> {
                     match name {
                         "filter" | "any" | "all" | "find" => a_bool(name, &c.body, &body)?,
                         "filter_map" => wanted(name, "an Option", &c.body, &body, |f| f == Fixed::Ctor)?,
-                        "flat_map" => wanted(name, "an array", &c.body, &body, |f| f == Fixed::Array)?,
+                        "flat_map" if body.as_ref().is_some_and(|ty| !self.has_elements(&c.body, ty)) => {
+                            return fail(
+                                c.body.pos,
+                                format!("flat_map needs an array, and this is {}", a_value(&c.body, &body)),
+                            );
+                        }
                         _ => {}
                     }
                 }
@@ -1444,6 +1449,51 @@ fn a_value(expr: &Expr, ty: &Option<Ty>) -> String {
     }
 }
 
+/// Refuses two values that cannot be compared for equality. They are refused as `together` refuses them, and also where
+/// they hold numbers of different kinds in the same place, as a `[Nat]` and a `[Float]` do: a number widens where a
+/// value is built or branches are joined, but the numbers of two values from the data are not widened to compare them.
+fn equated(said: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty>)) -> R<()> {
+    together(said, pos, a, b)?;
+    let (Some(x), Some(y)) = (a.1, b.1) else {
+        return Ok(());
+    };
+    let Some((k, l)) = unlike_numbers(x, y) else {
+        return Ok(());
+    };
+    let (first, second) = (ty_text(x), ty_text(y));
+    let what = if first == second {
+        // Two types of one name, such as two `Option`s, differ only in what is inside them.
+        format!(
+            "values that hold {} and {} in the same place",
+            with_article(&ty_text(&number_type(k))),
+            with_article(&ty_text(&number_type(l)))
+        )
+    } else {
+        format!("{} and {}", first, second)
+    };
+    fail(pos, format!("{} {}, which have no common type", said, what))
+}
+
+/// The kinds of the first two numbers that are in the same place inside two types and are of different kinds. A written
+/// number is not one of them, since it adapts.
+fn unlike_numbers(a: &Ty, b: &Ty) -> Option<(NumKind, NumKind)> {
+    let number = |ty: &Ty| match ty {
+        Ty::Nat => Some(NumKind::Nat),
+        Ty::Int => Some(NumKind::Int),
+        Ty::Float => Some(NumKind::Float),
+        _ => None,
+    };
+    match (a, b) {
+        (Ty::Array(x), Ty::Array(y)) => unlike_numbers(x, y),
+        (Ty::Record(xs), Ty::Record(ys)) => xs.iter().find_map(|(n, x)| {
+            let (_, y) = ys.iter().find(|(m, _)| n == m)?;
+            unlike_numbers(x, y)
+        }),
+        (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs.iter().zip(ys.iter()).find_map(|(x, y)| unlike_numbers(x, y)),
+        _ => number(a).zip(number(b)).filter(|(k, l)| k != l),
+    }
+}
+
 /// Refuses two values that no comparison, arithmetic or set of branches can have together. Numbers are strict, though a
 /// literal adapts. A value of which nothing is fixed goes with anything.
 fn together(said: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty>)) -> R<()> {
@@ -1765,6 +1815,72 @@ mod tests {
             assert!(check(query).is_err(), "{query}");
         }
         for query in ["#values.map(|e| e.n in e.m)", "#values.map(|e| e.m[0])"] {
+            check(query).unwrap_or_else(|e| panic!("{query}: {e}"));
+        }
+    }
+
+    #[test]
+    fn flat_map_takes_a_constructor_with_an_array_for_its_body() {
+        let parsed = parse_file(
+            "enum Ns = Ns[Nat]; enum P = P(Nat); enum T = Leaf, Node[T];",
+            Experimental::default(),
+        )
+        .1
+        .expect("the types parse");
+        let types = Types::from_parsed(&[parsed], &crate::typecheck::Env::new([], []));
+        let check = |query: &str, of: &str| {
+            let expr = super::super::prepare(query, true)?;
+            let of = Ty::Enum(of.to_string(), std::rc::Rc::new(Vec::new()));
+            check_typed(&expr, &types, Some(&of))
+        };
+        for query in [
+            "#values.flat_map(|xs| xs)",
+            "#values.flat_map(|xs| Ns[1])",
+            "#values.flat_map(|xs| if true then Ns[1] else xs endif)",
+        ] {
+            check(query, "Ns").unwrap_or_else(|e| panic!("{query}: {e}"));
+        }
+        assert!(check("#values.flat_map(|p| p)", "P").is_err());
+        // The closure of walk_match may give the children in a constructor too.
+        let walk = "#values.walk_match(|n| match n with Node[c @ ..] => Node[], _ => Node[] endmatch)";
+        check(walk, "T").unwrap_or_else(|e| panic!("{e}"));
+        assert!(check("#values.flat_map(|p| P(1))", "P").is_err());
+    }
+
+    #[test]
+    fn numbers_of_different_kinds_inside_values_are_not_compared() {
+        let parsed = parse_file(
+            "enum Box<T> = Box(T); enum E = E(n: Nat, ns: [Nat], fs: [Float], r: { a: Nat }, s: { a: Float }, \
+             o: Box<Nat>, p: Box<Float>);",
+            Experimental::default(),
+        )
+        .1
+        .expect("the types parse");
+        let types = Types::from_parsed(&[parsed], &crate::typecheck::Env::new([], []));
+        let of = Ty::Enum("E".to_string(), std::rc::Rc::new(Vec::new()));
+        let check = |query: &str| {
+            let expr = super::super::prepare(query, true)?;
+            check_typed(&expr, &types, Some(&of))
+        };
+        for query in [
+            "#values.map(|e| e.ns == e.fs)",
+            "#values.map(|e| e.ns != e.fs)",
+            "#values.map(|e| e.ns in [e.fs])",
+            "#values.map(|e| [e.fs].contains(e.ns))",
+            "#values.map(|e| [e.ns] == [e.fs])",
+            "#values.map(|e| e.r == e.s)",
+            "#values.map(|e| e.o == e.p)",
+            "#values.map(|e| e.fs == [e.n])",
+        ] {
+            assert!(check(query).is_err(), "{query}");
+        }
+        for query in [
+            "#values.map(|e| e.ns == e.ns)",
+            "#values.map(|e| e.fs == [1])",
+            "#values.map(|e| e.s == { a: 1 })",
+            "#values.map(|e| [e.fs, [1]].contains([2.5]))",
+            "#values.map(|e| if true then e.ns else e.fs endif)",
+        ] {
             check(query).unwrap_or_else(|e| panic!("{query}: {e}"));
         }
     }
