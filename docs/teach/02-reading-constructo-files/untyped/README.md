@@ -24,7 +24,7 @@ To create a project like this yourself, start with:
 ```console
 $ cargo new read-prefs-untyped
 $ cd read-prefs-untyped
-$ cargo add constructo-runtime@0.2.1
+$ cargo add constructo-runtime@0.3.0
 ```
 
 ## How the program works

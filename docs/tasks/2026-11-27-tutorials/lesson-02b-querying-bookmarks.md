@@ -40,8 +40,7 @@ $ constructo query -r -e '#values.flat_map(|p| p.bookmarks)' explorer.types expl
 
 ## Notes for the author
 
-- These commands and their output were tried with `constructo` 0.2.1, except for `-r`, which first ships in 0.3.0
-  and was tried with a build of `main` after pull request 38. Try it again with the released 0.3.0.
+- These commands and their output were tried with `constructo` 0.3.0, the first release with `-r`.
 - Keep to `map`, `flat_map`, `filter` and `count`. Recursive data and `walk_match` belong to
   [lesson 04b](lesson-04b-querying-recursive-data.md).
 - Point the reader to the [query spec](../../specs/query-command.md) for the rest of the language.
