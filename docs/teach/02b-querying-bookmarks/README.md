@@ -132,6 +132,55 @@ Now the query is checked against the type before any value is read. The message
 points into the query, at the place where the mistake is. This is well worth
 doing for a query that you mean to keep or to run on a large amount of data.
 
+## Passing the bookmarks to other programs
+
+So far the results have been written as Constructo values, with quotes and
+semicolons, so that they could be read back in. That gets in the way of the
+usual command-line tools. Here `grep` finds the bookmark that we want, but
+gives it back with its quotes and its `;`:
+
+```console
+$ constructo query -e '#values.flat_map(|p| p.bookmarks)' explorer.types explorer.prefs | grep Down
+"/home/user/Downloads";
+```
+
+The `--raw-output` option, or `-r` for short, writes a string as its plain
+text, one to a line, with no quotes and no `;`:
+
+```console
+$ constructo query -r -e '#values.flat_map(|p| p.bookmarks)' explorer.types explorer.prefs
+/home/user/Documents
+/home/user/Downloads
+```
+
+Now `grep` gives back the bookmark itself, ready for the next tool in the
+pipeline:
+
+```console
+$ constructo query -r -e '#values.flat_map(|p| p.bookmarks)' explorer.types explorer.prefs | grep Down
+/home/user/Downloads
+```
+
+Only a result that is itself a string is written as plain text. An array keeps
+its quotes, which is another reason to spread the bookmarks out with
+`flat_map`:
+
+```console
+$ constructo query -r -e '#values.map(|p| p.bookmarks)' explorer.types explorer.prefs
+["/home/user/Documents", "/home/user/Downloads"]
+```
+
+So should you keep bookmarks with `filter` or with `grep`? Both work. A
+`filter` is part of the query, so `--type` checks it, and it can look at any
+part of a value, not only at text. `grep` is the natural choice when the rest
+of the job is done by other command-line tools anyway.
+
+The `-r` option needs `constructo` 0.3.0 or later. Its companion, `-0`, ends
+each result with a NUL character in place of a new line, for tools such as
+`xargs -0`, so that even a bookmark with a new line in it arrives in one piece.
+The [query spec](../../specs/query-command.md#output-for-other-programs) has
+the details.
+
 ## Recap, What We Learned
 
 - **`constructo query -e EXPR FILES...`** looks things up in Constructo files
@@ -141,6 +190,8 @@ doing for a query that you mean to keep or to run on a large amount of data.
   spreads out the arrays that it gets.
 - **`filter`** keeps some of the values, and **`count`** counts them.
 - **`--type`** checks the query against the types before it runs.
+- **`-r`, `--raw-output`** writes strings as plain text, so the results can be
+  piped into tools such as `grep`.
 
 ## Where to go next
 
