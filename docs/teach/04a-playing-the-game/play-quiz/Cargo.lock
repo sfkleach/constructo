@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "constructo-runtime"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d86dca9bb925c37aa4bf074196e7eac326e226c83adfdb51f505cb419629e60"
+checksum = "9cd9e359f811c9ea7b409140187f173be42bfabf7079a87a0565c0e39b8b7785"
 
 [[package]]
 name = "play-quiz"
