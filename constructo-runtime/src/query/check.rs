@@ -201,6 +201,20 @@ fn describe_k(k: K) -> String {
     }
 }
 
+/// Whether what an expression gives, where that is a constructor, is one that is written with an array for its body. A
+/// value that is read from the data is left to the data.
+fn gives_array_body(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Ctor { body, .. } => matches!(body, Some(CtorBody::Array(_))),
+        ExprKind::If { branches, otherwise } => {
+            branches.iter().all(|(_, then)| gives_array_body(then)) && gives_array_body(otherwise)
+        }
+        ExprKind::Match { arms, .. } => arms.iter().all(|arm| gives_array_body(&arm.body)),
+        ExprKind::Var(_) | ExprKind::Field(..) | ExprKind::Position(..) | ExprKind::Index(..) => true,
+        _ => false,
+    }
+}
+
 /// The methods of an iterator, and whether each takes a closure, and what it gives.
 fn stream_method(name: &str) -> Option<(Arg, K)> {
     let option = K::Fixed(Fixed::Ctor);
@@ -810,6 +824,8 @@ impl Checker {
         self.closures -= 1;
         self.names.truncate(mark);
         let body = body?;
+        // A constructor that is written with an array for its body is flattened as an array is.
+        let array_body = body == K::Fixed(Fixed::Ctor) && gives_array_body(&closure.body);
         match method {
             "filter" | "any" | "all" | "find" | "filter_map" if body == K::Iter => {
                 let wanted = if method == "filter_map" { "an Option" } else { "a Bool" };
@@ -850,7 +866,7 @@ impl Checker {
             }
             "flat_map" => {
                 if let K::Fixed(f) = body {
-                    if f != Fixed::Array {
+                    if f != Fixed::Array && !array_body {
                         return fail(
                             closure.body.pos,
                             format!(
@@ -863,7 +879,7 @@ impl Checker {
             }
             "walk_match" => {
                 if let K::Fixed(f) = body {
-                    if f != Fixed::Array {
+                    if f != Fixed::Array && !array_body {
                         return fail(
                             closure.body.pos,
                             format!(

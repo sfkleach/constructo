@@ -33,6 +33,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   to `P(x: 0)` or to `P()`. It now compares the parameters, with their defaults.
 - A typed `query` took a type called `Bool` or `Option` that a types file declares to be that of the prelude, so that
   an `update` could put `true` in it. Only the types of the prelude are treated as such now.
+- `query` refused a `flat_map` or a `walk_match` whose closure writes a constructor with an array, such as
+  `Ns[1]`, though it can flatten one.
 
 ### Added
 
