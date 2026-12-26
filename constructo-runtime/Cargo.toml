@@ -1,6 +1,6 @@
 [package]
 name = "constructo-runtime"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.82"
 description = "Constructo data-values: the lexer, parser, printer and validator that generated code depends on"
