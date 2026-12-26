@@ -336,7 +336,8 @@ constructo query -r0 -e '#values.map(|p| p.name)' people.values | xargs -0 -n1 e
 ```
 
 A bare text that holds U+0000 cannot be written with `-r0`, since it would be read as two results, and is an error.
-Without `-r` the character is written as the escape `\u0000`.
+Without `-r` the character is written as the escape `\u0000`, and under `-r` alone it is written as it is, as a new line
+is.
 
 ## Errors and exit codes
 
