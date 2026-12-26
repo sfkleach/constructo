@@ -30,7 +30,7 @@ when the lesson 04a work is done.
 
 - None about the lesson numbers. The basics of `constructo query` go in a side lesson,
   [02b](lesson-02b-querying-bookmarks.md), and `walk_match` in [lesson 04b](lesson-04b-querying-recursive-data.md).
-  Both are tasks that have not been started.
+  [Lesson 02b](../../teach/02b-querying-bookmarks/README.md) is written. Lesson 04b has not been started.
 
 ## Ideas and gaps from the pull request 37 review
 
