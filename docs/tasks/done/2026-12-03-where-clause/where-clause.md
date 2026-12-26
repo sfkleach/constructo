@@ -97,14 +97,14 @@ cascades of messages from a single mistake.
    parameters. Fields and consts share one namespace, with the usual scoping
    of other languages. A `where` sees only the value it constrains: it cannot
    reach other values in the document. Constraints across a document are left
-   to the [JSON Schema gap analysis](../todo/2026-12-17-json-schema-gap-analysis/json-schema-gap-analysis.md).
+   to the [JSON Schema gap analysis](../../todo/2026-12-17-json-schema-gap-analysis/json-schema-gap-analysis.md).
 5. **The language is the query language,** without `#values`. Iterators,
    adaptors and `walk_match` are allowed. A `where` is type-checked when its
    types file is read: it must be a `Bool`, and the types of the fields are
    known. Any error while evaluating it, such as division by zero or an index
    out of range, is a validation error.
 6. **There is one language.** Every addition below goes into the query
-   language too, so [decision 44](../../decisions/0044-queries-are-rust-like-expressions-over-a-stream-of-values.md)
+   language too, so [decision 44](../../../decisions/0044-queries-are-rust-like-expressions-over-a-stream-of-values.md)
    must be updated. The additions are:
    - The ranges `a..b` and `a..=b`, which replace `range()`.
    - The aliases `and` and `or`.
@@ -184,7 +184,7 @@ cascades of messages from a single mistake.
     unknown,** so it must be good whatever type is chosen. This is the rule
     that generic consts already follow. So `lo < hi` is refused on
     `Range<T>`. Bounds such as `T: Ord` are left to
-    [their own task](../todo/2026-12-17-type-parameter-bounds/type-parameter-bounds.md).
+    [their own task](../../todo/2026-12-17-type-parameter-bounds/type-parameter-bounds.md).
     Checking at each use, as C++ templates do, was rejected: its errors are
     far from their cause, and the generated Rust would need bounds the types
     never declared.
@@ -266,7 +266,7 @@ cascades of messages from a single mistake.
 ## Follow-on work
 
 - Record the design in `docs/decisions/`, and update
-  [decision 44](../../decisions/0044-queries-are-rust-like-expressions-over-a-stream-of-values.md)
+  [decision 44](../../../decisions/0044-queries-are-rust-like-expressions-over-a-stream-of-values.md)
   for the additions to the query language and for strings losing `len()`.
 - Strings: remove `len()` and add `char_count()` and `byte_len()`, with the error, in the evaluator, both checkers
   and the query spec, plus a CHANGELOG entry, since it breaks queries that use `len()` on a string. The generated
@@ -279,8 +279,8 @@ cascades of messages from a single mistake.
 - The evaluator: the ranges, `and`, `or`, `not(...)`, `in` and `=~`, in queries and in `where` clauses.
 - A regex engine in `constructo-runtime`, probably the `regex` crate, with I-Regexp translated to its syntax first.
   See [i-regexp.md](i-regexp.md).
-- The specs: [type-checking](../../specs/type-checking.md), [query-command](../../specs/query-command.md),
-  [codegen-command](../../specs/codegen-command.md), [check-command](../../specs/check-command.md) and
-  [convert-command](../../specs/convert-command.md).
-- When [non-finite values](../todo/2026-11-21-non-finite-values/) arrive, decide what comparisons in a `where` mean
+- The specs: [type-checking](../../../specs/type-checking.md), [query-command](../../../specs/query-command.md),
+  [codegen-command](../../../specs/codegen-command.md), [check-command](../../../specs/check-command.md) and
+  [convert-command](../../../specs/convert-command.md).
+- When [non-finite values](../../todo/2026-11-21-non-finite-values/) arrive, decide what comparisons in a `where` mean
   for them.

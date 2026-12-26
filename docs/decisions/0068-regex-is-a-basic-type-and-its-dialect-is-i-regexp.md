@@ -5,7 +5,7 @@
 **Fork.** A `where` clause needs to say what shape a string has, as in a colour being written `#1f2e3d`, and so does a
 query. That takes regular expressions: a way to write them in a file, a dialect, and an engine that matches them. The
 record was written after the work was done. The details are those of decisions 10 to 14 of
-`docs/tasks/2026-12-03-where-clause/where-clause.md`.
+`docs/tasks/done/2026-12-03-where-clause/where-clause.md`.
 
 ## Factors
 

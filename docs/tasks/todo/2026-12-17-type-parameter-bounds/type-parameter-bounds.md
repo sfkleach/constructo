@@ -11,7 +11,7 @@ enum Range<T: Ord> = Range(lo: T, hi: T) where lo < hi;
 
 ## Motivation
 
-While designing the `where` clause (`docs/tasks/2026-12-03-where-clause/`) it was decided that a `where` on a generic
+While designing the `where` clause (`docs/tasks/done/2026-12-03-where-clause/`) it was decided that a `where` on a generic
 type is checked once, with its type parameters unknown, so it must be good whatever type is chosen. This is the rule
 that generic consts already follow. It is sound, and it gives codegen a `validate` method that needs no bounds. But it
 means `lo < hi` is refused on `Range<T>`, since `<` works only on numbers, strings, and dates and times, and `T` may be

@@ -3,7 +3,7 @@
 ## Objective
 
 List what JSON Schema can express that Constructo types, with the `where`
-clauses of `docs/tasks/2026-12-03-where-clause/`, cannot, and decide for each
+clauses of `docs/tasks/done/2026-12-03-where-clause/`, cannot, and decide for each
 gap whether to close it, leave it to another tool, or leave it out on purpose.
 
 ## Motivation
