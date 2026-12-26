@@ -8,8 +8,10 @@ writes, and what its exit code means. The design is [decision 44][decision].
 [task]: ../tasks/done/2026-11-15-query-subcommand/query-subcommand.md
 
 ```text
-constructo query [--compact] [-x] [--stdin] [--walk-factor=N] (-e EXPR | --expr-file=QUERY_FILE) [FILES]...
-constructo query [--compact] [--type=TYPE] [--project=FOLDER] [OPTIONS] (-e EXPR | --expr-file=QUERY_FILE) [FILES]...
+constructo query [-c|--compact] [-r|--raw-output] [-0|--output0] [-x] [--stdin]
+                 [--walk-factor=N] (-e EXPR | --expr-file=QUERY_FILE) [FILES]...
+constructo query [-c|--compact] [-r|--raw-output] [-0|--output0] [--type=TYPE] [--project=FOLDER]
+                 [OPTIONS] (-e EXPR | --expr-file=QUERY_FILE) [FILES]...
 ```
 
 For example:
@@ -301,10 +303,40 @@ fail where the other succeeds.
 If the result is an iterator, each item is written as a value, as it is made;
 otherwise the one result is written. A value is written as `convert --from`
 writes values: on one line if that is at most 80 characters wide, and spread
-over lines otherwise, or all on one line with `--compact`. Typed, a name is
+over lines otherwise, or all on one line with `--compact`, or `-c`. Typed, a name is
 written as the project of the source of its value writes it, and a name that the
 query makes as a values file of the root project would write it: bare, else
 through a group, else in full, as `convert --from=json-typed` writes a name.
+
+### Output for other programs
+
+Two options suit the output to tools such as `grep`, `sed` and `xargs`. They are independent of each other, so that
+`-0` alone keeps the written form of the values. The design is [decision 71][raw].
+
+[raw]: ../decisions/0071-query-has-independent-options-for-raw-output-and-nul-endings.md
+
+- **`-r`, `--raw-output`** writes no `;` after a result. A result that is itself a string, a date, a time or a regex is
+  also written as its bare text, with no quotes, escapes or type name: a string as its characters, a date or a time as
+  it was spelt, and a regex as its pattern. A string inside an array, a record or a constructor keeps its quotes, and so
+  does the one in `Some("a")`, for which `.unwrap_or("")` gives the string.
+- **`-0`, `--output0`** ends each result with a NUL character in place of the new line. The last result has one too.
+
+| Options | The result `"a"` is written as |
+|---------|--------------------------------|
+| none    | `"a";` and a new line          |
+| `-r`    | `a` and a new line             |
+| `-0`    | `"a";` and NUL                 |
+| `-r0`   | `a` and NUL                    |
+
+Neither option changes the layout, so a large array or record is still spread over lines, unless `--compact` is given.
+A newline in a bare string is written as it is, and `-r0` keeps such results apart:
+
+```text
+constructo query -r0 -e '#values.map(|p| p.name)' people.values | xargs -0 -n1 echo
+```
+
+A bare text that holds U+0000 cannot be written with `-r0`, since it would be read as two results, and is an error.
+Without `-r` the character is written as the escape `\u0000`.
 
 ## Errors and exit codes
 
@@ -319,7 +351,8 @@ in the query is in `<query>`, at its position in the expression.
   a `match` matches, or branches whose types depend on the values and have no
   common type. The values before an error at a value have been written; typed,
   an error in the inputs is found before anything is written. A `walk_match` that passes its limit is an error at the
-  value that it started from.
+  value that it started from. A result that holds U+0000 is an error under `-r0`, written as
+  `ERROR: A result holds U+0000, which --raw-output cannot write with --output0`, with no position.
 - **Exit code 2:** a mistake in the query. A syntax error, a name that no
   pattern binds, a closure's parameter that may not match and branches with no
   common type, when the query fixes their types, are found before any input is

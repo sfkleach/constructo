@@ -38,6 +38,9 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 
 ### Added
 
+- `query` has `-r`, `--raw-output`, which writes no `;` after a result and writes a string, date, time or regex result
+  as its bare text, and `-0`, `--output0`, which ends each result with a NUL character.
+- `-c` is a short form of `--compact`, for `query` and `convert`.
 - A constructor may have a `where`, an expression of the query language that its values must satisfy, as in
   `Span(lo: Nat, hi: Nat) where lo < hi`. It is type-checked when the types file is read. `check`, `convert` and `query`
   validate the values that they read against it, and consts are validated when their types file is read.
