@@ -26,7 +26,7 @@ We start a new Rust program, `play-quiz`, as in lesson 02:
 ```console
 $ cargo new play-quiz
 $ cd play-quiz
-$ cargo add constructo-runtime@0.2.0
+$ cargo add constructo-runtime@0.2.1
 ```
 
 Copy `constructo.toml`, `quiz.types`, `submissions.types` and `quiz.values`
