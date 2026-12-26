@@ -1,5 +1,26 @@
 # Task: Limit the growth of memory with a running total of live nodes
 
+## Direction, 2026-12-23
+
+This takes precedence over what follows, which was written for a narrower aim.
+
+- **There is to be a single, global limit on memory consumption,** and no more limits that are poor guesses at one.
+- **It is to be done as a proper refactoring,** which removes the limits that the global one makes unnecessary. It is
+  not one more limit added beside them.
+- So the limit is not a ratio, and a `where` clause has no memory limit of its own.
+
+The limits as they stand, by what each one protects. The refactoring has to decide the fate of every one.
+
+| Limit                                                              | Protects       | Does a memory limit replace it?        |
+| ------------------------------------------------------------------ | -------------- | -------------------------------------- |
+| `MAX_TYPED_NODES`, `DEFAULT_VALUE_LIMIT`, `DEFAULT_INFER_LIMIT`    | memory, time   | Probably                               |
+| The `regex` size limit, 10 MiB                                     | memory         | Probably                               |
+| `MAX_NUMBER_DIGITS`                                                | memory, time   | For memory, but not for time           |
+| The nodes that wait on the stack of a `walk_match`                 | memory         | Yes                                    |
+| The visits of a `walk_match`, `--walk-factor`                      | time           | No: `\|n\| [n]` never ends and never grows |
+| `MAX_DEPTH`, `MAX_JSON_DEPTH`, `MAX_XML_DEPTH`, `MAX_GROUP_DEPTH`  | the call stack | No: an overflow crashes the process    |
+| `MAX_TYPED_NESTING`, `MAX_TYPE_DEPTH`                              | the call stack | No                                     |
+
 ## Overview
 
 Keep a running total of the nodes that are alive, raised when a value is built or copied and lowered when it is dropped,
