@@ -317,8 +317,10 @@ Two options suit the output to tools such as `grep`, `sed` and `xargs`. They are
 
 - **`-r`, `--raw-output`** writes no `;` after a result. A result that is itself a string, a date, a time or a regex is
   also written as its bare text, with no quotes, escapes or type name: a string as its characters, a date or a time as
-  it was spelt, and a regex as its pattern. A string inside an array, a record or a constructor keeps its quotes, and so
-  does the one in `Some("a")`, for which `.unwrap_or("")` gives the string.
+  its text, and a regex as its pattern. The text of a date or a time is as [above](#dates-and-times): as it was spelt
+  if it is unchanged from the input, so `TimeOfDay@"23:00"` is written `23:00`, and in the canonical form if the query
+  made it, so `.add_hours(0)` on it gives `23:00:00`. A string inside an array, a record or a constructor keeps its
+  quotes, and so does the one in `Some("a")`, for which `.unwrap_or("")` gives the string.
 - **`-0`, `--output0`** ends each result with a NUL character in place of the new line. The last result has one too.
 
 | Options | The result `"a"` is written as |
@@ -352,8 +354,9 @@ in the query is in `<query>`, at its position in the expression.
   a `match` matches, or branches whose types depend on the values and have no
   common type. The values before an error at a value have been written; typed,
   an error in the inputs is found before anything is written. A `walk_match` that passes its limit is an error at the
-  value that it started from. A result that holds U+0000 is an error under `-r0`, written as
-  `ERROR: A result holds U+0000, which --raw-output cannot write with --output0`, with no position.
+  value that it started from. Under `-r0`, a result that is written as bare text and holds U+0000 is an error,
+  written as `ERROR: A result holds U+0000, which --raw-output cannot write with --output0`, with no position. A
+  string inside an array, a record or a constructor is written with the escape `\u0000`, so it is not an error.
 - **Exit code 2:** a mistake in the query. A syntax error, a name that no
   pattern binds, a closure's parameter that may not match and branches with no
   common type, when the query fixes their types, are found before any input is
