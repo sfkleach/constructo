@@ -4,7 +4,7 @@
 
 **Fork.** Types say what shape a value has, and a schema often has to say more, as that one field is less than another
 or that a string is a colour. The record was written after `check`, `convert` and `query` were done, and before the
-generated code, and was amended when that was. The details are those of the decisions of `docs/tasks/2026-12-03-where-clause/where-clause.md`.
+generated code, and was amended when that was. The details are those of the decisions of `docs/tasks/done/2026-12-03-where-clause/where-clause.md`.
 
 ## Factors
 

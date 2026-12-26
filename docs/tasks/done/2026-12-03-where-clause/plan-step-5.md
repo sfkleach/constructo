@@ -84,4 +84,4 @@ decision record, and the CHANGELOG.
 
 - **A `where` has no memory limit of its own.** `(0..n).iter().collect()` holds about 235 bytes for each element, and
   `n` comes from the data, so a small file can exhaust the store. The answer is one global limit on memory, which is
-  [its own task](../todo/2026-12-12-limiting-memory-growth/limiting-memory-growth.md). Until then this is accepted.
+  [its own task](../../todo/2026-12-12-limiting-memory-growth/limiting-memory-growth.md). Until then this is accepted.
