@@ -12,7 +12,7 @@ while planning.
 |------------------------------------------|-------------------------|-----------------------|
 | `"a\tb"`                                 | `"a\tb";`               | `a`, a real tab, `b`  |
 | `Date@"2026-12-26"`                      | `Date@"2026-12-26";`    | `2026-12-26`          |
-| `Regex@r"\d+"`                           | `Regex@r"\d+";`         | `\d+`                 |
+| `Regex@r"[0-9]+"`                        | `Regex@r"[0-9]+";`      | `[0-9]+`              |
 | `42`, `Quit`                             | `42;`, `Quit;`          | `42`, `Quit`          |
 | `["a", "b"]`                             | `["a", "b"];`           | `["a", "b"]`          |
 | `Some("a")`                              | `Some("a");`            | `Some("a")`           |
@@ -41,8 +41,8 @@ Only the writing of results changes. The query language, the evaluator and the r
    of kind `Str`, `Date`, `TimeOfDay`, `DateTime`, `OffsetDateTime` or `Regex` it writes the text. Otherwise it writes
    what `render` gives, without its closing `;` and newline. Without `raw`, it writes what `render` gives, without its
    newline. Then it writes the terminator.
-3. **The NUL error.** The writer is called where only an `io::Error` can be returned. Give it an error of kind
-   `InvalidData`, and have both callers report that as `ERROR: A result holds U+0000, which --raw-output cannot write with --output0`,
+3. **The NUL error.** The writer is called where only an `io::Error` can be returned. Give it an error that
+   holds a type of its own, `HoldsNul`, and have both callers report that as `ERROR: A result holds U+0000, which --raw-output cannot write with --output0`,
    with exit code 1, rather than as a failure to write the output.
 
 ## Tests

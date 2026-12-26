@@ -1,4 +1,5 @@
 use clap::{ArgAction, ArgGroup, ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use constructo::ast::{Value, ValueKind};
 use constructo::convert::{
     convert, convert_from_source, convert_from_typed_lines, convert_from_typed_source, convert_jsonl_from_reader,
     convert_lines, values_of, ConvertOptions, Format, FromFormat, LinesError,
@@ -229,7 +230,7 @@ settings file is read for [global] and [experimental]."
         to_array: bool,
 
         /// Write the output with no white space
-        #[arg(long)]
+        #[arg(short, long)]
         compact: bool,
 
         /// Also read the standard input as if it were another file
@@ -305,8 +306,17 @@ The settings file is read for [global] and [experimental].",
         type_expr: Option<String>,
 
         /// Write each value on one line, with no white space between the parts
-        #[arg(long)]
+        #[arg(short, long)]
         compact: bool,
+
+        /// Write no `;` after each result, and write a result that is a string, a date, a time or a regex as its bare
+        /// text, with no quotes or escapes
+        #[arg(short, long)]
+        raw_output: bool,
+
+        /// End each result with a NUL character in place of a new line
+        #[arg(short = '0', long)]
+        output0: bool,
 
         /// Also read the standard input as if it were another file
         #[arg(long)]
@@ -776,6 +786,8 @@ fn main() -> ExitCode {
             expr_file,
             type_expr,
             compact,
+            raw_output,
+            output0,
             stdin,
             walk_factor,
             typing,
@@ -831,6 +843,11 @@ fn main() -> ExitCode {
                     Err(_) => break,
                 }
             }
+            let output = Output {
+                compact,
+                raw: raw_output,
+                nul: output0,
+            };
             let checked = match query::check(read, typed) {
                 Ok(expr) => GivenQuery {
                     expr,
@@ -854,7 +871,7 @@ fn main() -> ExitCode {
                     );
                     return ExitCode::from(EXIT_USAGE);
                 }
-                return query_files(&checked, compact, stdin, experimental, &files);
+                return query_files(&checked, output, stdin, experimental, &files);
             }
             let TypingArgs {
                 prelude,
@@ -884,7 +901,7 @@ fn main() -> ExitCode {
                 Ok(set) => set,
                 Err(code) => return code,
             };
-            query_typed_files(&checked, type_expr.as_deref(), compact, stdin, &options, &set, &files)
+            query_typed_files(&checked, type_expr.as_deref(), output, stdin, &options, &set, &files)
         }
         Command::Codegen {
             lang,
@@ -1158,12 +1175,86 @@ struct GivenQuery {
     walk_factor: usize,
 }
 
+/// How `query` writes its results.
+#[derive(Debug, Clone, Copy)]
+struct Output {
+    /// Each result is on one line.
+    compact: bool,
+    /// No `;` follows a result, and a result that is a literal with quotes is written as its bare text.
+    raw: bool,
+    /// Each result ends with a NUL character and not with a new line.
+    nul: bool,
+}
+
+impl Output {
+    /// Writes one result and what ends it. A bare text that holds U+0000 cannot be ended by one, since it would be read
+    /// as two results, so it is an error that holds a `HoldsNul`, and nothing of the result is written.
+    fn write(self, value: &Value, out: &mut dyn Write) -> std::io::Result<()> {
+        let rendered;
+        let text = match bare_text(value).filter(|_| self.raw) {
+            Some(text) => {
+                if self.nul && text.contains('\0') {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, HoldsNul));
+                }
+                text
+            }
+            None => {
+                rendered = render(value, self.compact);
+                // What is rendered ends with a `;` and a new line, and only the first of them is kept, unless raw.
+                let end = if self.raw { ";\n" } else { "\n" };
+                rendered.strip_suffix(end).unwrap_or(&rendered)
+            }
+        };
+        out.write_all(text.as_bytes())?;
+        out.write_all(if self.nul { b"\0" } else { b"\n" })
+    }
+}
+
+/// The text of a literal that is written in quotes, which is a string, a date, a time or a regex. Only the value itself
+/// is looked at, so the strings inside an array, a record or a constructor keep their quotes.
+fn bare_text(value: &Value) -> Option<&str> {
+    match &value.kind {
+        ValueKind::Str(text)
+        | ValueKind::Date { text, .. }
+        | ValueKind::TimeOfDay { text, .. }
+        | ValueKind::DateTime { text, .. }
+        | ValueKind::OffsetDateTime { text, .. } => Some(text),
+        ValueKind::Regex(regex) => Some(regex.as_str()),
+        _ => None,
+    }
+}
+
+/// A result that `Output` cannot write.
+#[derive(Debug)]
+struct HoldsNul;
+
+impl std::fmt::Display for HoldsNul {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("A result holds U+0000, which --raw-output cannot write with --output0")
+    }
+}
+
+impl std::error::Error for HoldsNul {}
+
+/// Reports why a result of a query was not written. One that cannot be written is an error at a value, so what came
+/// before it is written first.
+fn result_failure(e: &std::io::Error, out: &mut dyn Write) -> ExitCode {
+    if !e.get_ref().is_some_and(|cause| cause.is::<HoldsNul>()) {
+        return write_failure(e);
+    }
+    if let Err(e) = out.flush() {
+        return write_failure(&e);
+    }
+    eprintln!("ERROR: {}", e);
+    ExitCode::from(EXIT_ERRORS)
+}
+
 /// Runs a query, which has been read and checked, over the values of the files and then of the standard input. The
 /// inputs are read only as the query reaches them, and each value of the result is written as soon as it is made, so an
 /// error at a value comes after the values before it have been written.
 fn query_files(
     query: &GivenQuery,
-    compact: bool,
+    output: Output,
     stdin: bool,
     experimental: Experimental,
     files: &[PathBuf],
@@ -1198,9 +1289,7 @@ fn query_files(
     let values = query::stream_of(reads.into_iter(), experimental);
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let result = query::with_walk_factor(query.walk_factor, || {
-        query::run(&query.expr, values, &mut |value| {
-            out.write_all(render(value, compact).as_bytes())
-        })
+        query::run(&query.expr, values, &mut |value| output.write(value, &mut out))
     });
     match result {
         Ok(()) => match out.flush() {
@@ -1222,7 +1311,7 @@ fn query_files(
                 }
             }
         }
-        Err(RunError::Write(e)) => write_failure(&e),
+        Err(RunError::Write(e)) => result_failure(&e, &mut out),
         Err(RunError::Query(diagnostic)) => {
             eprintln!("{}", of_query(diagnostic, &query.name));
             ExitCode::from(EXIT_USAGE)
@@ -1235,7 +1324,7 @@ fn query_files(
 fn query_typed_files(
     query: &GivenQuery,
     type_text: Option<&str>,
-    compact: bool,
+    output: Output,
     stdin: bool,
     options: &CheckOptions,
     set: &ProjectSet,
@@ -1250,9 +1339,7 @@ fn query_typed_files(
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let result = query_typed(&sources, &layout, options, &names, type_text, &mut |inputs| {
         query::with_walk_factor(query.walk_factor, || {
-            query::run_typed(&query.expr, inputs, &mut |value| {
-                out.write_all(render(value, compact).as_bytes())
-            })
+            query::run_typed(&query.expr, inputs, &mut |value| output.write(value, &mut out))
         })
     });
     match result {
@@ -1289,7 +1376,7 @@ fn query_typed_files(
             eprintln!("{}", of_query(diagnostic, &query.name));
             ExitCode::from(EXIT_USAGE)
         }
-        Err(QueryTypedError::Run(RunError::Write(e))) => write_failure(&e),
+        Err(QueryTypedError::Run(RunError::Write(e))) => result_failure(&e, &mut out),
     }
 }
 
@@ -1910,6 +1997,87 @@ mod tests {
         );
         assert_eq!(experimental(all, &[(false, Feature::All)]), Experimental::default());
         assert_eq!(experimental(all, &[(true, Feature::SomeQuery)]), all);
+    }
+
+    /// What is written for the one value in the text, or the message of the error.
+    fn written(text: &str, compact: bool, raw: bool, nul: bool) -> Result<String, String> {
+        let values = constructo::parser::parse_values_with(text, Experimental::default()).expect("the text parses");
+        let mut out = Vec::new();
+        Output { compact, raw, nul }
+            .write(&values[0], &mut out)
+            .map_err(|e| e.to_string())?;
+        Ok(String::from_utf8(out).expect("the output is UTF-8"))
+    }
+
+    #[test]
+    fn raw_output_and_output0_are_independent() {
+        for (text, plain, bare) in [
+            (r#""a\tb";"#, r#""a\tb""#, "a\tb"),
+            (r#"Date@"2026-12-26";"#, r#"Date@"2026-12-26""#, "2026-12-26"),
+            (r#"TimeOfDay@"14:30:00";"#, r#"TimeOfDay@"14:30:00""#, "14:30:00"),
+            (
+                r#"DateTime@"2026-12-26T14:30:00";"#,
+                r#"DateTime@"2026-12-26T14:30:00""#,
+                "2026-12-26T14:30:00",
+            ),
+            (
+                r#"OffsetDateTime@"2026-12-26T14:30:00Z";"#,
+                r#"OffsetDateTime@"2026-12-26T14:30:00Z""#,
+                "2026-12-26T14:30:00Z",
+            ),
+            (r#"Regex@r"[0-9]+";"#, r#"Regex@r"[0-9]+""#, "[0-9]+"),
+            ("42;", "42", "42"),
+            ("Quit;", "Quit", "Quit"),
+            (r#"["a", "b"];"#, r#"["a", "b"]"#, r#"["a", "b"]"#),
+            (r#"Some("a");"#, r#"Some("a")"#, r#"Some("a")"#),
+        ] {
+            assert_eq!(written(text, false, false, false), Ok(format!("{plain};\n")), "{text}");
+            assert_eq!(written(text, false, true, false), Ok(format!("{bare}\n")), "{text}");
+            assert_eq!(written(text, false, false, true), Ok(format!("{plain};\0")), "{text}");
+            assert_eq!(written(text, false, true, true), Ok(format!("{bare}\0")), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_large_raw_result_is_spread_unless_it_is_compact() {
+        let text = format!("[\"{}\", \"{}\"];", "a".repeat(50), "b".repeat(50));
+        let spread = written(&text, false, true, false).unwrap();
+        assert!(spread.starts_with("[\n") && spread.ends_with("]\n"), "{spread}");
+        let compact = written(&text, true, true, false).unwrap();
+        assert_eq!(compact.matches('\n').count(), 1, "{compact}");
+    }
+
+    #[test]
+    fn only_a_bare_text_cannot_hold_the_nul_that_ends_it() {
+        for text in [r#""a\u0000b";"#, r#"Regex@"a\u0000b";"#] {
+            assert!(written(text, false, true, true).is_err(), "{text}");
+            for (raw, nul) in [(false, false), (false, true), (true, false)] {
+                assert!(written(text, false, raw, nul).is_ok(), "{text} {raw} {nul}");
+            }
+        }
+        // Inside another value it is written as an escape.
+        assert_eq!(
+            written(r#"["\u0000"];"#, false, true, true),
+            Ok("[\"\\u0000\"]\0".to_string())
+        );
+    }
+
+    #[test]
+    fn the_short_forms_of_the_output_options_are_read() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).expect("the arguments are read").command;
+        match parse(&["constructo", "query", "-rc0", "-e", "#values", "a.values"]) {
+            Command::Query {
+                compact,
+                raw_output,
+                output0,
+                ..
+            } => assert!(compact && raw_output && output0),
+            other => panic!("{other:?}"),
+        }
+        match parse(&["constructo", "convert", "--to=json-exact", "-c", "a.values"]) {
+            Command::Convert { compact, .. } => assert!(compact),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
