@@ -25,7 +25,8 @@ while planning.
 - Under `-r`, a newline inside a string is written as it is. Adding `-0` keeps the results apart.
 - Under `-r -0`, a bare result that holds U+0000 is an error, with exit code 1, since it would be read as two results.
   The results before it have been written. Without `-r`, U+0000 is written as the escape `\u0000`, so it does no harm.
-- Dates and times are written as they were spelt, not in a canonical form.
+- Dates and times are written as their text: as they were spelt if they are unchanged from the input, and in the
+  canonical form if the query made them, as the query spec already says of new values.
 - Both options work for typed and untyped queries.
 - `-c` is a short form of `--compact`, for both `query` and `convert`.
 

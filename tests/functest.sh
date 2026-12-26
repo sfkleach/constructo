@@ -2535,6 +2535,22 @@ expect_query_bytes() {
     fi
 }
 
+# The same, for a query that fails: the output before the error is compared byte for byte, so that a NUL too many or
+# too few after the results before it is caught.
+expect_query_bytes_error() {
+    local name="$1" code="$2" expected="$3" message="$4"; shift 4
+    local actual=0
+    "$CONSTRUCTO" query "$@" >"$query_dir/out" 2>"$query_dir/err" || actual=$?
+    local got first
+    got="$(tr '\0\n' '|$' <"$query_dir/out")"
+    first="$(head -n 1 "$query_dir/err")"
+    if [[ "$actual" -eq "$code" && "$got" == "$expected" && "$first" == "$message" ]]; then
+        pass "query: $name"
+    else
+        fail "query: $name (exit $actual, got '$got', first error '$first')"
+    fi
+}
+
 printf '{ name: "a b\\nc", on: Date@"2026-12-26", tags: ["x"] };\n' >"$query_dir/raw.values"
 printf '["ok", "a\\u0000b", "never"];\n' >"$query_dir/nul.values"
 printf 'enum P = P(name: String, on: Date);\n' >"$query_dir/raw.types"
@@ -2558,7 +2574,7 @@ expect_query_bytes "typed: -r writes a constructor as it is, without its semicol
     'P("x y", Date@"2026-12-26")$' -r -e '#values' "$query_dir/raw.types" "$query_dir/typed-raw.values"
 expect_query_bytes "without -r a NUL in a string is written as an escape" '"ok";|"a\u0000b";|"never";|' \
     -0 -e '#values.flat_map(|v| v)' "$query_dir/nul.values"
-expect_query_error "-r0 cannot write a string that holds a NUL, after the results before it" 1 "ok" \
+expect_query_bytes_error "-r0 cannot write a string that holds a NUL, after the results before it" 1 'ok|' \
     "ERROR: A result holds U+0000, which --raw-output cannot write with --output0" \
     -r0 -e '#values.flat_map(|v| v)' "$query_dir/nul.values"
 
