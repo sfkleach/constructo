@@ -328,3 +328,5 @@ into Rust variables.
 - You might want to go deeper and learn how to read values one at a time from
   a stream that may never end. See
   [Reading Constructo values from a stream](../02a-reading-from-streams/README.md).
+- You might only want to look something up in a file, without writing a program.
+  See [Querying the bookmarks](../02b-querying-bookmarks/README.md).
