@@ -1,4 +1,4 @@
-# Task: Lesson 04a, querying recursive data
+# Task: Lesson 04b, querying recursive data
 
 In Lesson 04, we introduce a recursive data-type to represent the
 well-known animal-mineral-vegetable game. 

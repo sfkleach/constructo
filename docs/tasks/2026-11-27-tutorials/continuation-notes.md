@@ -28,9 +28,9 @@ when the lesson 04a work is done.
 
 ## Open questions
 
-- Two lessons are numbered 04a. The task file
-  [lesson-04a-querying-recursive-data.md](lesson-04a-querying-recursive-data.md) plans one on `walk_match`, but this
-  branch's 04a is about playing the game. One of them probably needs another number.
+- None about the lesson numbers. The basics of `constructo query` go in a side lesson,
+  [02b](lesson-02b-querying-bookmarks.md), and `walk_match` in [lesson 04b](lesson-04b-querying-recursive-data.md).
+  Both are tasks that have not been started.
 
 ## Ideas and gaps from the pull request 37 review
 
