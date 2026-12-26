@@ -352,10 +352,10 @@ name, since a qualified name such as `shapes::Circle` is not a valid XML name. A
   tab, a newline and a carriage return are always written as `&#9;`, `&#10;` and `&#13;`, since an XML parser reads one
   that is written as itself in an attribute as a space, and would change the string. Everything else is written as it
   is, in UTF-8, so the white space at the ends of a string is kept.
-- **A string that XML 1.0 cannot hold is an error**, with exit code 1. XML 1.0 has no way to write the control
+- **A string or a regex that XML 1.0 cannot hold is an error**, with exit code 1. XML 1.0 has no way to write the control
   characters U+0000 to U+001F other than tab, newline and carriage return, nor U+FFFE and U+FFFF, not even as a numeric
-  reference. The error is at the string and names the character: `The string holds U+0001, which XML 1.0 cannot
-  write`. XML 1.1 is not used, because it still cannot write U+0000 and many tools do not read it.
+  reference. The error is at the literal and names the character: `The string holds U+0001, which XML 1.0 cannot
+  write`, or `The regex holds` for a regex. XML 1.1 is not used, because it still cannot write U+0000 and many tools do not read it.
 - **A name given twice is an error**, with the messages of `json-exact`, `Duplicate field a` and `Argument a is given
   more than once in NAME`, though XML could hold both. The two formats are kept to the same inputs.
 
@@ -610,7 +610,7 @@ used by the typed formats for a project from a repository, and otherwise neither
 | Code | When                                                                                          |
 |------|-----------------------------------------------------------------------------------------------|
 | 0    | The values were converted, with or without a warning.                                         |
-| 1    | An input has a syntax error, a name is given twice, a string that `xml` cannot write, or for  |
+| 1    | An input has a syntax error, a name is given twice, text that `xml` cannot write, or for      |
 |      | a document format there is no value to convert. With `--from`, JSON or XML that is not valid, |
 |      | or is not what the format or the type says. For the exact formats and `xml` an input that is a      |
 |      | types file. For the typed formats an error in the types or in `--type`, a type error,         |

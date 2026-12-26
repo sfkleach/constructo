@@ -126,25 +126,20 @@ pub fn write_document(values: &[Element], compact: bool) -> String {
 /// Encodes a value as an element. The `file` is only used to name the source in an error.
 ///
 /// The errors are a name that is given twice, which `json-exact` cannot hold and so the two formats are kept to the
-/// same inputs, and a string with a character that XML 1.0 cannot write. Nothing else is checked, as there are no
+/// same inputs, and a string or a regex with a character that XML 1.0 cannot write. Nothing else is checked, as there are no
 /// types.
 pub fn encode_xml(file: &str, value: &Value) -> Result<Element, Diagnostic> {
     Ok(match &value.kind {
         ValueKind::Nat(text) => Element::leaf("nat", "value", text),
         ValueKind::Int(text) => Element::leaf("int", "value", text),
         ValueKind::Float(text) => Element::leaf("float", "value", text),
-        ValueKind::Str(text) => {
-            if let Some(c) = text.chars().find(|c| !xml_allows(*c)) {
-                let message = format!("The string holds U+{:04X}, which XML 1.0 cannot write", c as u32);
-                return Err(Diagnostic::new(file, value.pos, message));
-            }
-            Element::leaf("string", "value", text)
-        }
+        ValueKind::Str(text) => text_leaf(file, value, "string", "string", text)?,
         ValueKind::Date { text, .. } => Element::leaf("date", "value", text),
         ValueKind::TimeOfDay { text, .. } => Element::leaf("time-of-day", "value", text),
         ValueKind::DateTime { text, .. } => Element::leaf("date-time", "value", text),
         ValueKind::OffsetDateTime { text, .. } => Element::leaf("offset-date-time", "value", text),
-        ValueKind::Regex(regex) => Element::leaf("regex", "value", regex.as_str()),
+        // A pattern can hold any character that a string can, by an escape.
+        ValueKind::Regex(regex) => text_leaf(file, value, "regex", "regex", regex.as_str())?,
         ValueKind::Array(items) => Element::container("array", encode_all(file, items)?),
         ValueKind::Record(members) => Element::container("record", encode_members(file, members)?),
         ValueKind::Tagged { name, body } => {
@@ -163,6 +158,15 @@ pub fn encode_xml(file: &str, value: &Value) -> Result<Element, Diagnostic> {
             Element::named("constructor", name, children)
         }
     })
+}
+
+/// The element of a literal whose text may hold any character, which is an error if XML 1.0 cannot write one of them.
+fn text_leaf(file: &str, value: &Value, tag: &'static str, what: &str, text: &str) -> Result<Element, Diagnostic> {
+    if let Some(c) = text.chars().find(|c| !xml_allows(*c)) {
+        let message = format!("The {} holds U+{:04X}, which XML 1.0 cannot write", what, c as u32);
+        return Err(Diagnostic::new(file, value.pos, message));
+    }
+    Ok(Element::leaf(tag, "value", text))
 }
 
 fn encode_all(file: &str, values: &[Value]) -> Result<Vec<Element>, Diagnostic> {
@@ -307,6 +311,16 @@ mod tests {
         assert!(error("\"\\uFFFF\";").contains("U+FFFF"));
         // The characters just inside the limits are written.
         assert!(compact("\"\\u0020\\uFFFD\\uE000\";").contains("value"));
+    }
+
+    #[test]
+    fn a_regex_that_xml_cannot_hold_is_an_error() {
+        assert_eq!(
+            error(r#"Regex@"\u0001";"#),
+            "ERROR: The regex holds U+0001, which XML 1.0 cannot write (test.values, line 1, col 1)"
+        );
+        assert!(error("Regex@\"\\uFFFE\";").contains("U+FFFE"));
+        assert!(compact(r#"Regex@"a\nb";"#).contains("a&#10;b"));
     }
 
     #[test]
