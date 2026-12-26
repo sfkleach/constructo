@@ -82,7 +82,7 @@ the same errors have the same codes.
   an input that is a types file. For the typed formats, the errors of `check` in the types and in the values that are
   converted (the type errors, the validity errors, names that cannot be resolved, a project that does not match its
   lock), and a value that cannot be written as JSON: `Some(None)`, or one nested too deeply or too large. For `xml`, a
-  string that holds a character that XML 1.0 cannot write, such as U+0001. The run stops at the first
+  string or a regex that holds a character that XML 1.0 cannot write, such as U+0001. The run stops at the first
   error in a value. A format that writes one document writes nothing to the standard output when there is an error. A
   lines format writes the lines before an error in a value, and nothing if the error is found before the first value is
   converted, as an error in the types or in the syntax is.
