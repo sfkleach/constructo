@@ -9,11 +9,11 @@ on a line for each value, `json-typed`, which writes natural JSON in the shapes 
 type that the JSON is a value of, which `--type` gives.
 
 ```text
-constructo convert --to=json-exact|jsonl-exact [--to-array] [--compact] [-x] [--stdin] [FILES]...
-constructo convert --to=xml [--compact] [-x] [--stdin] [FILES]...
-constructo convert --to=json-typed|jsonl-typed [--to-array] [--compact] [--project=FOLDER] [OPTIONS] [FILES]...
-constructo convert --from=json-exact|jsonl-exact|xml [--compact] [--stdin] [FILES]...
-constructo convert --from=json-typed|jsonl-typed --type=TYPE [--compact] [--project=FOLDER] [OPTIONS] [FILES]...
+constructo convert --to=json-exact|jsonl-exact [--to-array] [-c|--compact] [-x] [--stdin] [FILES]...
+constructo convert --to=xml [-c|--compact] [-x] [--stdin] [FILES]...
+constructo convert --to=json-typed|jsonl-typed [--to-array] [-c|--compact] [--project=FOLDER] [OPTIONS] [FILES]...
+constructo convert --from=json-exact|jsonl-exact|xml [-c|--compact] [--stdin] [FILES]...
+constructo convert --from=json-typed|jsonl-typed --type=TYPE [-c|--compact] [--project=FOLDER] [OPTIONS] [FILES]...
 ```
 
 Exactly one of `--to` and `--from` is given. `--to` writes JSON, and is what most of this document is about. `--from`
@@ -77,13 +77,14 @@ If the output cannot be written, as when it is a pipe whose reader has gone, the
 that has gone, as `head` does, is what the reader asked for, so there is no message for it, and for any other failure
 the message is `ERROR: Cannot write the output: REASON`.
 
-`--compact` writes no white space at all: `{"nat":"5"}`. Without it the output is indented by two spaces, with a space
-after each `:` and `,`, and it is laid out for reading. A container is written on one line if that line is at most 80
-characters wide. The width is that of the text of the container alone, so the indentation, the key that it follows and
-a comma after it are not counted, and a container is laid out the same wherever it is. A container that is wider is
-spread over lines, with one member on each, and each member is laid out by the same rule. An empty container is always
-on one line. So `{"nat": "5"}` and `{"constructor": "Write", "tuple": [{"string": "hi"}]}` are one line each, and a
-longer value is spread, with the parts of it that are narrow enough still on one line:
+`--compact`, or `-c`, writes no white space at all: `{"nat":"5"}`. Without it the output is indented by two spaces,
+with a space after each `:` and `,`, and it is laid out for reading. A container is written on one line if that line
+is at most 80 characters wide. The width is that of the text of the container alone, so the indentation, the key
+that it follows and a comma after it are not counted, and a container is laid out the same wherever it is. A
+container that is wider is spread over lines, with one member on each, and each member is laid out by the same rule.
+An empty container is always on one line. So `{"nat": "5"}` and `{"constructor": "Write", "tuple": [{"string":
+"hi"}]}` are one line each, and a longer value is spread, with the parts of it that are narrow enough still on one
+line:
 
 ```json
 {

@@ -2520,10 +2520,61 @@ expect_query "typed: a name of another project is written through its group" "Sc
 rm -f "$query_dir/app/constructo.lock" "$query_dir/app/constructo.toml" "$query_dir/app/scene.types" \
     "$query_dir/lib/constructo.toml" "$query_dir/lib/shapes.types" "$query_dir/scene.values"
 rmdir "$query_dir/app" "$query_dir/lib"
+# The options for the shape of the output. A shell variable cannot hold a NUL, and the ends of lines matter here, so the
+# output is compared with each NUL written as `|` and each new line as `$`.
+expect_query_bytes() {
+    local name="$1" expected="$2"; shift 2
+    local actual=0
+    "$CONSTRUCTO" query "$@" >"$query_dir/out" 2>"$query_dir/err" || actual=$?
+    local got
+    got="$(tr '\0\n' '|$' <"$query_dir/out")"
+    if [[ "$actual" -eq 0 && "$got" == "$expected" && ! -s "$query_dir/err" ]]; then
+        pass "query: $name"
+    else
+        fail "query: $name (exit $actual, got '$got', errors '$(head -n 1 "$query_dir/err")')"
+    fi
+}
+
+printf '{ name: "a b\\nc", on: Date@"2026-12-26", tags: ["x"] };\n' >"$query_dir/raw.values"
+printf '["ok", "a\\u0000b", "never"];\n' >"$query_dir/nul.values"
+printf 'enum P = P(name: String, on: Date);\n' >"$query_dir/raw.types"
+printf 'P("x y", Date@"2026-12-26");\n' >"$query_dir/typed-raw.values"
+expect_query_bytes "-r writes a string as its bare text" 'a b$c$' \
+    -r -e '#values.map(|v| v.name)' "$query_dir/raw.values"
+expect_query_bytes "--raw-output writes a date as its bare text" '2026-12-26$' \
+    --raw-output -e '#values.map(|v| v.on)' "$query_dir/raw.values"
+expect_query_bytes "-r leaves the strings in an array" '["x"]$' -r -e '#values.map(|v| v.tags)' "$query_dir/raw.values"
+expect_query_bytes "-0 ends a result in its written form with a NUL" 'Date@"2026-12-26";|' \
+    -0 -e '#values.map(|v| v.on)' "$query_dir/raw.values"
+expect_query_bytes "-r and --output0 end a bare result with a NUL" 'a b$c|' \
+    -r --output0 -e '#values.map(|v| v.name)' "$query_dir/raw.values"
+expect_query_bytes "-c is --compact" '{ name: "a b\nc", on: Date@"2026-12-26", tags: ["x"] };$' \
+    -c -e '#values' "$query_dir/raw.values"
+expect_query_bytes "typed: -rc0 writes a string" 'x y|' -rc0 \
+    -e '#values.map(|p| p.name)' "$query_dir/raw.types" "$query_dir/typed-raw.values"
+expect_query_bytes "typed: -rc0 writes a date" '2026-12-26|' -rc0 \
+    -e '#values.map(|p| p.on)' "$query_dir/raw.types" "$query_dir/typed-raw.values"
+expect_query_bytes "typed: -r writes a constructor as it is, without its semicolon" \
+    'P("x y", Date@"2026-12-26")$' -r -e '#values' "$query_dir/raw.types" "$query_dir/typed-raw.values"
+expect_query_bytes "without -r a NUL in a string is written as an escape" '"ok";|"a\u0000b";|"never";|' \
+    -0 -e '#values.flat_map(|v| v)' "$query_dir/nul.values"
+expect_query_error "-r0 cannot write a string that holds a NUL, after the results before it" 1 "ok" \
+    "ERROR: A result holds U+0000, which --raw-output cannot write with --output0" \
+    -r0 -e '#values.flat_map(|v| v)' "$query_dir/nul.values"
+
+got="$("$CONSTRUCTO" query -r0 -e '#values.map(|v| v.name)' "$query_dir/raw.values" |
+    xargs -0 printf '<%s>' | tr '\n' '$')"
+if [[ "$got" == '<a b$c>' ]]; then
+    pass "query: xargs -0 reads a result of -r0 as one argument"
+else
+    fail "query: xargs -0 reads a result of -r0 as one argument (got '$got')"
+fi
+
 rm -f "$query_dir/out" "$query_dir/err" "$query_dir/moves.values" "$query_dir/arrays.values" "$query_dir/r.types" \
     "$query_dir/order.types" "$query_dir/order.values" "$query_dir/tree.values" "$query_dir/zeroes.values" \
     "$query_dir/r.values" "$query_dir/shapes.values" "$query_dir/zero.values" \
-    "$query_dir/tree.types" "$query_dir/const-tree.values"
+    "$query_dir/tree.types" "$query_dir/const-tree.values" "$query_dir/raw.values" "$query_dir/nul.values" \
+    "$query_dir/raw.types" "$query_dir/typed-raw.values"
 rmdir "$query_dir"
 echo ""
 
