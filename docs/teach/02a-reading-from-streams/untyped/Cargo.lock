@@ -19,9 +19,9 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "constructo-runtime"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd95763889b453216287b895c93c6e4bbf4d4794ef9be39eab642cfd005191d0"
+checksum = "23ba495a7a39577dac8f31ee1a8af0d93bbd78f3a8b09072131e902ccaa3d7a6"
 dependencies = [
  "num-bigint",
  "num-traits",

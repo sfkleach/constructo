@@ -175,17 +175,10 @@ Then show two mistakes.
 
 ## Notes for the author
 
-- These commands and their output were tried with `constructo` 0.3.0 on lesson 04's `quiz.values`.
+- These commands and their output were tried with `constructo` 0.4.0 on lesson 04's `quiz.values`.
 - The lesson's copies of the quiz come from lesson 04's [quiz folder](../../teach/04-projects/quiz/README.md), as
   lesson 04a's do, so change the three together.
 - Keep to `walk_match` and `filter_match`, with `map`, `flat_map`, `count` and `-r` from lesson 02b. Point the reader
   to the [query spec](../../specs/query-command.md) for the rest, and in particular for `--walk-factor`.
-- Add `|n| [n.yes, n.no]` to "Catching mistakes" once the release after 0.3.0 is out, but not before: see the bug
-  below. It is a good one to show, since it fails at the first answer and so explains why the closure's parameter is
-  a pattern. With the fix it reports `ERROR: This record has no field yes (quiz.values, line 6, col 14)`, at the
-  `Answer` of "a dog".
-- **A bug found while writing this task, fixed on `main` in `1f90315` but in no release yet:** the error at a node of
-  a walk named the query but gave the position of the node in the values file. In 0.3.0, `|n| [n.yes, n.no]`
-  reports `ERROR: This record has no field yes (<query>, line 6, col 14)`, although the query is one line long. The
-  same was true of any part of the input inside an array, record or constructor that the query built. The lesson is
-  written for the released tool, so it cannot show the corrected message until the fix is released.
+- "Catching mistakes" also shows `|n| [n.yes, n.no]`, which fails at the first answer and so explains why the closure's
+  parameter is a pattern. It needs `constructo` 0.4.0, the first release whose message names the values file.

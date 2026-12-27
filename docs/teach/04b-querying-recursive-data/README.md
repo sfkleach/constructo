@@ -16,7 +16,7 @@ find all the answers that the quiz can guess.
 You need to have met the quiz and its project in
 [lesson 04](../04-projects/README.md), and `constructo query` in
 [lesson 02b](../02b-querying-bookmarks/README.md). You do not need any Rust.
-The `-r` option needs `constructo` 0.3.0 or later.
+You need `constructo` 0.4.0 or later.
 
 This folder has its own copies of the four files of the finished project in
 lesson 04: [constructo.toml](constructo.toml), [quiz.types](quiz.types),
@@ -186,6 +186,19 @@ ERROR: Answer has no field thng (<query>, line 1, col 81)
 The project gives the types, and the pattern names the constructor `Answer`,
 so `constructo` knows that there is no such field before it reads a single
 value. The message points into the query, at the mistake.
+
+The closure's parameter matters too. Suppose we leave out the pattern, and
+ask every node for its `yes` and `no`:
+
+```console
+$ constructo query --project=. -e '#values.walk_match(|n| [n.yes, n.no]).count()' quiz.values
+ERROR: This record has no field yes (quiz.values, line 6, col 14)
+```
+
+A plain name such as `n` matches every node, answers included, and an answer has
+no `yes`. The message points at the first answer that the walk reached, "a dog".
+That is why we write the pattern `Question { yes, no, .. }`: it matches only
+questions, so the walk asks nothing of an answer.
 
 A walk can also go wrong in a way that would never end. This closure says that
 the child of every node is the node itself:

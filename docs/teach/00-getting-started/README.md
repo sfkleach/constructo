@@ -57,13 +57,13 @@ Again, check first whether you already have it:
 
 ```console
 $ constructo --version
-constructo 0.3.0
+constructo 0.4.0
 ```
 
-If it prints version 0.3.0 or later, `constructo` is already installed and you
-are ready for [lesson 01](../01-preferences-file/README.md). The lessons use
-features that arrived in 0.3.0, so an older version needs upgrading first, as
-described in [Keeping constructo up to date](#keeping-constructo-up-to-date).
+If it prints version 0.4.0 or later, `constructo` is already installed and you
+are ready for [lesson 01](../01-preferences-file/README.md). The lessons are
+written for 0.4.0, so an older version needs upgrading first, as described in
+[Keeping constructo up to date](#keeping-constructo-up-to-date).
 If you see an error such as `command not found` instead, read on to install it.
 
 Use `cargo` to download, build and install `constructo`:
@@ -78,7 +78,7 @@ works:
 
 ```console
 $ constructo --version
-constructo 0.3.0
+constructo 0.4.0
 ```
 
 That's it: you are ready for [lesson 01](../01-preferences-file/README.md).
