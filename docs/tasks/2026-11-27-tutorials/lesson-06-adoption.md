@@ -1,8 +1,8 @@
-# Task: Lesson 05 - Adopting Types
+# Task: Lesson 06 - Adopting Types
 
 **Note to author: this lesson demonstrates the adoption of a Rust type
 to model a Constructo enum. Adopting to model a basic type is covered
-in lesson 05a.**
+in lesson 06a.**
 
 ## Overview
 
