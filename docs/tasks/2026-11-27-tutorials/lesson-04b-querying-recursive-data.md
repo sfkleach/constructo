@@ -180,10 +180,12 @@ Then show two mistakes.
   lesson 04a's do, so change the three together.
 - Keep to `walk_match` and `filter_match`, with `map`, `flat_map`, `count` and `-r` from lesson 02b. Point the reader
   to the [query spec](../../specs/query-command.md) for the rest, and in particular for `--walk-factor`.
-- Do not use `|n| [n.yes, n.no]` as an example of a mistake until the bug below is fixed. It is a good one to show,
-  since it fails at the first answer and so explains why the closure's parameter is a pattern.
-- **A bug found while writing this task:** the error at a node of a walk names the query but gives the position of
-  the node in the values file. `|n| [n.yes, n.no]` reports
-  `ERROR: This record has no field yes (<query>, line 6, col 14)`. The query is one line long; line 6, column 14 is
-  the `Answer` of "a dog" in `quiz.values`. The same mistake outside a walk, `q.no.yes` in step 1, names
-  `quiz.values` correctly.
+- Add `|n| [n.yes, n.no]` to "Catching mistakes" once the release after 0.3.0 is out, but not before: see the bug
+  below. It is a good one to show, since it fails at the first answer and so explains why the closure's parameter is
+  a pattern. With the fix it reports `ERROR: This record has no field yes (quiz.values, line 6, col 14)`, at the
+  `Answer` of "a dog".
+- **A bug found while writing this task, fixed on `main` in `1f90315` but in no release yet:** the error at a node of
+  a walk named the query but gave the position of the node in the values file. In 0.3.0, `|n| [n.yes, n.no]`
+  reports `ERROR: This record has no field yes (<query>, line 6, col 14)`, although the query is one line long. The
+  same was true of any part of the input inside an array, record or constructor that the query built. The lesson is
+  written for the released tool, so it cannot show the corrected message until the fix is released.
