@@ -1,0 +1,7 @@
+enum BookLoan =
+    BookLoan { book_title: String, isbn: String, lent: Date, returned: Option<Date> }
+    where match returned {
+        Some(r) => r >= lent,
+        None => true,
+    }
+    and isbn =~ full Regex@"[0-9][0-9-]*[0-9X]";

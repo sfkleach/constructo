@@ -25,6 +25,9 @@ lives in its own folder, together with the example files it uses.
 4. [Projects](04-projects/README.md): describe a guessing game whose types
    fall into two files, and make them into a project, so that a command only
    has to name the folder.
+5. [Where clauses](05-where-clauses/README.md): keep a record of book loans, and
+   state rules that the values must satisfy, such as a return that is not before
+   the loan.
 
 ## Conventions in the lessons
 

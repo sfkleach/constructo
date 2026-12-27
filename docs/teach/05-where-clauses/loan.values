@@ -1,0 +1,6 @@
+BookLoan {
+    book_title: "Dune",
+    isbn: "978-0-441-17271-9",
+    lent: Date@"2026-12-01",
+    returned: Some(Date@"2026-12-10"),
+};
