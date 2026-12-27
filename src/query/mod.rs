@@ -96,6 +96,7 @@ pub fn stream_of(
                 lit: false,
                 ty: None,
                 file,
+                parts: None,
             }));
         }
         let read = sources.next()?;
@@ -214,6 +215,7 @@ pub fn run_typed(
                 lit: false,
                 ty,
                 file,
+                parts: None,
             }
         })
         .collect();

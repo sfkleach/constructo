@@ -344,7 +344,11 @@ is.
 ## Errors and exit codes
 
 A diagnostic is written as `ERROR: <message> (<file>, line L, col C)`. A mistake
-in the query is in `<query>`, at its position in the expression.
+in the query is in `<query>`, at its position in the expression. An error at a
+value is at the place where the value was written: in an input file for a part
+of the input, even inside an array, record or constructor that the query built,
+as the children that a `walk_match` closure gives often are, and in `<query>`
+for a value that the query made.
 
 - **Exit code 0:** the query ran to the end. No output is not an error.
 - **Exit code 1:** an error in the inputs: a syntax error, a types file among

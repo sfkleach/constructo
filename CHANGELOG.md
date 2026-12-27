@@ -2,6 +2,22 @@
 
 Following the style in https://keepachangelog.com/en/1.0.0/
 
+## Unreleased
+
+### Breaking changes
+
+- In the API of `constructo-runtime`, `query::eval::Item` has the new field `parts`, which records where the parts of
+  a value that the query built came from, with the new types `Origin` and `Parts`. Code that builds an `Item` gives
+  `parts: None` for a value read from one source.
+
+### Fixed
+
+- In `query`, an error at a part of the input that was inside a value the query built, such as a child that the
+  closure of `walk_match` gives, an element of an array literal, a field of a record literal, an element of
+  `collect()` or the part of a value that `update` did not change, named `<query>` with the position of the part in
+  its input file. It now names that file, so `#values.walk_match(|n| [n.yes, n.no])` reports a missing field at the
+  answer in the values file where it is.
+
 ## v0.3.0 - 2026-12-26
 
 ### Breaking changes

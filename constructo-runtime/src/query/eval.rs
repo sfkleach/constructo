@@ -34,7 +34,23 @@ pub struct Item {
     /// The index of the source that the value is in, which says how its names are shown. A value that the query makes
     /// is shown as if it were in the source of the query's names.
     pub file: usize,
+    /// Where the parts of the value came from, for those that did not come from `src` and `file`.
+    pub parts: Parts,
 }
+
+/// Where a part of a value came from. A value that the query builds, such as `[n.yes, n.no]`, can hold parts of its
+/// inputs, and an error at one of them names the file that the part is in, not the query.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Origin {
+    pub src: Rc<str>,
+    pub file: usize,
+    /// Where its own parts came from, for those that did not come from its `src` and `file`.
+    pub parts: Parts,
+}
+
+/// Where each of the parts of a value came from, in the order of its elements, members or arguments: `None` for a
+/// part that came from where the value did. `None` as a whole if every part did, which is the usual case.
+pub type Parts = Option<Rc<Vec<Option<Origin>>>>;
 
 /// What a typed query knows of the types, while it runs.
 pub struct Typing {
@@ -151,23 +167,101 @@ fn made(kind: ValueKind, pos: Pos, src: &Rc<str>, lit: bool) -> Item {
         src: src.clone(),
         lit,
         ty: None,
-        file: typing().map_or(0, |t| t.names_source),
+        file: names_file(),
+        parts: None,
     }
 }
 
-/// A part of an item, which comes from the same source.
-fn part(of: &Item, value: &Value) -> Item {
-    typed_part(of, value, None)
+/// The source whose names a value that the query makes is shown with.
+fn names_file() -> usize {
+    typing().map_or(0, |t| t.names_source)
 }
 
-/// A part of an item, with its type if that is known.
-fn typed_part(of: &Item, value: &Value, ty: Option<Ty>) -> Item {
+/// Where an item came from, as a part of a value whose own source is `src` and `file`: `None` if it came from there
+/// too and has no parts from anywhere else.
+fn origin_in(item: &Item, src: &Rc<str>, file: usize) -> Option<Origin> {
+    relative(origin(item), src, file)
+}
+
+/// Where an item came from.
+fn origin(item: &Item) -> Origin {
+    Origin {
+        src: item.src.clone(),
+        file: item.file,
+        parts: item.parts.clone(),
+    }
+}
+
+/// An origin as the origin of a part of a value whose own source is `src` and `file`: `None` if it is that source with
+/// no parts from anywhere else.
+fn relative(origin: Origin, src: &Rc<str>, file: usize) -> Option<Origin> {
+    if origin.parts.is_none() && origin.src == *src && origin.file == file {
+        None
+    } else {
+        Some(origin)
+    }
+}
+
+/// The parts of a value with these origins, which is `None` if they all came from where the value did.
+fn parts_of(origins: Vec<Option<Origin>>) -> Parts {
+    if origins.iter().all(Option::is_none) {
+        None
+    } else {
+        Some(Rc::new(origins))
+    }
+}
+
+/// The parts of a value whose source is `src` and `file`, built from these items in order.
+fn parts_from<'a>(items: impl IntoIterator<Item = &'a Item>, src: &Rc<str>, file: usize) -> Parts {
+    parts_of(items.into_iter().map(|i| origin_in(i, src, file)).collect())
+}
+
+/// Where the part at `index` of an item came from, which is where the item came from unless its `parts` say otherwise.
+fn origin_of_part(of: &Item, index: usize) -> Origin {
+    match of
+        .parts
+        .as_ref()
+        .and_then(|parts| parts.get(index))
+        .and_then(Clone::clone)
+    {
+        Some(origin) => origin,
+        None => Origin {
+            src: of.src.clone(),
+            file: of.file,
+            parts: None,
+        },
+    }
+}
+
+/// The part of an item at `index` among its elements, members or arguments, which is `value`.
+fn part(of: &Item, index: usize, value: &Value) -> Item {
+    typed_part(of, index, value, None)
+}
+
+/// The part of an item at `index` among its elements, members or arguments, which is `value`, with its type if that
+/// is known.
+fn typed_part(of: &Item, index: usize, value: &Value, ty: Option<Ty>) -> Item {
+    let Origin { src, file, parts } = origin_of_part(of, index);
+    Item {
+        value: value.clone(),
+        src,
+        lit: of.lit,
+        ty,
+        file,
+        parts,
+    }
+}
+
+/// A value that belongs with an item but is not one of its parts, such as the default of an argument that was left
+/// out, which is reported where the item is.
+fn beside(of: &Item, value: &Value, ty: Option<Ty>) -> Item {
     Item {
         value: value.clone(),
         src: of.src.clone(),
         lit: of.lit,
         ty,
         file: of.file,
+        parts: None,
     }
 }
 
@@ -190,6 +284,8 @@ fn some(item: Item) -> Item {
     let pos = item.value.pos;
     let src = item.src.clone();
     let file = item.file;
+    // The Option is put where what it holds came from, so only the parts of what it holds need recording.
+    let parts = parts_from([&item], &src, file);
     // The Option keeps the type of what it holds, so that it is known again when it is taken out.
     let ty = item
         .ty
@@ -203,6 +299,7 @@ fn some(item: Item) -> Item {
     let mut result = made(tagged("Some", Some(TaggedBody::Tuple(vec![arg]))), pos, &src, false);
     result.file = file;
     result.ty = ty;
+    result.parts = parts;
     result
 }
 
@@ -367,35 +464,49 @@ pub fn eval(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Val> {
             one(made(kind, pos, &query_src(), true))
         }
         ExprKind::Ctor { name, body } => {
-            let body = match body {
-                None => None,
+            let (body, parts) = match body {
+                None => (None, None),
                 Some(CtorBody::Record { fields, base }) => {
-                    let members = record(fields, base.as_deref(), Some(name), env, values)?;
-                    Some(TaggedBody::Record(members))
+                    let (members, parts) = record(fields, base.as_deref(), Some(name), env, values)?;
+                    (Some(TaggedBody::Record(members)), parts)
                 }
                 Some(CtorBody::Tuple(args)) => {
                     let mut out = Vec::new();
+                    let mut items = Vec::new();
                     for a in args {
+                        let arg = item(&a.value, env, values)?;
                         out.push(Argument {
                             name: a.name.clone(),
                             pos: a.pos,
-                            value: item(&a.value, env, values)?.value,
+                            value: arg.value.clone(),
                         });
+                        items.push(arg);
                     }
-                    Some(TaggedBody::Tuple(out))
+                    (
+                        Some(TaggedBody::Tuple(out)),
+                        parts_from(&items, &query_src(), names_file()),
+                    )
                 }
-                Some(CtorBody::Array(items)) => Some(TaggedBody::Array(array(items, env, values)?.0)),
+                Some(CtorBody::Array(items)) => {
+                    let (items, _, parts) = array(items, env, values)?;
+                    (Some(TaggedBody::Array(items)), parts)
+                }
             };
-            one(made(tagged(name, body), pos, &query_src(), false))
+            let mut ctor = made(tagged(name, body), pos, &query_src(), false);
+            ctor.parts = parts;
+            one(ctor)
         }
         ExprKind::Record { fields, base } => {
-            let members = record(fields, base.as_deref(), None, env, values)?;
-            one(made(ValueKind::Record(members), pos, &query_src(), false))
+            let (members, parts) = record(fields, base.as_deref(), None, env, values)?;
+            let mut record = made(ValueKind::Record(members), pos, &query_src(), false);
+            record.parts = parts;
+            one(record)
         }
         ExprKind::Array(items) => {
-            let (items, element) = array(items, env, values)?;
+            let (items, element, parts) = array(items, env, values)?;
             let mut array = made(ValueKind::Array(items), pos, &query_src(), false);
             array.ty = element.map(|t| Ty::Array(Rc::new(t)));
+            array.parts = parts;
             one(array)
         }
         ExprKind::Field(of, name) => {
@@ -540,8 +651,9 @@ fn item(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Item> {
     }
 }
 
-/// The elements of an array, with the type of its elements when the types of the elements tell it.
-fn array(items: &[Expr], env: &Env, values: &mut Option<Stream>) -> R<(Vec<Value>, Option<Ty>)> {
+/// The elements of an array that the query builds, with the type of its elements when the types of the elements tell
+/// it, and where they came from.
+fn array(items: &[Expr], env: &Env, values: &mut Option<Stream>) -> R<(Vec<Value>, Option<Ty>, Parts)> {
     let mut out: Vec<Item> = Vec::new();
     for e in items {
         out.push(item(e, env, values)?);
@@ -555,7 +667,8 @@ fn array(items: &[Expr], env: &Env, values: &mut Option<Stream>) -> R<(Vec<Value
         });
     }
     let element = element_of(&adapted);
-    Ok((adapted.into_iter().map(|i| i.value).collect(), element))
+    let parts = parts_from(&adapted, &query_src(), names_file());
+    Ok((adapted.into_iter().map(|i| i.value).collect(), element, parts))
 }
 
 /// The type of the elements of an array of the items: the join of their types, as for `[1, 2.5]` in the types, so that
@@ -648,27 +761,36 @@ fn adapt(item: Item, common: Fixed) -> R<Item> {
     }
 }
 
-/// The members of a record: the base's, if there is one, with the fields that are given replacing them or added.
+/// The members of a record that the query builds: the base's, if there is one, with the fields that are given
+/// replacing them or added, and where they came from.
 fn record(
     fields: &[FieldInit],
     base: Option<&Expr>,
     ctor: Option<&String>,
     env: &Env,
     values: &mut Option<Stream>,
-) -> R<Vec<Member>> {
-    let mut members: Vec<Member> = match base {
-        None => Vec::new(),
+) -> R<(Vec<Member>, Parts)> {
+    let (src, file) = (query_src(), names_file());
+    let (mut members, mut origins): (Vec<Member>, Vec<Option<Origin>>) = match base {
+        None => (Vec::new(), Vec::new()),
         Some(base_expr) => {
             let base = item(base_expr, env, values)?;
+            // A member of the base comes from wherever it came from in the base.
+            let from_base = |ms: &Vec<Member>| {
+                let origins = (0..ms.len())
+                    .map(|at| relative(origin_of_part(&base, at), &src, file))
+                    .collect();
+                (ms.clone(), origins)
+            };
             match (&base.value.kind, ctor) {
-                (ValueKind::Record(ms), None) => ms.clone(),
+                (ValueKind::Record(ms), None) => from_base(ms),
                 (
                     ValueKind::Tagged {
                         name,
                         body: Some(TaggedBody::Record(ms)),
                     },
                     Some(ctor),
-                ) if name == ctor => ms.clone(),
+                ) if name == ctor => from_base(ms),
                 (_, Some(ctor)) => {
                     return at_item(
                         &base,
@@ -693,17 +815,24 @@ fn record(
         }
     };
     for f in fields {
-        let value = item(&f.value, env, values)?.value;
-        match members.iter_mut().find(|m| m.name == f.name) {
-            Some(m) => m.value = value,
-            None => members.push(Member {
-                name: f.name.clone(),
-                pos: f.pos,
-                value,
-            }),
+        let given = item(&f.value, env, values)?;
+        let origin = origin_in(&given, &src, file);
+        match members.iter().position(|m| m.name == f.name) {
+            Some(at) => {
+                members[at].value = given.value;
+                origins[at] = origin;
+            }
+            None => {
+                members.push(Member {
+                    name: f.name.clone(),
+                    pos: f.pos,
+                    value: given.value,
+                });
+                origins.push(origin);
+            }
         }
     }
-    Ok(members)
+    Ok((members, parts_of(origins)))
 }
 
 /// Whether a value is a reference to a const other than those of the prelude, which cannot be seen into without the
@@ -738,6 +867,8 @@ fn deref(item: &Item) -> R<Item> {
             // a Nat; the inner's applies only where the outer has none.
             ty: at.ty.clone().or_else(|| ty.clone()),
             file: at.file,
+            // The value of a const is written in the types, so none of its parts came from anywhere else.
+            parts: None,
         };
     }
     at_item(item, "The chain of consts is too long to follow")
@@ -767,21 +898,21 @@ fn argument(of: &Item, ctor: &str, args: &[Argument], param: Param) -> R<Item> {
             let (targets, _) = bind_arguments(of.value.pos, ctor, &params, args).or_else(|e| at_item(of, e.message))?;
             let ty = Some(tys[index].clone()).filter(known);
             return match targets.iter().position(|t| *t == index) {
-                Some(at) => Ok(typed_part(of, &args[at].value, ty)),
+                Some(at) => Ok(typed_part(of, at, &args[at].value, ty)),
                 None => {
                     let default = typing
                         .types
                         .default_value(&tys[index], of.value.pos)
                         .or_else(|m| at_item(of, m))?;
-                    Ok(typed_part(of, &default, ty))
+                    Ok(beside(of, &default, ty))
                 }
             };
         }
     }
-    let positional: Vec<&Argument> = args.iter().filter(|a| a.name.is_none()).collect();
+    let positional: Vec<(usize, &Argument)> = args.iter().enumerate().filter(|(_, a)| a.name.is_none()).collect();
     match param {
         Param::At(n) => match positional.get(n) {
-            Some(a) => Ok(part(of, &a.value)),
+            Some((at, a)) => Ok(part(of, *at, &a.value)),
             None if args.iter().any(|a| a.name.is_some()) => at_item(
                 of,
                 format!(
@@ -794,8 +925,8 @@ fn argument(of: &Item, ctor: &str, args: &[Argument], param: Param) -> R<Item> {
             ),
             None => at_item(of, format!("This {} has no argument {}", shown(ctor), n)),
         },
-        Param::Named(name) => match args.iter().find(|a| a.name.as_deref() == Some(name)) {
-            Some(a) => Ok(part(of, &a.value)),
+        Param::Named(name) => match args.iter().position(|a| a.name.as_deref() == Some(name)) {
+            Some(at) => Ok(part(of, at, &args[at].value)),
             None => at_item(
                 of,
                 format!(
@@ -851,8 +982,8 @@ fn field(of: &Item, name: &str) -> R<Item> {
             )
         }
     };
-    match members.iter().find(|m| m.name == name) {
-        Some(m) => Ok(typed_part(of, &m.value, field_type(of, name))),
+    match members.iter().position(|m| m.name == name) {
+        Some(at) => Ok(typed_part(of, at, &members[at].value, field_type(of, name))),
         None => at_item(of, format!("This record has no field {}", name)),
     }
 }
@@ -920,7 +1051,7 @@ fn element(of: &Item, index: &Item) -> R<Item> {
     };
     let i = index_of(index)?;
     match items.get(i) {
-        Some(v) => Ok(typed_part(of, v, element_type(of))),
+        Some(v) => Ok(typed_part(of, i, v, element_type(of))),
         None => at_item(
             of,
             format!("The index {} is out of range for an array of {}", i, items.len()),
@@ -968,7 +1099,7 @@ fn option(item: &Item) -> R<Option<Item>> {
                     Some(Ty::Enum(_, args)) if args.len() == 1 => Some(args[0].clone()).filter(known),
                     _ => None,
                 };
-                return Ok(Some(typed_part(item, &args[0].value, inner)));
+                return Ok(Some(typed_part(item, 0, &args[0].value, inner)));
             }
             _ => {}
         }
@@ -988,7 +1119,12 @@ fn into_stream(val: Val) -> R<Stream> {
         Val::Many(stream) => Ok(stream),
         Val::One(of) => match elements(&of) {
             Some(items) => {
-                let items: Vec<Item> = items.iter().map(|v| typed_part(&of, v, element_type(&of))).collect();
+                let ty = element_type(&of);
+                let items: Vec<Item> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(at, v)| typed_part(&of, at, v, ty.clone()))
+                    .collect();
                 Ok(Box::new(items.into_iter().map(Ok)))
             }
             None => at_item(
@@ -1144,15 +1280,19 @@ fn stream_method(
             let src = items.first().map(|i| i.src.clone()).unwrap_or_else(query_src);
             // The array keeps the type of its elements, so that it is known again when they are taken out.
             let element = element_of(&items);
-            let mut values = Vec::new();
+            let mut adapted = Vec::new();
             for item in items {
-                values.push(match common {
-                    Some(common) => adapt(item, common)?.value,
-                    None => item.value,
+                adapted.push(match common {
+                    Some(common) => adapt(item, common)?,
+                    None => item,
                 });
             }
+            // The elements can come from several inputs, and each keeps its own.
+            let parts = parts_from(&adapted, &src, names_file());
+            let values = adapted.into_iter().map(|i| i.value).collect();
             let mut array = made(ValueKind::Array(values), pos, &src, false);
             array.ty = element.map(|t| Ty::Array(Rc::new(t)));
+            array.parts = parts;
             Ok(Val::One(array))
         }
         "any" | "all" | "find" => {
@@ -1530,23 +1670,25 @@ fn value_method(of: Item, name: &str, args: &[Expr], pos: Pos, env: &Env, values
             }
             "first" => one(items
                 .first()
-                .map(|v| some(typed_part(&of, v, element_type(&of))))
+                .map(|v| some(typed_part(&of, 0, v, element_type(&of))))
                 .unwrap_or_else(|| none(pos))),
             "last" => one(items
                 .last()
-                .map(|v| some(typed_part(&of, v, element_type(&of))))
+                .map(|v| some(typed_part(&of, items.len() - 1, v, element_type(&of))))
                 .unwrap_or_else(|| none(pos))),
             "get" => {
                 let i = nat_arg(args, name, pos, env, values)?;
                 one(items
                     .get(i)
-                    .map(|v| some(typed_part(&of, v, element_type(&of))))
+                    .map(|v| some(typed_part(&of, i, v, element_type(&of))))
                     .unwrap_or_else(|| none(pos)))
             }
             "iter" => {
+                let ty = element_type(&of);
                 let items: Vec<R<Item>> = items
                     .iter()
-                    .map(|v| Ok(typed_part(&of, v, element_type(&of))))
+                    .enumerate()
+                    .map(|(at, v)| Ok(typed_part(&of, at, v, ty.clone())))
                     .collect();
                 Ok(Val::Many(Box::new(items.into_iter())))
             }
@@ -1697,18 +1839,31 @@ fn update(closure: &Closure, env: &Env, of: Item) -> R<Item> {
         }
     };
     let mut result = of.clone();
-    set_path(&mut result.value, of.ty.clone(), &steps, &new, &of, closure.body.pos)?;
+    let changed = set_path(
+        &mut result.value,
+        of.ty.clone(),
+        origin(&of),
+        &steps,
+        &new,
+        closure.body.pos,
+    )?;
+    result.src = changed.src;
+    result.file = changed.file;
+    result.parts = changed.parts;
     result.lit = false;
     Ok(result)
 }
 
-fn set_path(at: &mut Value, ty: Option<Ty>, steps: &[Step], new: &Item, whole: &Item, pos: Pos) -> R<()> {
+/// Puts the new value at the end of the path from `at`, which came from `origin`, and gives where `at` then comes from:
+/// the new value may come from somewhere else than the part that it replaces.
+fn set_path(at: &mut Value, ty: Option<Ty>, origin: Origin, steps: &[Step], new: &Item, pos: Pos) -> R<Origin> {
     let here = Item {
         value: at.clone(),
-        src: whole.src.clone(),
+        src: origin.src,
         lit: false,
         ty: ty.clone(),
-        file: whole.file,
+        file: origin.file,
+        parts: origin.parts,
     };
     let Some((step, rest)) = steps.split_first() else {
         if let Some(ty) = ty.filter(known) {
@@ -1727,12 +1882,13 @@ fn set_path(at: &mut Value, ty: Option<Ty>, steps: &[Step], new: &Item, whole: &
             }
         }
         *at = new.value.clone();
-        return Ok(());
+        return Ok(self::origin(new));
     };
     // A const is changed by changing a copy of its value, so the reference is replaced by the value.
     let here = deref(&here)?;
     *at = here.value.clone();
     let child_ty: Option<Ty>;
+    let index: usize;
     let slot: &mut Value = match (step, &mut at.kind) {
         (Step::Field(name), ValueKind::Record(ms))
         | (
@@ -1743,8 +1899,11 @@ fn set_path(at: &mut Value, ty: Option<Ty>, steps: &[Step], new: &Item, whole: &
             },
         ) => {
             child_ty = field_type(&here, name);
-            match ms.iter_mut().find(|m| &m.name == name) {
-                Some(m) => &mut m.value,
+            match ms.iter().position(|m| &m.name == name) {
+                Some(at) => {
+                    index = at;
+                    &mut ms[at].value
+                }
                 None => return at_item(&here, format!("This record has no field {}", name)),
             }
         }
@@ -1764,9 +1923,11 @@ fn set_path(at: &mut Value, ty: Option<Ty>, steps: &[Step], new: &Item, whole: &
             // types, and gives the type of the parameter.
             let found = argument(&here, ctor, args, param)?;
             child_ty = found.ty.clone();
-            let index = tuple_slot(&here, ctor, args, param);
-            match index {
-                Some(index) => &mut args[index].value,
+            match tuple_slot(&here, ctor, args, param) {
+                Some(at) => {
+                    index = at;
+                    &mut args[at].value
+                }
                 None => {
                     // A named parameter that was left out is given, by name, with the value of its default.
                     let Some(name) = param_name(&here, ctor, param) else {
@@ -1777,7 +1938,8 @@ fn set_path(at: &mut Value, ty: Option<Ty>, steps: &[Step], new: &Item, whole: &
                         pos: here.value.pos,
                         value: found.value,
                     });
-                    &mut args.last_mut().expect("an argument was just added").value
+                    index = args.len() - 1;
+                    &mut args[index].value
                 }
             }
         }
@@ -1791,6 +1953,7 @@ fn set_path(at: &mut Value, ty: Option<Ty>, steps: &[Step], new: &Item, whole: &
         ) => {
             child_ty = element_type(&here);
             let len = items.len();
+            index = *i;
             match items.get_mut(*i) {
                 Some(v) => v,
                 None => {
@@ -1823,7 +1986,18 @@ fn set_path(at: &mut Value, ty: Option<Ty>, steps: &[Step], new: &Item, whole: &
             )
         }
     };
-    set_path(slot, child_ty, rest, new, whole, pos)
+    let changed = set_path(slot, child_ty, origin_of_part(&here, index), rest, new, pos)?;
+    // The part that changed is recorded with its new origin, among the origins of the other parts.
+    let mut origins: Vec<Option<Origin>> = here.parts.as_deref().cloned().unwrap_or_default();
+    if origins.len() <= index {
+        origins.resize(index + 1, None);
+    }
+    origins[index] = relative(changed, &here.src, here.file);
+    Ok(Origin {
+        src: here.src,
+        file: here.file,
+        parts: parts_of(origins),
+    })
 }
 
 /// The index of the argument that is for a parameter, if one was given.
@@ -2049,8 +2223,8 @@ fn in_array(x: &Item, set: &Item) -> R<bool> {
             ),
         );
     };
-    for v in items {
-        if equal(x, &typed_part(set, v, element_type(set)))? {
+    for (at, v) in items.iter().enumerate() {
+        if equal(x, &typed_part(set, at, v, element_type(set)))? {
             return Ok(true);
         }
     }
@@ -2250,8 +2424,8 @@ fn tuples(a: &Item, n: &str, p: &[Argument], b: &Item, m: &str, q: &[Argument]) 
     if p.len() != q.len() {
         return Ok(false);
     }
-    for (u, v) in p.iter().zip(q) {
-        if u.name != v.name || !equal(&typed_part(a, &u.value, None), &typed_part(b, &v.value, None))? {
+    for (at, (u, v)) in p.iter().zip(q).enumerate() {
+        if u.name != v.name || !equal(&typed_part(a, at, &u.value, None), &typed_part(b, at, &v.value, None))? {
             return Ok(false);
         }
     }
@@ -2263,8 +2437,8 @@ fn sequence(a: &Item, p: &[Value], b: &Item, q: &[Value]) -> R<bool> {
         return Ok(false);
     }
     let (ta, tb) = (element_type(a), element_type(b));
-    for (u, v) in p.iter().zip(q) {
-        if !equal(&typed_part(a, u, ta.clone()), &typed_part(b, v, tb.clone()))? {
+    for (at, (u, v)) in p.iter().zip(q).enumerate() {
+        if !equal(&typed_part(a, at, u, ta.clone()), &typed_part(b, at, v, tb.clone()))? {
             return Ok(false);
         }
     }
@@ -2275,11 +2449,11 @@ fn members(a: &Item, p: &[Member], b: &Item, q: &[Member]) -> R<bool> {
     if p.len() != q.len() {
         return Ok(false);
     }
-    for m in p {
-        match q.iter().find(|n| n.name == m.name) {
-            Some(n) => {
-                let x = typed_part(a, &m.value, field_type(a, &m.name));
-                let y = typed_part(b, &n.value, field_type(b, &n.name));
+    for (i, m) in p.iter().enumerate() {
+        match q.iter().position(|n| n.name == m.name) {
+            Some(j) => {
+                let x = typed_part(a, i, &m.value, field_type(a, &m.name));
+                let y = typed_part(b, j, &q[j].value, field_type(b, &m.name));
                 if !equal(&x, &y)? {
                     return Ok(false);
                 }
@@ -2395,10 +2569,14 @@ fn bind_members(fields: &[FieldPat], rest: bool, ms: &[Member], of: &Item, env: 
     }
     let mut env = env.clone();
     for f in fields {
-        let Some(m) = ms.iter().find(|m| m.name == f.name) else {
+        let Some(at) = ms.iter().position(|m| m.name == f.name) else {
             return at_item(of, format!("This has no field {}", f.name));
         };
-        match bind(&f.pattern, &typed_part(of, &m.value, field_type(of, &f.name)), &env)? {
+        match bind(
+            &f.pattern,
+            &typed_part(of, at, &ms[at].value, field_type(of, &f.name)),
+            &env,
+        )? {
             Some(e) => env = e,
             None => return Ok(None),
         }
@@ -2419,8 +2597,8 @@ fn bind_items(
     }
     let ty = element_type(of);
     let mut env = env.clone();
-    for (p, v) in items.iter().zip(vs) {
-        match bind(p, &typed_part(of, v, ty.clone()), &env)? {
+    for (at, (p, v)) in items.iter().zip(vs).enumerate() {
+        match bind(p, &typed_part(of, at, v, ty.clone()), &env)? {
             Some(e) => env = e,
             None => return Ok(None),
         }
@@ -2432,7 +2610,14 @@ fn bind_items(
             kind: ValueKind::Array(vs[items.len()..].to_vec()),
         };
         let rest_ty = ty.map(|t| Ty::Array(Rc::new(t)));
-        env = env.with(name, typed_part(of, &others, rest_ty));
+        let mut others = beside(of, &others, rest_ty);
+        // The rest keeps the origins of the elements that it takes, which are relative to the same source.
+        others.parts = parts_of(
+            (items.len()..vs.len())
+                .map(|at| of.parts.as_ref().and_then(|parts| parts.get(at)).and_then(Clone::clone))
+                .collect(),
+        );
+        env = env.with(name, others);
     }
     Ok(Some(env))
 }

@@ -8,15 +8,21 @@ use crate::values_text::render;
 /// Runs a query over the values in `input`, and gives the output with each value compacted and on a line, or the
 /// first error with what was written before it.
 fn query(input: &str, text: &str) -> Result<String, String> {
+    query_files(&[("in.values", input)], text)
+}
+
+/// As `query`, over the values of several files, each with its name.
+fn query_files(inputs: &[(&str, &str)], text: &str) -> Result<String, String> {
     let expr = prepare(text, false).map_err(|d| format!("before any value: {}", d))?;
-    let input = input.to_string();
-    let source: Box<dyn FnOnce() -> Result<Source, String>> = Box::new(move || {
-        Ok(Source {
-            name: "in.values".to_string(),
-            text: input,
+    let sources: Vec<Box<dyn FnOnce() -> Result<Source, String>>> = inputs
+        .iter()
+        .map(|(name, input)| {
+            let (name, text) = (name.to_string(), input.to_string());
+            let source: Box<dyn FnOnce() -> Result<Source, String>> = Box::new(move || Ok(Source { name, text }));
+            source
         })
-    });
-    let stream = stream_of(std::iter::once(source), Experimental::default());
+        .collect();
+    let stream = stream_of(sources.into_iter(), Experimental::default());
     let mut written = String::new();
     let result = run(&expr, stream, &mut |v| {
         written.push_str(&render(v, true));
@@ -1877,6 +1883,71 @@ fn the_children_of_a_node_are_made_together_before_the_first_is_yielded() {
     assert!(e.contains("This record has no field x"), "{}", e);
     let flat = "#values.flat_map(|n| [{ x: 1 }, {}].iter().map(|c| c.x)).take(1).count()";
     assert_eq!(ok("0;", flat), "1;");
+}
+
+/// An error at a part of a value that the query built from its inputs, such as a child that a walk's closure gives,
+/// names the file that the part came from, and not the query.
+#[test]
+fn an_error_at_a_part_of_a_built_value_names_the_file_of_the_part() {
+    let input = "{ next: { next: {} } };";
+    for query in [
+        "#values.walk_match(|n| [n.next]).count()",
+        "#values.map(|v| [v.next.next][0].next)",
+        "#values.map(|v| { a: v.next.next }.a.next)",
+        "#values.map(|v| P(v.next.next).0.next)",
+        "#values.map(|v| [v.next.next]).flat_map(|a| a).map(|n| n.next)",
+        "#values.map(|v| match [v, v.next.next] { [_, rest @ ..] => rest[0].next, _ => 0 })",
+    ] {
+        let e = err(input, query);
+        assert!(
+            e.starts_with("ERROR: This record has no field next (in.values, line 1, col 17)"),
+            "{}: {}",
+            query,
+            e
+        );
+    }
+    // A part that the query itself made is still reported in the query.
+    let e = err(input, "#values.map(|v| [{}][0].next)");
+    assert!(
+        e.starts_with("ERROR: This record has no field next (<query>, line 1, col 18)"),
+        "{}",
+        e
+    );
+}
+
+#[test]
+fn values_collected_from_two_files_keep_their_files() {
+    let files = [("a.values", "{ x: 1 };"), ("b.values", "\n\n{ y: 2 };")];
+    let e = query_files(&files, "#values.collect().iter().map(|v| v.x)").unwrap_err();
+    assert!(
+        e.starts_with("ERROR: This record has no field x (b.values, line 3, col 1)"),
+        "{}",
+        e
+    );
+    let e = query_files(&files, "#values.collect().last().unwrap_or({}).x").unwrap_err();
+    assert!(
+        e.starts_with("ERROR: This record has no field x (b.values, line 3, col 1)"),
+        "{}",
+        e
+    );
+}
+
+#[test]
+fn update_gives_the_new_part_its_own_file_and_keeps_the_others() {
+    let files = [("a.values", "{ x: 1 };"), ("b.values", "\n\n{ y: 2 };")];
+    let changed = "{ p: #values.collect() }.update(|r| r.p[0] = { z: 3 })";
+    let e = query_files(&files, &format!("{}.p[1].x", changed)).unwrap_err();
+    assert!(
+        e.starts_with("ERROR: This record has no field x (b.values, line 3, col 1)"),
+        "{}",
+        e
+    );
+    let e = query_files(&files, &format!("{}.p[0].x", changed)).unwrap_err();
+    assert!(
+        e.starts_with("ERROR: This record has no field x (<query>, line 1, col 46)"),
+        "{}",
+        e
+    );
 }
 
 #[test]

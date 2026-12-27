@@ -102,6 +102,7 @@ impl Validator {
             lit: false,
             ty: ty.or_else(|| self.typing.types.type_of(value)),
             file: 0,
+            parts: None,
         };
         let typing = Some(self.typing.clone());
         self.steps.clear();
@@ -214,6 +215,7 @@ impl Validator {
                 .constant(&constant.name)
                 .and_then(|(_, ty)| ty.clone()),
             file: 0,
+            parts: None,
         };
         let typing = Some(self.typing.clone());
         with_typing(typing, || self.walk(&item))
@@ -245,14 +247,14 @@ impl Validator {
     fn elements(&mut self, item: &Item, items: &[Value]) -> Checked {
         let ty = element_type(item);
         items.iter().enumerate().try_for_each(|(at, v)| {
-            let outcome = self.walk(&typed_part(item, v, ty.clone()));
+            let outcome = self.walk(&typed_part(item, at, v, ty.clone()));
             outcome.map_err(self.out_of(Step::Index(at)))
         })
     }
 
     fn members(&mut self, item: &Item, members: &[Member]) -> Checked {
-        members.iter().try_for_each(|m| {
-            let outcome = self.walk(&typed_part(item, &m.value, field_type(item, &m.name)));
+        members.iter().enumerate().try_for_each(|(at, m)| {
+            let outcome = self.walk(&typed_part(item, at, &m.value, field_type(item, &m.name)));
             outcome.map_err(self.out_of(Step::Field(m.name.clone())))
         })
     }
