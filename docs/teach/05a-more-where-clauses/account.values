@@ -1,0 +1,5 @@
+Account {
+    username: "alice_1",
+    password: "Sup3rSecretPass",
+    branch: Some("feature/login"),
+};

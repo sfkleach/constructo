@@ -1,0 +1,12 @@
+enum Account = Account { username: String, password: String, branch: Option<String> }
+    where username =~ full ⫽[a-z][a-z0-9_]*⫽
+    and username.char_count() in 3..=20
+    and not(username in ["admin", "root", "system"])
+    and password.char_count() >= 12
+    and password =~ substring ⫽[A-Z]⫽
+    and password =~ substring ⫽[a-z]⫽
+    and password =~ substring ⫽[0-9]⫽
+    and match branch {
+        Some(b) => b =~ full ⫽main|(feature|fix)/.+⫽,
+        None => true,
+    };

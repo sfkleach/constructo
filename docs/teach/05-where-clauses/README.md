@@ -184,3 +184,7 @@ The other `constructo` commands that use the types, such as `query`, check the
 `where` clauses of the values that they read, too. The
 [type-checking spec](../../specs/type-checking.md#where-clauses) describes
 everything that a `where` clause can say.
+
+There is a side-quest for this lesson,
+[more where clauses](../05a-more-where-clauses/README.md), which matches the
+rules of a JSON Schema.
