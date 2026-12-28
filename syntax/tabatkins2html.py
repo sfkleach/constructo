@@ -6,9 +6,20 @@ import re
 import argparse
 from pathlib import Path
 
+# The width of a character of a rule name, which is set in a larger and heavier type than a comment.
+RULE_NAME_CHAR_WIDTH = 10
+
+
+def diagram(first, *rest):
+    """A diagram whose leading comment is the name of its rule, which is made to stand out."""
+    if isinstance(first, Comment):
+        first = Comment(first.text, cls="rule-name")
+        first.width = len(first.text) * RULE_NAME_CHAR_WIDTH + 10
+    return Diagram(first, *rest)
+
+
 ALLOWED_NAMES = {
-    "Comment": Comment,
-    "Diagram": Diagram, 
+    "Diagram": diagram,
     "Choice": Choice, 
     "Comment": Comment, 
     "NonTerminal": NonTerminal, 
@@ -65,6 +76,9 @@ svg.railroad-diagram text.comment {
 }
 svg.railroad-diagram g.non-terminal text {
     font-style: italic;
+}
+svg.railroad-diagram g.rule-name text {
+    font: bold 16px monospace;
 }
 svg.railroad-diagram rect {
     stroke-width: 3;

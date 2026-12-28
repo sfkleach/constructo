@@ -33,7 +33,7 @@ Diagram(
         NonTerminal('Conjunction'),
         ZeroOrMore(
             Sequence(
-                Terminal('||'),
+                Choice(0, Terminal('||'), Terminal('or')),
                 NonTerminal('Conjunction')
             )
         )
@@ -47,7 +47,7 @@ Diagram(
         NonTerminal('Comparison'),
         ZeroOrMore(
             Sequence(
-                Terminal('&&'),
+                Choice(0, Terminal('&&'), Terminal('and')),
                 NonTerminal('Comparison')
             )
         )
@@ -227,7 +227,13 @@ Diagram(
         NonTerminal('Closure'),
         NonTerminal('If'),
         NonTerminal('Match'),
-        NonTerminal('Matches')
+        NonTerminal('Matches'),
+        Sequence(
+            Terminal('not'),
+            Terminal('('),
+            NonTerminal('Expression'),
+            Terminal(')')
+        )
     )
 )
 
