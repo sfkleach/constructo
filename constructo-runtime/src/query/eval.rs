@@ -4,7 +4,7 @@
 //! arrives, by its kind, and a mismatch is an error at that value. See the settled questions of
 //! `docs/tasks/done/2026-11-15-query-subcommand/query-subcommand.md`.
 
-use super::check::{does_not_fit, Fixed, Part};
+use super::check::{does_not_fit, not_a_base, Fixed, Part};
 use super::number::{self, kind_of};
 use super::parser::QUERY_NAME;
 use super::syntax::*;
@@ -815,17 +815,7 @@ fn record(
                     },
                     Some(ctor),
                 ) if name == ctor => from_base(ms),
-                (_, Some(ctor)) => {
-                    return at_item(
-                        &base,
-                        format!(
-                            "The base of {} {{ .. }} must be a {} with a record, but this is {}",
-                            ctor,
-                            ctor,
-                            describe(&base.value)
-                        ),
-                    )
-                }
+                (_, Some(ctor)) => return at_item(&base, not_a_base(shown(ctor), &describe(&base.value))),
                 (_, None) => {
                     return at_item(
                         &base,
@@ -2090,7 +2080,8 @@ fn fits(ty: &Ty, value: &Value) -> bool {
         (Ty::Int, ValueKind::Int(_) | ValueKind::Nat(_)) => true,
         (Ty::Float, ValueKind::Float(_) | ValueKind::Int(_) | ValueKind::Nat(_)) => true,
         (Ty::Str, ValueKind::Str(_)) => true,
-        (Ty::Temporal(temporal), kind) => TemporalType::of(kind) == Some(*temporal),
+        // Only a match decides here, since a const of the type is a name, which is looked up below.
+        (Ty::Temporal(temporal), kind) if TemporalType::of(kind) == Some(*temporal) => true,
         (Ty::Regex, ValueKind::Regex(_)) => true,
         (Ty::Array(element), ValueKind::Array(items)) => items.iter().all(|item| fits(element, item)),
         (Ty::Record(fields), ValueKind::Record(members)) => {

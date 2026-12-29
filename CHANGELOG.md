@@ -13,6 +13,9 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   is not known until then. This holds in a `where` too, so a types file whose clause builds such a value is refused.
 - A number that `update` puts in a field, and that is written as arithmetic or with a `-`, is checked against the type
   of the field before the query runs, and not only when a value arrives.
+- `update` refused to put a const from the data in a field of the type `Date`, `TimeOfDay`, `DateTime` or
+  `OffsetDateTime`, though the const was of that type.
+- With `--type`, the `..base` of a constructor is refused before the query runs if it is of another type.
 
 ## v0.4.0 - 2026-12-27
 

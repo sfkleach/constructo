@@ -114,6 +114,11 @@ pub fn does_not_fit(ctor: &str, part: Part, given: &str, ty: &Ty) -> String {
     )
 }
 
+/// The message for the `..base` of a constructor that is not a value of the constructor.
+pub fn not_a_base(ctor: &str, given: &str) -> String {
+    format!("The base of {ctor} {{ .. }} must be a {ctor} with a record, but this is {given}")
+}
+
 pub fn widens(from: NumKind, to: NumKind) -> bool {
     matches!(
         (from, to),

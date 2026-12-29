@@ -1291,6 +1291,65 @@ fn typed_a_constructor_must_be_built_as_it_is_declared() {
 }
 
 #[test]
+fn typed_a_base_of_another_type_is_refused_before_the_query_runs() {
+    let input = "In { s: \"a\", n: 1, o: Some(2), f: 5 };";
+    for (built, given) in [
+        ("Box { ..v.n }", "a Nat"),
+        ("Box { w: 1.0, ..v }", "a value of In"),
+        ("In { n: 1, ..v.o }", "a value of Option"),
+        ("if false then In { ..v.s } else v endif", "a String"),
+    ] {
+        let e = typed(BUILT, input, &format!("#values.map(|v| {})", built), Some("In")).unwrap_err();
+        assert!(
+            e.starts_with("before any value") && e.contains("with a record, but this is ") && e.contains(given),
+            "{}: {}",
+            built,
+            e
+        );
+    }
+    // The type of the base does not tell which constructor of the enum it is.
+    let e = typed_err(BUILT, input, "#values.map(|v| Box { ..Dot })");
+    assert!(!e.starts_with("before any value"), "{}", e);
+    // A field that is given may change the type arguments of the base.
+    typed_ok(
+        BUILT,
+        input,
+        "#values.map(|v| Held { of: \"a\", ..Held { of: 1, n: 2 } })",
+    );
+}
+
+#[test]
+fn typed_a_const_from_the_data_fits_where_its_type_does() {
+    let types = "enum In = In { d: Date, t: TimeOfDay, r: Regex };\n\
+                 enum Out = Out(Date), Rec { d: Date }, Arr[Date], Time(TimeOfDay), Re(Regex), Num(Nat),\n\
+                 Deep { r: { d: Date }, a: [Date], o: Option<Date> };\n\
+                 const day: Date = Date@\"2026-12-29\";\n\
+                 const noon: TimeOfDay = TimeOfDay@\"12:00:00\";\n\
+                 const re: Regex = Regex@\"a+\";";
+    let input = "In { d: day, t: noon, r: re };";
+    for built in [
+        "Out(v.d)",
+        "Rec { d: v.d }",
+        "Arr[v.d]",
+        "Time(v.t)",
+        "Re(v.r)",
+        "Deep { r: { d: v.d }, a: [v.d], o: Some(v.d) }",
+        "v.update(|v| v.d = v.d)",
+    ] {
+        for ty in [None, Some("In")] {
+            typed(types, input, &format!("#values.map(|v| {})", built), ty)
+                .unwrap_or_else(|e| panic!("{}: {}", built, e));
+        }
+    }
+    for built in ["Out(v.t)", "Rec { d: v.t }", "Num(v.d)", "Time(v.d)"] {
+        for ty in [None, Some("In")] {
+            let e = typed(types, input, &format!("#values.map(|v| {})", built), ty).unwrap_err();
+            assert!(e.contains("does not fit its type"), "{}: {}", built, e);
+        }
+    }
+}
+
+#[test]
 fn typed_a_constructor_that_fits_its_declaration_is_built() {
     let input = "In { s: \"a\", n: 1, o: Some(2), f: 5 };";
     for built in [

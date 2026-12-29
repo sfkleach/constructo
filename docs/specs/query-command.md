@@ -292,12 +292,13 @@ or argument that it requires and no other, and each of its type. So for
 `enum Box = Box { w: Float, h: Float };`, `Box { w: 3.0 }` is refused with
 `Missing field h in Box`, and `Box { w: 3.0, h: "x" }` with `The field h of Box
 is given a String, which does not fit its type, Float`. A record with a `..base`
-takes the fields that it does not give from the base. This is checked before the
-query runs, except for the type of a part that is not known until a value
-arrives, which is checked when the constructor is built. The same holds in a
-`where`. That the parts of a generic constructor agree with each other is not
-checked, so `Pair(1, "a")` of `enum Pair<T> = Pair(T, T);` is written, although
-`check` would refuse it.
+takes the fields that it does not give from the base, which must be a value of
+the same constructor. This is checked before the query runs, except for what is
+not known until a value arrives, such as the type of a part without `--type`,
+which is checked when the constructor is built. The same holds in a `where`.
+That the parts of a generic constructor agree with each other is not checked, so
+`Pair(1, "a")` of `enum Pair<T> = Pair(T, T);` is written, although `check` would
+refuse it.
 
 With `--type`, more is checked before the query runs on any value: a field or
 parameter that no constructor of the type has, a pattern whose constructor is of
