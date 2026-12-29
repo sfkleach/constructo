@@ -7,7 +7,7 @@
 //! fields, parameters and elements of a known type, and from the constructor in a pattern. Where no type is known it
 //! says nothing, and the evaluator checks each value as it arrives.
 
-use super::check::{article, compatible_numbers, receiver_has, widens, Fixed};
+use super::check::{article, compatible_numbers, does_not_fit, receiver_has, widens, Fixed, Part};
 use super::eval::canonical;
 use super::number::kind_of;
 use super::parser::QUERY_NAME;
@@ -15,11 +15,9 @@ use super::syntax::*;
 use super::temporal;
 use super::types::{agree, compatible};
 use super::types::{known, Types};
-use crate::ast::ValueKind;
-use crate::ast::{EnumDecl, Variant, VariantBody};
+use crate::ast::{Argument, EnumDecl, Value, ValueKind, Variant, VariantBody};
 use crate::diagnostics::{Diagnostic, Pos};
-use crate::typecheck::TemporalType;
-use crate::typecheck::Ty;
+use crate::typecheck::{bind_arguments, TemporalType, Ty};
 use std::collections::HashMap;
 
 type R<T> = Result<T, Diagnostic>;
@@ -330,39 +328,7 @@ impl Checker<'_> {
                 _ => return val(None),
             })),
             ExprKind::Ctor { name, body } => {
-                match body {
-                    None => {}
-                    Some(CtorBody::Record { fields, base }) => {
-                        let declared = self.types.ctor_fields(name, None);
-                        for f in fields {
-                            if let Some(declared) = &declared {
-                                if !declared.iter().any(|(n, _)| *n == f.name) {
-                                    return fail(f.pos, format!("{} has no field {}", shown(name), f.name));
-                                }
-                            }
-                            self.value(&f.value)?;
-                        }
-                        if let Some(base) = base {
-                            self.value(base)?;
-                        }
-                    }
-                    Some(CtorBody::Tuple(args)) => {
-                        let params = self.types.tuple_params(name, None);
-                        for a in args {
-                            if let (Some(n), Some((ps, _))) = (&a.name, &params) {
-                                if !ps.iter().any(|p| p.name.as_deref() == Some(n.as_str())) {
-                                    return fail(a.pos, format!("{} has no parameter {}", shown(name), n));
-                                }
-                            }
-                            self.value(&a.value)?;
-                        }
-                    }
-                    Some(CtorBody::Array(items)) => {
-                        for item in items {
-                            self.value(item)?;
-                        }
-                    }
-                }
+                self.built(name, body.as_ref(), pos)?;
                 val(self.types.ctor_type(name, None))
             }
             ExprKind::Record { fields, base } => {
@@ -473,6 +439,105 @@ impl Checker<'_> {
                 val(Some(bool_type()))
             }
             ExprKind::Assign { .. } => val(None),
+        }
+    }
+
+    /// Checks a constructor that the query builds a value with: it has the form that it is declared with, every part that
+    /// the declaration requires and no other, and each part fits its type, as far as the types tell. The messages about
+    /// the form and the count are those of `check`.
+    #[inline(never)]
+    fn built(&mut self, name: &str, body: Option<&CtorBody>, pos: Pos) -> R<()> {
+        let types = self.types;
+        let declared = types.ctor(name).map(|(_, variant)| &variant.body);
+        let takes = |form: &str| fail(pos, format!("Constructor {} takes {}", shown(name), form));
+        match (declared, body) {
+            (Some(VariantBody::Unit), Some(_)) => return takes("no fields"),
+            (Some(VariantBody::Record(_)), body) if !matches!(body, Some(CtorBody::Record { .. })) => {
+                return takes("a record")
+            }
+            (Some(VariantBody::Tuple(_)), body) if !matches!(body, Some(CtorBody::Tuple(_))) => {
+                return takes("a tuple")
+            }
+            (Some(VariantBody::Array(_)), body) if !matches!(body, Some(CtorBody::Array(_))) => {
+                return takes("an array")
+            }
+            _ => {}
+        }
+        match body {
+            None => Ok(()),
+            Some(CtorBody::Record { fields, base }) => {
+                let declared = types.ctor_fields(name, None);
+                for f in fields {
+                    let ty = match &declared {
+                        Some(declared) => match declared.iter().find(|(n, _)| *n == f.name) {
+                            Some((_, ty)) => Some(ty),
+                            None => return fail(f.pos, format!("{} has no field {}", shown(name), f.name)),
+                        },
+                        None => None,
+                    };
+                    self.part_fits(name, Part::Field(&f.name), &f.value, ty)?;
+                }
+                if let Some(base) = base {
+                    // The fields that are not given are those of the base.
+                    return self.value(base).map(|_| ());
+                }
+                let missing = declared
+                    .iter()
+                    .flatten()
+                    .find(|(n, _)| fields.iter().all(|f| f.name != *n));
+                match missing {
+                    Some((field, _)) => fail(pos, format!("Missing field {} in {}", field, shown(name))),
+                    None => Ok(()),
+                }
+            }
+            Some(CtorBody::Tuple(args)) => {
+                let Some((params, tys)) = types.tuple_params(name, None) else {
+                    return args.iter().try_for_each(|a| self.value(&a.value).map(|_| ()));
+                };
+                for a in args {
+                    if let Some(n) = a.name.as_deref() {
+                        if !params.iter().any(|p| p.name.as_deref() == Some(n)) {
+                            return fail(a.pos, format!("{} has no parameter {}", shown(name), n));
+                        }
+                    }
+                }
+                // Only the names and the positions of the arguments matter to the binding, so the values are left out.
+                let shapes: Vec<Argument> = args
+                    .iter()
+                    .map(|a| Argument {
+                        name: a.name.clone(),
+                        pos: a.pos,
+                        value: Value {
+                            pos: a.pos,
+                            kind: ValueKind::Record(Vec::new()),
+                        },
+                    })
+                    .collect();
+                let (targets, _) =
+                    bind_arguments(pos, shown(name), &params, &shapes).or_else(|e| fail(e.pos, e.message))?;
+                for (a, index) in args.iter().zip(targets) {
+                    let part = Part::Argument(params[index].name.as_deref(), index);
+                    self.part_fits(name, part, &a.value, Some(&tys[index]))?;
+                }
+                Ok(())
+            }
+            Some(CtorBody::Array(items)) => {
+                let element = types.ctor_element(name, None);
+                items
+                    .iter()
+                    .try_for_each(|item| self.part_fits(name, Part::Element, item, element.as_ref()))
+            }
+        }
+    }
+
+    /// Checks a part of a constructor, and that it fits the type that the part is declared with, if that is known.
+    fn part_fits(&mut self, ctor: &str, part: Part, given: &Expr, declared: Option<&Ty>) -> R<()> {
+        let found = self.value(given)?;
+        match declared {
+            Some(at) if !self.fits(given, at) => {
+                fail(given.pos, does_not_fit(shown(ctor), part, &a_value(given, &found), at))
+            }
+            _ => Ok(()),
         }
     }
 
@@ -998,8 +1063,10 @@ impl Checker<'_> {
                     None => self.value(expr),
                 };
                 match found {
-                    Ok(Some(new)) => compatible(&new, at),
-                    _ => true,
+                    Ok(Some(new)) => compatible(&new, at) && literals_fit(&new, at),
+                    // Arithmetic on literals has no type of its own, but has a kind all the same.
+                    Ok(None) => literal_number(expr).is_none_or(|kind| literals_fit(&written_type(kind), at)),
+                    Err(_) => true,
                 }
             }
         }

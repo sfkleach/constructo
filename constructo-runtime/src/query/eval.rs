@@ -4,7 +4,7 @@
 //! arrives, by its kind, and a mismatch is an error at that value. See the settled questions of
 //! `docs/tasks/done/2026-11-15-query-subcommand/query-subcommand.md`.
 
-use super::check::Fixed;
+use super::check::{does_not_fit, Fixed, Part};
 use super::number::{self, kind_of};
 use super::parser::QUERY_NAME;
 use super::syntax::*;
@@ -473,8 +473,21 @@ pub fn eval(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Val> {
                 Some(CtorBody::Tuple(args)) => {
                     let mut out = Vec::new();
                     let mut items = Vec::new();
-                    for a in args {
+                    let params = typing().and_then(|t| t.types.tuple_params(name, None));
+                    for (at, a) in args.iter().enumerate() {
                         let arg = item(&a.value, env, values)?;
+                        if let Some((params, tys)) = &params {
+                            // The check of the query has bound every argument, so one with no parameter is passed over
+                            // only as a defence.
+                            let index = match &a.name {
+                                None => Some(at),
+                                Some(n) => params.iter().position(|p| p.name.as_ref() == Some(n)),
+                            };
+                            if let Some((index, param)) = index.and_then(|i| Some((i, params.get(i)?))) {
+                                let part = Part::Argument(param.name.as_deref(), index);
+                                part_fits(name, part, &arg, &tys[index], a.value.pos)?;
+                            }
+                        }
                         out.push(Argument {
                             name: a.name.clone(),
                             pos: a.pos,
@@ -488,7 +501,9 @@ pub fn eval(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Val> {
                     )
                 }
                 Some(CtorBody::Array(items)) => {
-                    let (items, _, parts) = array(items, env, values)?;
+                    let element = typing().and_then(|t| t.types.ctor_element(name, None));
+                    let within = element.as_ref().map(|element| (name.as_str(), element));
+                    let (items, _, parts) = array(items, within, env, values)?;
                     (Some(TaggedBody::Array(items)), parts)
                 }
             };
@@ -503,7 +518,7 @@ pub fn eval(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Val> {
             one(record)
         }
         ExprKind::Array(items) => {
-            let (items, element, parts) = array(items, env, values)?;
+            let (items, element, parts) = array(items, None, env, values)?;
             let mut array = made(ValueKind::Array(items), pos, &query_src(), false);
             array.ty = element.map(|t| Ty::Array(Rc::new(t)));
             array.parts = parts;
@@ -653,10 +668,19 @@ fn item(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Item> {
 
 /// The elements of an array that the query builds, with the type of its elements when the types of the elements tell
 /// it, and where they came from.
-fn array(items: &[Expr], env: &Env, values: &mut Option<Stream>) -> R<(Vec<Value>, Option<Ty>, Parts)> {
+fn array(
+    items: &[Expr],
+    within: Option<(&str, &Ty)>,
+    env: &Env,
+    values: &mut Option<Stream>,
+) -> R<(Vec<Value>, Option<Ty>, Parts)> {
     let mut out: Vec<Item> = Vec::new();
     for e in items {
-        out.push(item(e, env, values)?);
+        let element = item(e, env, values)?;
+        if let Some((ctor, ty)) = within {
+            part_fits(ctor, Part::Element, &element, ty, e.pos)?;
+        }
+        out.push(element);
     }
     let common = common_kind(&out)?;
     let mut adapted = Vec::new();
@@ -814,8 +838,14 @@ fn record(
             }
         }
     };
+    let declared = ctor.and_then(|ctor| typing()?.types.ctor_fields(ctor, None));
     for f in fields {
         let given = item(&f.value, env, values)?;
+        // The check of the query has refused a field that is not declared, so only the types are left to compare.
+        let ty = declared.iter().flatten().find(|(name, _)| *name == f.name);
+        if let (Some(ctor), Some((_, ty))) = (ctor, ty) {
+            part_fits(ctor, Part::Field(&f.name), &given, ty, f.value.pos)?;
+        }
         let origin = origin_in(&given, &src, file);
         match members.iter().position(|m| m.name == f.name) {
             Some(at) => {
@@ -1867,10 +1897,7 @@ fn set_path(at: &mut Value, ty: Option<Ty>, origin: Origin, steps: &[Step], new:
     };
     let Some((step, rest)) = steps.split_first() else {
         if let Some(ty) = ty.filter(known) {
-            // The new value's type decides as well as its value, since a Float such as `const h: Float = 5` has the
-            // text of a Nat, which would fit a Nat.
-            let declared = new.ty.as_ref().filter(|t| known(t));
-            if !fits(&ty, &new.value) || declared.is_some_and(|d| !super::types::compatible(d, &ty)) {
+            if !item_fits(new, &ty) {
                 return at_query(
                     pos,
                     format!(
@@ -2035,6 +2062,22 @@ fn param_name(of: &Item, ctor: &str, param: Param) -> Option<String> {
             .name
             .clone(),
     }
+}
+
+/// Whether an item fits where a type is expected. Its type decides as well as its value, since a Float such as
+/// `const h: Float = 5` has the text of a Nat, which would fit a Nat.
+fn item_fits(item: &Item, ty: &Ty) -> bool {
+    let declared = item.ty.as_ref().filter(|t| known(t));
+    fits(ty, &item.value) && declared.is_none_or(|d| super::types::compatible(d, ty))
+}
+
+/// Refuses a part of a constructor that the query builds, if it does not fit the type that it is declared with. The
+/// check of the query has done this wherever it knew the type of the part, and the rest are known only now.
+fn part_fits(ctor: &str, part: Part, given: &Item, ty: &Ty, pos: Pos) -> R<()> {
+    if item_fits(given, ty) {
+        return Ok(());
+    }
+    at_query(pos, does_not_fit(shown(ctor), part, &describe_item(given), ty))
 }
 
 /// Whether a value fits where a type is expected, as far as its kind can tell, with the widening of numbers.

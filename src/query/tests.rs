@@ -1192,8 +1192,13 @@ fn typed_update_checks_the_parts_of_the_new_value() {
     // At the value, without --type.
     let e = typed_err(types, input, r#"#values.map(|c| c.update(|c| c.xs = ["bad"]))"#);
     assert!(e.contains("does not fit") && e.contains("of type [Nat]"), "{}", e);
+    // A constructor shows what is wrong with it whatever the value, so it is refused before any arrives.
     let e = typed_err(types, input, r#"#values.map(|c| c.update(|c| c.p = P { a: "x" }))"#);
-    assert!(e.contains("does not fit") && e.contains("of type P"), "{}", e);
+    assert!(
+        e.starts_with("before any value") && e.contains("The field a of P is given a String"),
+        "{}",
+        e
+    );
     assert_eq!(
         typed_ok(
             types,
@@ -1223,6 +1228,138 @@ fn typed_update_checks_the_parts_of_the_new_value() {
     )
     .unwrap_err();
     assert!(e.starts_with("before any value"), "{}", e);
+}
+
+const BUILT: &str = "enum Box = Box { w: Float, h: Float }, Rect(w: Float, h: Float), Pt(Nat, Nat), Dot, Ns[Nat];\n\
+                     enum Held<T> = Held { of: T, n: Nat };\n\
+                     enum In = In { s: String, n: Nat, o: Option<Nat>, f: Float };\n\
+                     const half: Float = 5;";
+
+#[test]
+fn typed_a_constructor_must_be_built_as_it_is_declared() {
+    for (built, expected) in [
+        ("Box { w: 3.0 }", "Missing field h in Box"),
+        ("Box {}", "Missing field w in Box"),
+        ("Box { w: 3.0, h: 1.0, z: 1 }", "Box has no field z"),
+        ("Box(1.0, 2.0)", "Constructor Box takes a record"),
+        ("Box", "Constructor Box takes a record"),
+        ("Rect { w: 1.0, h: 1.0 }", "Constructor Rect takes a tuple"),
+        ("Rect", "Constructor Rect takes a tuple"),
+        ("Ns(1)", "Constructor Ns takes an array"),
+        ("Dot()", "Constructor Dot takes no fields"),
+        ("Pt(3)", "Constructor Pt takes 2 value(s) but has 1"),
+        ("Pt(3, 4, 5)", "Constructor Pt takes 2 value(s) but has 3"),
+        ("Rect(1.0, w: 3.0)", "Argument w is given more than once in Rect"),
+        ("Rect(z: 3.0)", "Rect has no parameter z"),
+        (
+            "Box { w: 3.0, h: \"x\" }",
+            "The field h of Box is given a String, which does not fit its type, Float",
+        ),
+        (
+            "Rect(h: \"x\")",
+            "The argument h of Rect is given a String, which does not fit its type, Float",
+        ),
+        (
+            "Pt(1, \"x\")",
+            "Argument 2 of Pt is given a String, which does not fit its type, Nat",
+        ),
+        ("Pt(1, -2)", "does not fit its type, Nat"),
+        ("Pt(1, [2.5][0])", "does not fit its type, Nat"),
+        ("Pt(1, 1 + 2.5)", "does not fit its type, Nat"),
+        ("Ns[1, 2.5]", "An element of Ns is given a Float"),
+        ("Held { of: 1, n: \"x\" }", "The field n of Held is given a String"),
+        ("Some(Pt(3))", "Constructor Pt takes 2 value(s) but has 1"),
+        (
+            "In { s: \"a\", n: 1, o: 1, f: 1.0 }",
+            "The field o of In is given a Nat",
+        ),
+        (
+            "In { s: \"a\", n: 1, o: Some(\"a\"), f: 1.0 }",
+            "does not fit its type, Option<Nat>",
+        ),
+        ("In { n: \"a\", ..v }", "The field n of In is given a String"),
+        ("In { z: 1, ..v }", "In has no field z"),
+    ] {
+        let e = typed_err(BUILT, "", &format!("#values.map(|v| {})", built));
+        assert!(
+            e.starts_with("before any value") && e.contains(expected),
+            "{}: {}",
+            built,
+            e
+        );
+    }
+}
+
+#[test]
+fn typed_a_constructor_that_fits_its_declaration_is_built() {
+    let input = "In { s: \"a\", n: 1, o: Some(2), f: 5 };";
+    for built in [
+        "Box { w: 3, h: +1 }",
+        "Rect(1.0)",
+        "Rect(h: 1.0)",
+        "Pt(1, 1 + 2)",
+        "Dot",
+        "Ns[]",
+        "Ns[1, 2]",
+        "Held { of: \"a\", n: 1 }",
+        "Held { of: [1, 2.5], n: 1 }",
+        "In { n: 7, ..v }",
+        "In { s: \"b\", n: 1, o: None, f: 2 }",
+        "In { s: \"b\", n: 1, o: null, f: half }",
+        "Box { w: v.f, h: v.n }",
+        "Pt(v.n, v.o.unwrap_or(0))",
+        "Pt(v.n, if v.n > 0 then 1 else 2 endif)",
+    ] {
+        typed_ok(BUILT, input, &format!("#values.map(|v| {})", built));
+        typed(BUILT, input, &format!("#values.map(|v| {})", built), Some("In"))
+            .unwrap_or_else(|e| panic!("{}: {}", built, e));
+    }
+}
+
+#[test]
+fn typed_a_part_of_a_constructor_whose_type_is_not_known_is_checked_when_it_is_built() {
+    let input = "In { s: \"a\", n: 1, o: Some(2), f: 5 };";
+    for (built, expected) in [
+        (
+            "Pt(1, v.s)",
+            "Argument 2 of Pt is given a String, which does not fit its type, Nat",
+        ),
+        (
+            "Pt(1, v.f)",
+            "Argument 2 of Pt is given a Float, which does not fit its type, Nat",
+        ),
+        ("Rect(h: v.s)", "The argument h of Rect is given a String"),
+        ("Box { w: 1.0, h: v.s }", "The field h of Box is given a String"),
+        ("Ns[v.s]", "An element of Ns is given a String"),
+        ("In { n: v.s, ..v }", "The field n of In is given a String"),
+    ] {
+        let query = format!("#values.map(|v| {})", built);
+        // Without --type nothing is known of a value until it arrives.
+        let e = typed_err(BUILT, input, &query);
+        assert!(
+            !e.starts_with("before any value") && e.contains(expected),
+            "{}: {}",
+            built,
+            e
+        );
+        let e = typed(BUILT, input, &query, Some("In")).unwrap_err();
+        assert!(
+            e.starts_with("before any value") && e.contains(expected),
+            "{}: {}",
+            built,
+            e
+        );
+    }
+}
+
+#[test]
+fn a_where_cannot_build_a_constructor_that_is_not_as_it_is_declared() {
+    let found = types_errors("enum Pt = Pt(Nat, Nat); enum E = E(p: Pt) where p != Pt(1);");
+    assert!(
+        found[0].contains("Constructor Pt takes 2 value(s) but has 1"),
+        "{:?}",
+        found
+    );
 }
 
 #[test]

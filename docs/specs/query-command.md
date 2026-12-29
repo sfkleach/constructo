@@ -55,8 +55,8 @@ untyped query, since they would do nothing.
   type that the value leaves open, such as the `T` of `None`, stays unknown.
   Each value is also [validated](type-checking.md#where-clauses) against the
   `where` clauses of the types, with `--type` or without. The values that the
-  query makes are not validated, so `#values.map(|s| Span(9, 1))` writes a value
-  that `check` would refuse.
+  query makes are not validated against them, so
+  `#values.map(|s| Span(9, 1))` writes a value that `check` would refuse.
 
 The query is read, and checked for what it says by itself, before any input is read. A typed query is then checked
 against the types once the inputs have been read and checked, and before it runs on any value.
@@ -285,6 +285,19 @@ name in a pattern always binds, so that a pattern means the same typed and
 untyped, and a const is compared in a guard, `match p { q if q == origin => ...,
 _ => ... }`. Untyped, a name that no pattern binds is an error that says to
 supply the types. `true`, `false` and `null` are values of the query in both.
+
+A constructor that a typed query builds a value with must be used as it is
+declared, with `--type` or without: in the form that it has, with every field
+or argument that it requires and no other, and each of its type. So for
+`enum Box = Box { w: Float, h: Float };`, `Box { w: 3.0 }` is refused with
+`Missing field h in Box`, and `Box { w: 3.0, h: "x" }` with `The field h of Box
+is given a String, which does not fit its type, Float`. A record with a `..base`
+takes the fields that it does not give from the base. This is checked before the
+query runs, except for the type of a part that is not known until a value
+arrives, which is checked when the constructor is built. The same holds in a
+`where`. That the parts of a generic constructor agree with each other is not
+checked, so `Pair(1, "a")` of `enum Pair<T> = Pair(T, T);` is written, although
+`check` would refuse it.
 
 With `--type`, more is checked before the query runs on any value: a field or
 parameter that no constructor of the type has, a pattern whose constructor is of

@@ -11,9 +11,10 @@ use super::number::kind_of;
 use super::parser::QUERY_NAME;
 use super::syntax::*;
 use super::temporal;
+use super::types::type_name;
 use crate::ast::{Value, ValueKind};
 use crate::diagnostics::{Diagnostic, Pos};
-use crate::typing::TemporalType;
+use crate::typing::{TemporalType, Ty};
 
 /// What the expression fixes about a value's type, as far as its kind can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +85,33 @@ impl Fixed {
             (a, b) => a == b,
         }
     }
+}
+
+/// A part of a constructor, for a message.
+#[derive(Debug, Clone, Copy)]
+pub enum Part<'a> {
+    /// A field of a record, by its name.
+    Field(&'a str),
+    /// A parameter of a tuple, by its name if it has one, and its index.
+    Argument(Option<&'a str>, usize),
+    /// An element of an array.
+    Element,
+}
+
+/// The message for a part of a constructor that is not of the type that the constructor is declared with.
+pub fn does_not_fit(ctor: &str, part: Part, given: &str, ty: &Ty) -> String {
+    let which = match part {
+        Part::Field(name) => format!("The field {} of {}", name, ctor),
+        Part::Argument(Some(name), _) => format!("The argument {} of {}", name, ctor),
+        Part::Argument(None, index) => format!("Argument {} of {}", index + 1, ctor),
+        Part::Element => format!("An element of {}", ctor),
+    };
+    format!(
+        "{} is given {}, which does not fit its type, {}",
+        which,
+        given,
+        type_name(ty)
+    )
 }
 
 pub fn widens(from: NumKind, to: NumKind) -> bool {
