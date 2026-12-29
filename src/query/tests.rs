@@ -1309,13 +1309,62 @@ fn typed_a_base_of_another_type_is_refused_before_the_query_runs() {
     }
     // The type of the base does not tell which constructor of the enum it is.
     let e = typed_err(BUILT, input, "#values.map(|v| Box { ..Dot })");
-    assert!(!e.starts_with("before any value"), "{}", e);
+    assert!(
+        e.contains("The base of Box { .. } must be a Box with a record, but this is the constructor Dot")
+            && e.contains("after: "),
+        "{}",
+        e
+    );
     // A field that is given may change the type arguments of the base.
     typed_ok(
         BUILT,
         input,
         "#values.map(|v| Held { of: \"a\", ..Held { of: 1, n: 2 } })",
     );
+}
+
+#[test]
+fn typed_the_fields_that_come_from_a_base_must_fit_the_expected_type() {
+    let types = "enum G<T> = G { x: T, n: Nat };\n\
+                 enum O = O(G<Nat>), R({ a: Nat, b: Nat }), F(G<Float>);\n\
+                 enum In = In { s: G<String>, k: G<Nat>, r: { a: Nat, b: String } };";
+    let input = "In { s: G { x: \"a\", n: 1 }, k: G { x: 1, n: 1 }, r: { a: 1, b: \"b\" } };";
+    let run = |built: &str| {
+        // The branch is never taken, so only the check before the query runs can refuse it.
+        let query = format!("#values.map(|v| if false then {} else O(v.k) endif)", built);
+        typed(types, input, &query, Some("In"))
+    };
+    for built in [
+        "O(G { ..v.s })",
+        "O(G { n: 2, ..v.s })",
+        "O(G { ..G { x: \"bad\", n: 1 } })",
+        "O(G { ..G { n: 1, ..v.s } })",
+        "O(G { ..G { n: 1, ..G { x: \"bad\", n: 2 } } })",
+        "R({ ..v.r })",
+        "R({ ..{ a: 1, b: \"bad\" } })",
+        "R({ b: 1, ..{ a: 1, c: 1 } })",
+    ] {
+        let e = run(built).expect_err(built);
+        assert!(
+            e.starts_with("before any value") && e.contains("does not fit its type"),
+            "{}: {}",
+            built,
+            e
+        );
+    }
+    for built in [
+        "O(G { ..v.k })",
+        "O(G { x: 1, ..v.s })",
+        "O(G { x: 1, ..G { x: \"a\", n: 1 } })",
+        "O(G { ..G { x: 1, ..v.s } })",
+        "F(G { ..v.k })",
+        "R({ b: 1, ..v.r })",
+        "R({ b: 1, ..{ a: 1, b: \"b\" } })",
+    ] {
+        run(built).unwrap_or_else(|e| panic!("{}: {}", built, e));
+        typed(types, input, &format!("#values.map(|v| {})", built), Some("In"))
+            .unwrap_or_else(|e| panic!("{}: {}", built, e));
+    }
 }
 
 #[test]

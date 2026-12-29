@@ -42,6 +42,11 @@ fn shown(name: &str) -> &str {
     name.split('@').next().unwrap_or(name)
 }
 
+/// The names of the fields that a record gives.
+fn names_of(fields: &[FieldInit]) -> Vec<&str> {
+    fields.iter().map(|f| f.name.as_str()).collect()
+}
+
 fn ty_text(ty: &Ty) -> String {
     match ty {
         Ty::Nat => "Nat".to_string(),
@@ -1021,7 +1026,11 @@ impl Checker<'_> {
                 let named = fields
                     .iter()
                     .all(|f| declared.iter().any(|(n, t)| *n == f.name && self.fits(&f.value, t)));
-                named && (base.is_some() || fields.len() == declared.len())
+                named
+                    && match base {
+                        Some(base) => self.inherited_fit(base, None, &names_of(fields), declared),
+                        None => fields.len() == declared.len(),
+                    }
             }
             (ExprKind::Record { .. }, _) => false,
             (ExprKind::Var(name), Ty::Enum(enum_name, _)) if matches!(name.as_str(), "true" | "false") => {
@@ -1040,7 +1049,11 @@ impl Checker<'_> {
                             let named = fields
                                 .iter()
                                 .all(|f| declared.iter().any(|(n, t)| *n == f.name && self.fits(&f.value, t)));
-                            named && (base.is_some() || fields.len() == declared.len())
+                            named
+                                && match base {
+                                    Some(base) => self.inherited_fit(base, Some(name), &names_of(fields), &declared),
+                                    None => fields.len() == declared.len(),
+                                }
                         }
                         None => false,
                     },
@@ -1068,12 +1081,7 @@ impl Checker<'_> {
             }
             (ExprKind::Ctor { .. }, _) => false,
             _ => {
-                let found = match self.checked.get(&std::ptr::from_ref(expr)) {
-                    Some(TK::Val(ty)) => Ok(ty.clone()),
-                    Some(TK::Iter(_)) => Ok(None),
-                    None => self.value(expr),
-                };
-                match found {
+                match self.found(expr) {
                     Ok(Some(new)) => compatible(&new, at) && literals_fit(&new, at),
                     // Arithmetic on literals has no type of its own, but has a kind all the same.
                     Ok(None) => literal_number(expr).is_none_or(|kind| literals_fit(&written_type(kind), at)),
@@ -1081,6 +1089,58 @@ impl Checker<'_> {
                 }
             }
         }
+    }
+
+    /// The type that an expression was found to have, which is worked out if it has not been checked yet.
+    fn found(&mut self, expr: &Expr) -> R<Option<Ty>> {
+        match self.checked.get(&std::ptr::from_ref(expr)) {
+            Some(TK::Val(ty)) => Ok(ty.clone()),
+            Some(TK::Iter(_)) => Ok(None),
+            None => self.value(expr),
+        }
+    }
+
+    /// Whether the fields that a record takes from its `..base` fit their declared types, as far as the types tell. The
+    /// fields that are `replaced` do not count, since what the base has there is not used. The constructor is that of
+    /// the record, if it has one.
+    fn inherited_fit(&mut self, base: &Expr, ctor: Option<&str>, replaced: &[&str], declared: &[(String, Ty)]) -> bool {
+        // A base that is written out is looked into, since the type of a constructor does not tell its type arguments.
+        let written = match (&base.kind, ctor) {
+            (ExprKind::Record { fields, base }, None) => Some((fields, base)),
+            (
+                ExprKind::Ctor {
+                    name,
+                    body: Some(CtorBody::Record { fields, base }),
+                },
+                Some(ctor),
+            ) if name == ctor => Some((fields, base)),
+            _ => None,
+        };
+        if let Some((fields, further)) = written {
+            let fit = fields
+                .iter()
+                .filter(|f| !replaced.contains(&f.name.as_str()))
+                .all(|f| declared.iter().any(|(n, t)| *n == f.name && self.fits(&f.value, t)));
+            return fit
+                && further.as_ref().is_none_or(|further| {
+                    let replaced = [replaced, &names_of(fields)].concat();
+                    self.inherited_fit(further, ctor, &replaced, declared)
+                });
+        }
+        let Ok(Some(ty)) = self.found(base) else { return true };
+        let inherited = match (&ty, ctor) {
+            (Ty::Record(fields), None) => fields.to_vec(),
+            (Ty::Enum(..), Some(ctor)) => self.types.ctor_fields(ctor, Some(&ty)).unwrap_or_default(),
+            _ => return true,
+        };
+        inherited
+            .iter()
+            .filter(|(name, _)| !replaced.contains(&name.as_str()))
+            .all(|(name, found)| {
+                declared
+                    .iter()
+                    .any(|(n, at)| n == name && (!known(found) || compatible(found, at) && literals_fit(found, at)))
+            })
     }
 
     /// Binds the names of a pattern with their types, and checks that a constructor in it is of the type it is
