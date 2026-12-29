@@ -7,7 +7,7 @@
 //! fields, parameters and elements of a known type, and from the constructor in a pattern. Where no type is known it
 //! says nothing, and the evaluator checks each value as it arrives.
 
-use super::check::{article, compatible_numbers, does_not_fit, receiver_has, widens, Fixed, Part};
+use super::check::{article, compatible_numbers, does_not_fit, not_a_base, receiver_has, widens, Fixed, Part};
 use super::eval::canonical;
 use super::number::kind_of;
 use super::parser::QUERY_NAME;
@@ -442,9 +442,9 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks a constructor that the query builds a value with: it has the form that it is declared with, every part that
-    /// the declaration requires and no other, and each part fits its type, as far as the types tell. The messages about
-    /// the form and the count are those of `check`.
+    /// Checks a constructor that the query builds a value with: it has the form that it is declared with, every part
+    /// that the declaration requires and no other, and each part fits its type, as far as the types tell. The messages
+    /// about the form and the count are those of `check`.
     #[inline(never)]
     fn built(&mut self, name: &str, body: Option<&CtorBody>, pos: Pos) -> R<()> {
         let types = self.types;
@@ -478,8 +478,19 @@ impl Checker<'_> {
                     self.part_fits(name, Part::Field(&f.name), &f.value, ty)?;
                 }
                 if let Some(base) = base {
-                    // The fields that are not given are those of the base.
-                    return self.value(base).map(|_| ());
+                    // The fields that are not given are those of the base, which must be of the same enum. Its type
+                    // does not tell which constructor of the enum it is, so that is left to the evaluator. Nor are the
+                    // type arguments compared, since the fields that are given may change them.
+                    let found = self.value(base)?;
+                    let of_enum = match (&found, types.ctor(name)) {
+                        (Some(Ty::Enum(of, _)), Some((decl, _))) => *of == decl.name,
+                        (Some(ty), Some(_)) => !known(ty),
+                        _ => true,
+                    };
+                    if !of_enum {
+                        return fail(base.pos, not_a_base(shown(name), &a_value(base, &found)));
+                    }
+                    return Ok(());
                 }
                 let missing = declared
                     .iter()

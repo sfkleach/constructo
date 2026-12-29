@@ -60,7 +60,11 @@ check requires: a parameter that is not marked must be given, and a field that i
 Mark a parameter with `?:` only where a value relies on leaving it out, since the others should be mandatory. No lesson
 declares a named parameter, so no lesson changes. The places that matter are:
 
-- `syntax/examples/values/typed/schema.types`, for `valid/omitted-arguments.values`;
+- `syntax/examples/values/typed/schema.types`, for `valid/omitted-arguments.values`. Two parameters there stay
+  mandatory, as step 5 refuses them if they are marked: the `content` of `Cell<T>`, whose type is `T`, and the `chain`
+  of `Linked`, whose default is recursive. So `Cells(Cell("x"))` in that file gives its `content`, and the examples in
+  `invalid` that leave these two out, `omitted-argument-unknown-type` and `omitted-argument-recursive-default`, are
+  removed. Step 5 adds their equivalents as types files that are refused;
 - `syntax/examples/convert/typed/schema.types` and `default-explosion.types`;
 - the types that `tests/functest.sh` writes for itself, mostly under `omitted arguments`;
 - the types in the unit tests of `typecheck.rs`, `typed.rs`, `typed_back.rs`, `lib.rs`, `query/tests.rs`,
@@ -121,8 +125,9 @@ For each optional field and parameter in each types file, build the default and 
 - **The suggestion** is left out if the file cannot see the prelude's `Option`, as under `--no-prelude`.
 - **Type parameters** are left open when the default is built, so a default that needs one is an error here. The message
   `Cannot work out the default value of argument x: its type is not known` can then never be reached at a use, so
-  it goes, from `typecheck.rs`, `types.rs`, the type-checking spec and the example
-  `omitted-argument-unknown-type.values`.
+  it goes, from `typecheck.rs`, `types.rs` and the type-checking spec.
+- **Examples.** Add `x?: T` and a recursive default to `syntax/examples/types/parses-but-invalid`, in place of the
+  two that step 2 removed.
 - **Not reported here:** a default that is over `--default-limit`, which is still reported where the part is left out.
 - **Tests.** Each type with no default, a recursive enum, a failing clause, a clause that uses a const, `x?: T`,
   `x?: Box<T>` whose default needs a `T`, `x?: [T]` and `x?: Option<T>`, which are fine, a default over the limit, and
