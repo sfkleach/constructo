@@ -15,7 +15,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   of the field before the query runs, and not only when a value arrives.
 - `update` refused to put a const from the data in a field of the type `Date`, `TimeOfDay`, `DateTime` or
   `OffsetDateTime`, though the const was of that type.
-- With `--type`, the `..base` of a constructor is refused before the query runs if it is of another type.
+- With `--type`, the `..base` of a constructor is refused before the query runs if it is of another type, as is one
+  that supplies a field of the wrong type where the type of the whole is known.
 
 ## v0.4.0 - 2026-12-27
 
