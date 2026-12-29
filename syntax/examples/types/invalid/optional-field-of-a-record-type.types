@@ -1,0 +1,2 @@
+// A record type has no constructor to say what a missing field would be.
+enum At = At(pos: { x?: Nat });

@@ -311,6 +311,7 @@ fn ast_fields(fields: &[(&str, Type)]) -> Vec<Field> {
         .map(|(name, ty)| Field {
             name: name.to_string(),
             pos: NOWHERE,
+            optional: false,
             ty: ast_type(ty),
         })
         .collect()
@@ -330,6 +331,8 @@ fn enum_decl(decl: &Enum) -> Result<EnumDecl, String> {
                         .map(|(name, ty)| Parameter {
                             name: name.map(str::to_string),
                             pos: NOWHERE,
+                            // The schema does not say which parameters are optional, so every named one is taken to be.
+                            optional: name.is_some(),
                             ty: ast_type(ty),
                         })
                         .collect(),

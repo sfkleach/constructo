@@ -100,6 +100,8 @@ pub struct Parameter {
     pub name: Option<String>,
     /// The position of the parameter.
     pub pos: Pos,
+    /// Whether it is marked with `?:`, so that a use of the constructor may leave it out. Only a named one can be.
+    pub optional: bool,
     /// The type of the parameter.
     pub ty: Type,
 }
@@ -111,6 +113,9 @@ pub struct Field {
     pub name: String,
     /// The position of the name.
     pub pos: Pos,
+    /// Whether it is marked with `?:`, so that a use of the constructor may leave it out. No field of a record type
+    /// without a constructor can be.
+    pub optional: bool,
     /// The type of the field.
     pub ty: Type,
 }

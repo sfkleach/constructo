@@ -1,0 +1,4 @@
+// A named field or parameter of a constructor is optional if it is marked with `?:`.
+enum Server = Server { host: String, port?: Nat, tags ?: [String] };
+// Optional and mandatory parameters can be in any order.
+enum Image = Image(String, width?: Nat, alt: String, title?: String?);

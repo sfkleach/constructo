@@ -130,7 +130,10 @@ Diagram(
     Comment('Field'),
     Sequence(
         NonTerminal('field-name'),
-        Terminal(':'),
+        Choice(0,
+            Terminal(':'),
+            Terminal('?:')
+        ),
         NonTerminal('Type')
     )
 )
@@ -186,7 +189,10 @@ Diagram(
     Comment('NamedParameter'),
     Sequence(
         NonTerminal('field-name'),
-        Terminal(':'),
+        Choice(0,
+            Terminal(':'),
+            Terminal('?:')
+        ),
         NonTerminal('Type')
     )
 )
@@ -198,7 +204,7 @@ Diagram(
         Choice(0,
             NonTerminal('TypeRef'),
             NonTerminal('ArrayType'),
-            NonTerminal('RecordBody')
+            NonTerminal('RecordType')
         ),
         ZeroOrMore(Terminal('?'))
     )
@@ -257,6 +263,37 @@ Diagram(
         Terminal('['),
         NonTerminal('Type'),
         Terminal(']')
+    )
+)
+
+// RecordType
+Diagram(
+    Comment('RecordType'),
+    Sequence(
+        Terminal('{'),
+        Optional(
+            Sequence(
+                NonTerminal('RecordTypeField'),
+                ZeroOrMore(
+                    Sequence(
+                        Terminal(','),
+                        NonTerminal('RecordTypeField')
+                    )
+                ),
+                Optional(Terminal(','))
+            )
+        ),
+        Terminal('}')
+    )
+)
+
+// RecordTypeField
+Diagram(
+    Comment('RecordTypeField'),
+    Sequence(
+        NonTerminal('field-name'),
+        Terminal(':'),
+        NonTerminal('Type')
     )
 )
 

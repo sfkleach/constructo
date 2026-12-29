@@ -1,0 +1,2 @@
+// Only a named parameter can be optional.
+enum At = At(Nat, ?: Nat);

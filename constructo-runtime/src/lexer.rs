@@ -48,6 +48,8 @@ pub enum Tok {
     Dot,
     /// The postfix `?`, which is shorthand for `Option` in a type and for `Some` in a value.
     Question,
+    /// `?:`, which comes between the name and the type of a field or parameter that may be left out.
+    QuestionColon,
     /// An unsigned integer literal, such as `42`, with its text unchanged.
     Nat(String),
     /// A signed integer literal, such as `+8` or `-1`.
@@ -284,6 +286,13 @@ fn scan(text: &str, start: Pos) -> Vec<Token> {
         } else if c == ':' && chars.get(i + 1) == Some(&':') {
             tokens.push(Token {
                 tok: Tok::ColonColon,
+                pos,
+            });
+            i += 2;
+            col = col.saturating_add(2);
+        } else if c == '?' && chars.get(i + 1) == Some(&':') {
+            tokens.push(Token {
+                tok: Tok::QuestionColon,
                 pos,
             });
             i += 2;
@@ -592,6 +601,25 @@ mod tests {
         // Three colons are `::` and then `:`, and a dot inside a number is part of the number.
         assert_eq!(toks(":::")[..2], [Tok::ColonColon, Tok::Colon]);
         assert_eq!(toks("1.5")[0], Tok::Float("1.5".into()));
+    }
+
+    #[test]
+    fn lexes_the_marker_of_an_optional_part_as_one_token() {
+        for text in ["a?:b", "a ?: b"] {
+            assert_eq!(
+                toks(text),
+                vec![
+                    Tok::Name("a".into()),
+                    Tok::QuestionColon,
+                    Tok::Name("b".into()),
+                    Tok::Eof
+                ]
+            );
+        }
+        // With a space in it, it is two tokens, and the last of several `?` is the one that joins the `:`.
+        assert_eq!(toks("? :")[..2], [Tok::Question, Tok::Colon]);
+        assert_eq!(toks("??:")[..2], [Tok::Question, Tok::QuestionColon]);
+        assert_eq!(lex("?: x")[1].pos, Pos { line: 1, col: 4 });
     }
 
     #[test]
