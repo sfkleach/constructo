@@ -399,7 +399,7 @@ impl Parser {
     fn variant(&mut self) -> Result<Variant> {
         let (name, pos) = self.type_name("constructor name")?;
         let body = match self.peek() {
-            Tok::LBrace => VariantBody::Record(self.record_body()?),
+            Tok::LBrace => VariantBody::Record(self.record_body(true)?),
             Tok::LParen => VariantBody::Tuple(self.tuple_body()?),
             Tok::LBracket => VariantBody::Array(self.array_body()?),
             _ => VariantBody::Unit,
@@ -451,7 +451,36 @@ impl Parser {
         Ok(element)
     }
 
-    fn record_body(&mut self) -> Result<Vec<Field>> {
+    /// Parses the `:` or `?:` after the name of a field or parameter, and says whether it was `?:`, which marks an
+    /// optional one.
+    fn marker(&mut self) -> Result<bool> {
+        match self.peek() {
+            Tok::QuestionColon => {
+                self.bump();
+                Ok(true)
+            }
+            Tok::Question if self.next_is_colon() => self.refuse("Write ?: with no space in it"),
+            _ => self.expect(Tok::Colon, "':'").map(|_| false),
+        }
+    }
+
+    /// Whether the token after the present one is a `:`.
+    fn next_is_colon(&self) -> bool {
+        matches!(self.tokens.get(self.index + 1), Some(token) if token.tok == Tok::Colon)
+    }
+
+    /// Refuses the present token with the whole of a message.
+    fn refuse<T>(&self, message: &str) -> Result<T> {
+        Err(SyntaxError {
+            pos: self.pos(),
+            message: message.to_string(),
+            context: self.context.clone(),
+        })
+    }
+
+    /// Parses the fields of a record, which can only be optional if they are those of a constructor. A record type
+    /// without one names nothing that says what a field that is left out would be.
+    fn record_body(&mut self, of_constructor: bool) -> Result<Vec<Field>> {
         self.expect(Tok::LBrace, "'{'")?;
         let mut fields = Vec::new();
         while self.peek() != &Tok::RBrace {
@@ -461,9 +490,22 @@ impl Parser {
                 _ => return self.error("field name"),
             };
             self.bump();
-            self.expect(Tok::Colon, "':'")?;
+            let marked = match self.peek() {
+                Tok::QuestionColon => true,
+                Tok::Question => self.next_is_colon(),
+                _ => false,
+            };
+            if marked && !of_constructor {
+                return self.refuse("A field of a record type without a constructor cannot be optional");
+            }
+            let optional = self.marker()?;
             let ty = self.ty()?;
-            fields.push(Field { name, pos, ty });
+            fields.push(Field {
+                name,
+                pos,
+                optional,
+                ty,
+            });
             match self.peek() {
                 Tok::Comma => self.bump(),
                 Tok::RBrace => {}
@@ -481,12 +523,16 @@ impl Parser {
         let mut params: Vec<Parameter> = Vec::new();
         while self.peek() != &Tok::RParen {
             let pos = self.pos();
+            if self.peek() == &Tok::QuestionColon {
+                return self.refuse("Only a named parameter can be optional");
+            }
+            let mut optional = false;
             // A name begins a qualified type if it is followed by `::`, or by dots and then `::`.
             let name = match self.peek() {
                 Tok::Name(name) if !self.at_qualifier() => {
                     let name = name.clone();
                     self.bump();
-                    self.expect(Tok::Colon, "':'")?;
+                    optional = self.marker()?;
                     Some(name)
                 }
                 _ => None,
@@ -499,7 +545,12 @@ impl Parser {
                 });
             }
             let ty = self.ty()?;
-            params.push(Parameter { name, pos, ty });
+            params.push(Parameter {
+                name,
+                pos,
+                optional,
+                ty,
+            });
             match self.peek() {
                 Tok::Comma => self.bump(),
                 Tok::RParen => {}
@@ -574,7 +625,7 @@ impl Parser {
                 self.expect(Tok::RBracket, "']'")?;
                 Ok(Type::Array(Box::new(element)))
             }
-            Tok::LBrace => Ok(Type::Record(self.record_body()?)),
+            Tok::LBrace => Ok(Type::Record(self.record_body(false)?)),
             _ => self.error("type"),
         }
     }
@@ -845,6 +896,50 @@ mod tests {
         );
         assert_eq!(err("enum A = X(a Int);").2, "Expected ':'");
         assert_eq!(err("enum A = X(const: Int);").2, "Expected type");
+    }
+
+    #[test]
+    fn reads_which_parts_of_a_constructor_are_optional() {
+        let text = "enum A = R { a: Int, b?: Int, c ?: Int?, d: { e: Int } }, T(Int, a?: Int, b: Int, c ?: g::T);";
+        let decls = parse(text).unwrap().enums;
+        let VariantBody::Record(fields) = &decls[0].variants[0].body else {
+            panic!("expected a record");
+        };
+        let optional: Vec<(&str, bool)> = fields.iter().map(|f| (f.name.as_str(), f.optional)).collect();
+        assert_eq!(optional, vec![("a", false), ("b", true), ("c", true), ("d", false)]);
+        assert_eq!(fields[2].ty.to_string(), "Option<Int>");
+        let VariantBody::Tuple(params) = &decls[0].variants[1].body else {
+            panic!("expected a tuple");
+        };
+        let optional: Vec<(Option<&str>, bool)> = params.iter().map(|p| (p.name.as_deref(), p.optional)).collect();
+        assert_eq!(
+            optional,
+            vec![(None, false), (Some("a"), true), (Some("b"), false), (Some("c"), true)]
+        );
+    }
+
+    #[test]
+    fn rejects_a_misplaced_marker_of_an_optional_part() {
+        let bare = "A field of a record type without a constructor cannot be optional".to_string();
+        assert_eq!(err("enum A = X(a: { b?: Int });"), (1, 18, bare.clone()));
+        assert_eq!(err("enum A = X { a?: { b? : Int } };"), (1, 21, bare.clone()));
+        assert_eq!(err("const a: { b?: Int } = { b: 1 };"), (1, 13, bare));
+        let unnamed = "Only a named parameter can be optional".to_string();
+        assert_eq!(err("enum A = X(?: Int);"), (1, 12, unnamed.clone()));
+        assert_eq!(err("enum A = X(Int, ?: Int);"), (1, 17, unnamed));
+        let spaced = "Write ?: with no space in it".to_string();
+        assert_eq!(err("enum A = X(a? : Int);"), (1, 13, spaced.clone()));
+        assert_eq!(err("enum A = X { a? : Int };"), (1, 15, spaced));
+        // A `?` with no `:` after it is not an attempt at the marker, and neither is one after a type.
+        assert_eq!(err("enum A = X(a? Int);").2, "Expected ':'");
+        assert_eq!(err("enum A = X(Int?: Int);").2, "Expected comma or ')'");
+    }
+
+    #[test]
+    fn a_value_has_no_marker_of_an_optional_part() {
+        for text in ["{ a?: 1 }", "X { a?: 1 }", "X(a?: 1)"] {
+            assert!(parse_values(text).is_err(), "{}", text);
+        }
     }
 
     #[test]

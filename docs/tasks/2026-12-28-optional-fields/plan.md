@@ -18,6 +18,8 @@ own files are marked, and only then is it enforced.
 
 ## First: a bug in the typed query
 
+This was fixed in [PR 40](https://github.com/sfkleach/constructo/pull/40), before step 1.
+
 A typed query hardly checks the constructors that it uses to build values. With the types
 `enum Box = Box { w: Float, h: Float }, Rect(w: Float, h: Float), Pt(Nat, Nat);`, version 0.4.0 accepts each of these
 and writes it, although `check` refuses the result:
@@ -52,8 +54,8 @@ check requires: a parameter that is not marked must be given, and a field that i
 - **Grammar.** Update `Field` and `NamedParameter` in `syntax/dt_grammar_tabatkins.txt`, and give bare records a rule of
   their own, since they no longer share `RecordBody` with constructors. Then run `just grammar-md`, which needs
   `wkhtmltopdf`.
-- **Tests.** Unit tests of the lexer and parser, valid and invalid files in `syntax/examples/types/`, and a case for the
-  token in `syntax/conformance/lexer`.
+- **Tests.** Unit tests of the lexer and parser, valid and invalid files in `syntax/examples/types/`, and a case in
+  `syntax/conformance/lexer/invalid`, which holds only values files, where the marker is always an error.
 
 ## Step 2: Mark the examples and tests
 

@@ -72,8 +72,8 @@ parts of a qualifier, as in `const::Shape`.
 The rules are:
 
 `Data_Types`, `EnumDecl`, `ConstDecl`, `TypeParams`, `TypeParam`, `Variant`, `ArrayBody`, `RecordBody`, `Field`,
-`TupleBody`, `NamedParameter`, `Type`, `TypeRef`, `Qualifier`, `Part`, `ArrayType`, `TypeName`, `ConstName`, `field-
-name`, `Comment`.
+`TupleBody`, `NamedParameter`, `Type`, `TypeRef`, `Qualifier`, `Part`, `ArrayType`, `RecordType`, `RecordTypeField`,
+`TypeName`, `ConstName`, `field-name`, `Comment`.
 
 ![Data-types grammar](dt_grammar.svg)
 
