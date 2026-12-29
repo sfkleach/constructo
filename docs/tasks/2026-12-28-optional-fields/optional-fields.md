@@ -64,17 +64,21 @@ The check is to build the default of each optional part and validate it, when th
 the ways in which a default can fail:
 
 - the type has none, as `Date`, `DateTime`, `OffsetDateTime` and `Regex`;
+- the type is a type parameter, as in `x?: T`, or its default needs one, as that of `Box<T>` does for
+  `enum Box<T> = Box(content: T);`;
 - the default would contain itself, as that of an enum whose first constructor leads back to it;
 - the default fails a `where` clause, as `Span(lo: 0, hi: 0)` fails the clause of
   `enum Span = Span(lo: Nat, hi: Nat) where lo < hi;`.
 
 The consts are already validated when their types file is read, so this is no new kind of work at that point.
 
-Two cases still wait until the part is left out:
+A default is therefore fixed by the declaration, and never depends on where the constructor is used. A type parameter
+has no default, so `x?: T` is an error, though `x?: [T]` and `x?: Option<T>` are fine, as their defaults are `[]` and
+`None` whatever `T` is. Now, the default of an omitted `x: T` is that of whatever `T` turns out to be, which has to be
+worked out from the surroundings, and `check` and a typed query do not always agree about it.
 
-- **A default that depends on a type parameter,** as for `x?: T`, since `T` is not known at the declaration.
-- **A default that is over `--default-limit`,** since that is a setting of the run and should not decide whether a
-  declaration is valid.
+One case still waits until the part is left out: a default that is over `--default-limit`, since that is a setting of
+the run and should not decide whether a declaration is valid.
 
 ### A left-out field behaves as a left-out argument does
 

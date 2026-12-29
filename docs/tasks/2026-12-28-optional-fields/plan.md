@@ -117,11 +117,16 @@ For each optional field and parameter in each types file, build the default and 
 - **Errors,** at the field or parameter, starting with `Argument` or `Field`:
   - `Argument when cannot be optional, as type Date has no default value; use Option<Date>`
   - `Argument during cannot be optional, as the default of Span fails its where clause: lo < hi; use Option<Span>`
+  - `Argument value cannot be optional, as type T has no default value; use Option<T>`
 - **The suggestion** is left out if the file cannot see the prelude's `Option`, as under `--no-prelude`.
-- **Not reported here:** a default that needs a type parameter, and one that is over `--default-limit`. Both are still
-  reported where the part is left out.
+- **Type parameters** are left open when the default is built, so a default that needs one is an error here. The message
+  `Cannot work out the default value of argument x: its type is not known` can then never be reached at a use, so
+  it goes, from `typecheck.rs`, `types.rs`, the type-checking spec and the example
+  `omitted-argument-unknown-type.values`.
+- **Not reported here:** a default that is over `--default-limit`, which is still reported where the part is left out.
 - **Tests.** Each type with no default, a recursive enum, a failing clause, a clause that uses a const, `x?: T`,
-  `x?: [T]`, which is fine, a default over the limit, and `--no-prelude`.
+  `x?: Box<T>` whose default needs a `T`, `x?: [T]` and `x?: Option<T>`, which are fine, a default over the limit, and
+  `--no-prelude`.
 
 ## Step 6: `convert`
 
