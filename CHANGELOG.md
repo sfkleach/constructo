@@ -2,6 +2,18 @@
 
 Following the style in https://keepachangelog.com/en/1.0.0/
 
+## Unreleased
+
+### Fixed
+
+- A typed `query` hardly checked the constructors that it built values with, so `Box { w: 3.0 }` was written for
+  `enum Box = Box { w: Float, h: Float };`, although `check` refuses it. A constructor that is used in the wrong form,
+  without a field or argument that it requires, with too many arguments or one given twice, or with a part of the wrong
+  type, is now an error. It is reported before the query runs, or when the constructor is built if the type of the part
+  is not known until then. This holds in a `where` too, so a types file whose clause builds such a value is refused.
+- A number that `update` puts in a field, and that is written as arithmetic or with a `-`, is checked against the type
+  of the field before the query runs, and not only when a value arrives.
+
 ## v0.4.0 - 2026-12-27
 
 ### Breaking changes
