@@ -34,7 +34,7 @@ and writes it, although `check` refuses the result:
 | `Rect(1.0, w: 3.0)`      | An argument is given twice.            |
 
 Only an unknown field or parameter, and a field given twice, are reported. The check is the `Ctor` case of
-`expr_unrecorded` in [typed_check.rs](../../../src/query/typed_check.rs).
+`expr_unrecorded` in [typed_check.rs](../../../../src/query/typed_check.rs).
 
 This is a bug whatever becomes of optional fields, so it is fixed first and apart from this task, by the rules of
 0.4.0. A record with a `..base` may leave out fields, since the base supplies them. Steps 3 and 4 then change what that
@@ -42,10 +42,10 @@ check requires: a parameter that is not marked must be given, and a field that i
 
 ## Step 1: Read the marker
 
-- **Lexer.** Add the token `?:` to [lexer.rs](../../../constructo-runtime/src/lexer.rs), before the single characters,
-  as `::` is. Nothing that is legal now has a `:` straight after a `?`.
-- **AST.** Add `optional: bool` to `Field` and `Parameter` in [ast.rs](../../../constructo-runtime/src/ast.rs).
-- **Parser.** In [parser.rs](../../../constructo-runtime/src/parser.rs), `tuple_body` and `record_body` accept `?:`
+- **Lexer.** Add the token `?:` to [lexer.rs](../../../../constructo-runtime/src/lexer.rs), before the single
+  characters, as `::` is. Nothing that is legal now has a `:` straight after a `?`.
+- **AST.** Add `optional: bool` to `Field` and `Parameter` in [ast.rs](../../../../constructo-runtime/src/ast.rs).
+- **Parser.** In [parser.rs](../../../../constructo-runtime/src/parser.rs), `tuple_body` and `record_body` accept `?:`
   where they accept `:`. `record_body` also reads bare records, so it is told which of the two it is reading.
 - **Errors of the syntax,** each at the marker:
   - on a field of a bare record: `A field of a record type without a constructor cannot be optional`;
@@ -78,12 +78,12 @@ be left for step 3 to find.
 
 ## Step 3: Enforce it for tuples
 
-- `bind_arguments` in [typing.rs](../../../constructo-runtime/src/typing.rs) is the one place where the checker, the
+- `bind_arguments` in [typing.rs](../../../../constructo-runtime/src/typing.rs) is the one place where the checker, the
   evaluator and `convert` match arguments to parameters, so the rule goes there. A named parameter that is not given and
   is not optional is an error at the constructor: `Missing argument h in Rect`. An unnamed one is still a count error,
   and is reported first.
 - The schema in generated code does not carry the marker until step 7. Until then
-  [validate.rs](../../../constructo-runtime/src/validate.rs) treats every named parameter as optional, as now.
+  [validate.rs](../../../../constructo-runtime/src/validate.rs) treats every named parameter as optional, as now.
 - **Tests.** An optional parameter before, between and after mandatory ones, given by position, by name and not at all;
   the `Range` example of the design, with the optional parameter first; and a missing argument in a const, a
   values file and a query.
@@ -92,11 +92,11 @@ be left for step 3 to find.
 
 The checker and the evaluator go together, since a `where` clause may read a field that was left out.
 
-- **Checker.** `check_members` in [typecheck.rs](../../../src/typecheck.rs) accepts a missing field that is optional,
+- **Checker.** `check_members` in [typecheck.rs](../../../../src/typecheck.rs) accepts a missing field that is optional,
   and notes it in `omitted`, as `check_variant` does for an argument. The messages about defaults say `argument`, and
   must say `field` for a field.
-- **Evaluator,** in [eval.rs](../../../constructo-runtime/src/query/eval.rs). Each of these handles a left-out argument
-  already, and needs the same for a field:
+- **Evaluator,** in [eval.rs](../../../../constructo-runtime/src/query/eval.rs). Each of these handles a left-out
+  argument already, and needs the same for a field:
 
   | Function           | What changes                                                                              |
   |--------------------|-------------------------------------------------------------------------------------------|
@@ -107,7 +107,7 @@ The checker and the evaluator go together, since a `where` clause may read a fie
   | `fits_body`        | Requires the same number of members as fields. It must allow for optional ones.           |
   | `typed_nodes`      | Counts the nodes of the default, for the limit on a walk.                                 |
 
-- **Validation,** in [where_check.rs](../../../constructo-runtime/src/query/eval/where_check.rs). `members` walks the
+- **Validation,** in [where_check.rs](../../../../constructo-runtime/src/query/eval/where_check.rs). `members` walks the
   defaults of left-out fields, as `arguments` does, with the note `in the default of a field that C leaves out`.
 - **Accessors.** `require_field` of a `Value` has no types, so for a constructor it cannot say whether a missing field
   was left out on purpose. Its message stays, and its documentation says so.
@@ -118,10 +118,11 @@ The checker and the evaluator go together, since a `where` clause may read a fie
 
 For each optional field and parameter in each types file, build the default and validate it.
 
-- **When.** Straight after the consts are validated in [lib.rs](../../../src/lib.rs), since a clause may use a const. It
-  is skipped by `--no-type-check`, as the checks of consts and clauses are.
+- **When.** Straight after the consts are validated in [lib.rs](../../../../src/lib.rs), since a clause may use a const.
+  It is skipped by `--no-type-check`, as the checks of consts and clauses are.
 - **How.** `default_nodes` in `typecheck.rs` already says whether a default exists, without building it. If it does,
-  `default_value` in [types.rs](../../../constructo-runtime/src/query/types.rs) builds it, and the validator checks it.
+  `default_value` in [types.rs](../../../../constructo-runtime/src/query/types.rs) builds it, and the validator checks
+  it.
 - **Errors,** at the field or parameter, starting with `Argument` or `Field`:
   - `Argument when cannot be optional, as type Date has no default value; use Option<Date>`
   - `Argument during cannot be optional, as the default of Span fails its where clause: lo < hi; use Option<Span>`
@@ -143,16 +144,16 @@ For each optional field and parameter in each types file, build the default and 
 
 ## Step 6: `convert`
 
-- [typed.rs](../../../src/typed.rs), which writes `json-typed`, writes the default of a left-out field.
-- [typed_back.rs](../../../src/typed_back.rs), which reads it, accepts a missing key for an optional field, and leaves
-  the field out of the value.
+- [typed.rs](../../../../src/typed.rs), which writes `json-typed`, writes the default of a left-out field.
+- [typed_back.rs](../../../../src/typed_back.rs), which reads it, accepts a missing key for an optional field, and
+  leaves the field out of the value.
 - `json-exact` and `xml` write a value as it stands and should need no change. Tests in both directions confirm it.
 
 ## Step 7: The generated code
 
 - **Model.** Carry `optional` from the declaration into `Parameter` and `Field` in
-  [model.rs](../../../src/codegen/model.rs).
-- **Reading.** `codec::arguments` in [codec.rs](../../../constructo-runtime/src/codec.rs) takes which parameters are
+  [model.rs](../../../../src/codegen/model.rs).
+- **Reading.** `codec::arguments` in [codec.rs](../../../../constructo-runtime/src/codec.rs) takes which parameters are
   optional, and has the new error. A constructor with optional fields needs a form of `codec::fields` that gives
   `None` for one that is missing, and the generated code fills in the default. Bare records keep the present function.
 - **Validation.** `Body::Record` and `Body::Tuple` of the schema carry the marker, and the allowance of step 3 goes.
