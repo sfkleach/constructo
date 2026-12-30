@@ -1,5 +1,9 @@
 # 0066 - The defaults of the date and time types, 2026-12-08
 
+> Amended by [decision 72](0072-a-part-of-a-constructor-is-mandatory-unless-it-is-marked-optional.md):
+> an optional part of a type that has no default is an error
+> where it is declared, and not where it is left out.
+
 ## Issue
 
 An argument that is left out takes the default of its type, as

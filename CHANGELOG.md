@@ -4,6 +4,29 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 
 ## Unreleased
 
+### Breaking changes
+
+- Every field and parameter of a constructor must be given, unless its declaration marks it as optional with `?:`, as in
+  `enum Server = Server { host: String, port?: Nat };` and `enum Image = Image(String, width?: Nat, alt: String);`.
+  Before, any named parameter of a tuple could be left out, so a schema whose values leave some out has to mark those
+  parameters. The error is `Missing argument alt in Image`.
+- An optional part whose type has no default that can be used is an error where it is declared, whether or not anything
+  leaves it out. So `when?: Date` is refused, and so is `x?: T`, where `T` is a type parameter. Use an `Option`.
+- An untyped `query` that asks for a field that a constructor does not give now says that the field may have been left
+  to its default, and to supply the types. It said that the record has no such field.
+- Code that `codegen` generated has to be generated again. In the API of `constructo-runtime`, `codec::arguments` takes
+  whether each parameter is optional with its name, `codec::no_default` takes the whole name of the part, such as
+  `argument width`, and `validate::Body::Record` and `validate::Body::Tuple` say whether each part is optional. `Field`
+  and `Parameter` of the syntax tree have the new field `optional`, and `Tok` the new variant `QuestionColon`.
+- In the API of the crate `constructo`, `codegen::model::Field` and `codegen::model::Parameter` have the new field
+  `optional`.
+
+### Added
+
+- A field of a record with a constructor can be optional, and then takes the default of its type where it is left out,
+  as an argument of a tuple does. `query`, `convert` and generated code all follow this. A record without a constructor
+  has no optional fields.
+
 ### Fixed
 
 - A typed `query` hardly checked the constructors that it built values with, so `Box { w: 3.0 }` was written for

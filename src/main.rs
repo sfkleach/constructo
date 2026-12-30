@@ -171,7 +171,7 @@ struct TypingArgs {
     #[arg(long, value_name = "N")]
     infer_limit: Option<usize>,
 
-    /// The most nodes that the default value of an omitted argument may have [default: 10000]
+    /// The most nodes that the default value of an omitted argument or field may have [default: 10000]
     #[arg(long, value_name = "N")]
     default_limit: Option<usize>,
 

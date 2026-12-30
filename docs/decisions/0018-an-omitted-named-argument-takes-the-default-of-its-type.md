@@ -1,5 +1,10 @@
 # 0018 - An omitted named argument takes the default of its type, 2026-10-24
 
+> Amended by [decision 72](0072-a-part-of-a-constructor-is-mandatory-unless-it-is-marked-optional.md):
+> only a part that is marked with `?:` may be left out, which a
+> field of a record can be too, and a default that cannot be used is an error at the declaration, unless it is only too
+> large.
+
 ## Issue
 
 **Fork.** A constructor with many named parameters, such as `Image`, is tedious to write out when most of the values

@@ -117,7 +117,8 @@ So `Ping()` is a tuple with no values and `Pong {}` is a record with no fields, 
 for a bare `Ping`. The array form is a form of its own, and `Items([1, 2])` is not accepted for it, nor `Items[1, 2]`
 for a tuple that takes an array.
 
-**Records.** The fields of the value must be those of the declaration, as a set, in any order. `Duplicate field X`,
+**Records.** The fields of the value must be those of the declaration, as a set, in any order, except that one that is
+[marked as optional](#optional-parts) may be left out. `Duplicate field X`,
 `Unknown field X in NAME` and `Missing field X in NAME` are the errors, where NAME is the constructor, or `record` for
 the fields of an untagged record. The position of a missing field is that of the record.
 
@@ -127,17 +128,32 @@ the fields of an untagged record. The position of a missing field is that of the
   parameters, and the named ones may then follow in any order.
 - An argument can only be given once, whether by position or by name: `Argument x is given more than once in NAME`. A
   name that is not a parameter is `Unknown argument z in NAME`.
-- A parameter that has a name may be left out, as the next section says. A parameter that has no name must be
-  supplied, or else `Constructor NAME takes N value(s) but has M` is reported.
+- A parameter that is [marked as optional](#optional-parts) may be left out. Any other must be supplied, or else
+  `Missing argument x in NAME` is reported, or `Constructor NAME takes N value(s) but has M` if it has no name.
 - The names of the parameters are not part of the type. They only decide which parameter an argument is for.
 
 **Arrays.** Every element must fit the one element type of the declaration. The elements are plain values, with no
 names.
 
-### Omitted arguments
+### Optional parts
 
-An argument that is left out takes the default value of the type of its parameter. The default depends on the type
-alone:
+A field or a parameter of a constructor is mandatory unless it is marked as optional, with `?:` in place of its `:`:
+
+```
+enum Server = Server { host: String, port?: Nat };
+enum Image = Image(String, width?: Nat, alt: String);
+```
+
+So `Server { host: "a" }` and `Image("a.png", alt: "A")` are accepted, and `Image("a.png", 640)` is `Missing argument
+alt in Image`. Only a part with a name can be optional, and a record without a constructor has no optional fields. The
+two kinds can be in any order. See
+[decision 72](../decisions/0072-a-part-of-a-constructor-is-mandatory-unless-it-is-marked-optional.md).
+
+`port?: Nat` is not `port: Nat?`. The first may be left out, and is then `0`. The second must be given, even if only as
+`None`.
+
+An optional part that is left out takes the default value of its type. The default depends on the type alone, and is
+made with every part of a constructor, mandatory or optional:
 
 | Type                                 | Default                                                              |
 |--------------------------------------|----------------------------------------------------------------------|
@@ -169,12 +185,13 @@ A message starts with `Field` for a field. The default of an `Option` is always 
 except under `--no-prelude`. A type that is never defaulted is not affected. The type parameters of the enum are left
 open, so `x?: T` is an error, but `x?: [T]` and `x?: Option<T>` are not, as their defaults do not depend on `T`.
 
-Only the size of a default is checked where the argument is omitted, since the limit is a setting of the run:
-`The default value of T has more than N nodes, which is too large; give argument x or raise --default-limit`.
+Only the size of a default is checked where the part is left out, since the limit is a setting of the run:
+`The default value of T has more than N nodes, which is too large; give argument x or raise --default-limit`,
+or `give field x` for a field.
 
-The size of a default is the number of values in it, counted without building it. The limit is applied to each omitted
-argument, and `--default-limit=N` sets it, with 10,000 as the default. An enum whose first constructor contains the enum
-has no default, so write the base case first, as in `enum List<T> = Nil, Cons { head: T, tail: List<T> };`.
+The size of a default is the number of values in it, counted without building it. The limit is applied to each part that
+is left out, and `--default-limit=N` sets it, with 10,000 as the default. An enum whose first constructor contains the
+enum has no default, so write the base case first, as in `enum List<T> = Nil, Cons { head: T, tail: List<T> };`.
 
 ## Generic types
 
@@ -299,8 +316,8 @@ The error has the note `in the where of C`. These checks come after those of the
 ### Validating values
 
 A value that has passed the type check is validated from the inside out: the clause of a constructor is evaluated once
-the values inside it have passed, so it can rely on them. Omitted arguments have their defaults, consts their values and
-numbers the types of their places. `--no-type-check` skips validation.
+the values inside it have passed, so it can rely on them. Parts that are left out have their defaults, consts their
+values and numbers the types of their places. `--no-type-check` skips validation.
 
 A clause is split at the `and` and `&&` that are at its top, and the parts are evaluated in order. The first that is
 false is reported at the value, with its text, the values that it was given, and where it is:
@@ -319,9 +336,10 @@ password that fails it.
 
 ### Defaults and consts
 
-A default is validated where an argument is left out, and the message has the note `in the default of an argument that C
-leaves out`. A type that is never defaulted is not affected, so `Span(lo: Nat, hi: Nat) where lo < hi` is legal although
-`Span(0, 0)` fails it.
+The default of an optional part is validated where the part is declared, as [above](#optional-parts). A type that is
+never defaulted is not affected, so `Span(lo: Nat, hi: Nat) where lo < hi` is legal although `Span(0, 0)` fails it, and
+`during?: Span` is an error. The clause of a constructor sees the defaults of the parts that a value leaves out, so if
+`lo` and `hi` are optional in `Span`, the value `Span()` fails.
 
 Every const is validated when its types file is read, whether or not it is used, with the note `in the const x`. A const
 is validated after those that it needs, and one that needs itself is an error: `The const origin cannot be validated,

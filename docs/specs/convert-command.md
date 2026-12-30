@@ -182,7 +182,7 @@ the lines are the elements of the array that `--to-array` gives for `json-exact`
 
 `--to=json-typed` writes natural JSON, in the shapes that serde writes for the Rust types that the declarations would
 be, so that a program that reads such JSON can read it. What a value is written as depends on its type, which is why the
-types are needed. They decide whether `5` is `5` or `5.0`, what an omitted argument is, and which names are `Bool` and
+types are needed. They decide whether `5` is `5` or `5.0`, what an omitted part is, and which names are `Bool` and
 `Option`. See [decision 37](../decisions/0037-typed-json-follows-serde.md).
 
 ### Inputs and checking
@@ -209,7 +209,7 @@ formats that need no types, `json-exact`, `jsonl-exact` and `xml`, validate noth
 | `--widening`, `--no-widening`     | Whether a `Nat` fits where an `Int` or `Float` is.       |
 | `--allow-refs`, `--no-allow-refs` | Whether the value of a const may name another const.     |
 | `--infer-limit=N`                 | The most nodes that the type of a const may have.        |
-| `--default-limit=N`               | The most nodes that an omitted argument's default has.   |
+| `--default-limit=N`               | The most nodes that the default of an omitted part has.  |
 | `--dev`, `--no-dev`               | Whether imported folders are left out of the lock check. |
 | `-x`, `--no-experimental`         | The experimental features of the syntax.                 |
 
@@ -252,7 +252,8 @@ for the check command.
   variant, and one with none is `[]`.
 - **Records.** The fields are written in the order of the declaration, wherever they were written. An untagged record
   has the type that its value gives it, so it keeps the order that it was written in, and a field of the type
-  `{ w: Float, h: Float }` has the order of that type.
+  `{ w: Float, h: Float }` has the order of that type. An optional field of a constructor that was left out is written
+  as its default, in its place in the declaration.
 - **Numbers.** A number is written as the text that it was written as, so that one of any size is exact, and what a
   reader can hold is the reader's limit. A `+` is dropped and so are the zeros in front of the whole part, since JSON
   allows neither (`+5` is `5` and `007` is `7`). A number in a `Float` slot that has no point or exponent gets `.0`, so
@@ -267,13 +268,12 @@ for the check command.
 - **`Some(None)`.** An `Option` inside an `Option` is written as the one that is inside, and `Some(None)` would be read
   back as `None`, so it is an error: `Some(None) cannot be written as JSON, since it would read back as None`, at the
   value, with exit code 1. `Some(null)` is the same, since `null` is `None`.
-- **Omitted arguments.** The default of a type is the zero of a number (`0`, `0`, `0.0`), the empty string, midnight
+- **Omitted parts.** Only a field or parameter that is [marked as optional](type-checking.md#optional-parts) can be left
+  out. The default of a type is the zero of a number (`0`, `0`, `0.0`), the empty string, midnight
   for a `TimeOfDay` (`"00:00:00"`), the empty array, the record of the defaults of the fields, and the first
   constructor of an enum with the defaults of its fields, as
-  [decision 18](../decisions/0018-an-omitted-named-argument-takes-the-default-of-its-type.md) says. A `Date`, a
-  `DateTime` and an `OffsetDateTime` have no default, and leaving one out is an error at the value, `Type Date has no
-  default value`. For `Bool` that
-  is `false`, for `Option` it is `null`, and a one-parameter tuple is written as its one value.
+  [decision 18](../decisions/0018-an-omitted-named-argument-takes-the-default-of-its-type.md) says. For `Bool` that is
+  `false`, for `Option` it is `null`, and a one-parameter tuple is written as its one value.
 - **Consts.** A reference to a const is replaced by its value, which is checked again against the type that the
   reference has, so that it is written for that type. `five`, where `const five = 5;`, is `5` on its own and `5.0` where
   a `Float` is expected. Each reference to a generic const is written for its own type.
@@ -284,9 +284,9 @@ Besides the errors of the check, the encoding refuses a value that is nested mor
 consts that it refers to: `The value is nested too deeply to convert`. A chain of consts is as deep as it is long, so a
 very long one is refused and not followed. It also refuses a value of more than 1,000,000 nodes in all, counting
 every reference to a const as the whole of the value of the const, and the nodes of the default of every omitted
-argument as well: `The value is too large to convert`. Without this, a const that refers twice to another, and so on
+part as well: `The value is too large to convert`. Without this, a const that refers twice to another, and so on
 for a few dozen levels, would be written out as billions of nodes, and so would a const that is used many times with an
-omitted argument whose default is large, though each default is under the limit of `--default-limit`.
+omitted part whose default is large, though each default is under the limit of `--default-limit`.
 Nothing else is an error: a value that has passed the check has a JSON form.
 
 ## The format `jsonl-typed`
@@ -504,12 +504,13 @@ in the JSON.
   every spelling that the literal accepts is accepted, and its text is kept: `"2026-12-03 14:30z"` for an
   `OffsetDateTime` is `OffsetDateTime@"2026-12-03 14:30z"`. A string that is not valid is an error at the string,
   `Invalid Date`, and anything other than a string is `Expected a string for Date, found a number`.
-- **Keys are strict.** A record, and a constructor with a record, has exactly the fields that the type gives, in any
-  order, and the values are written in the order of the JSON. An unknown key is an error at the key, which lists the
-  fields, a repeated key is an error at the second, and a missing field is an error at the object. Omitting a field
-  cannot be left to a default, since the types require every field of a record. A tuple that ends in named parameters
-  may be short of them, and they take their defaults as in the data-values, which the check decides. A tuple that is
-  short of the others is refused by the check, and is reported at the value.
+- **Keys are strict.** A record, and a constructor with a record, has the fields that the type gives and no other, in
+  any order, and the values are written in the order of the JSON. An unknown key is an error at the key, which lists the
+  fields, a repeated key is an error at the second, and a missing field is an error at the object. A field that is
+  [marked as optional](type-checking.md#optional-parts) in a constructor may be missing, and is then left out of the
+  value that is written. A tuple that ends in optional parameters may be short of them in the same way. One that is
+  short of any other parameter is refused by the check, as `Missing argument alt in Image`, and is reported at the
+  value.
 - **A name** is written in the shortest form in which the root project can write it, which `check` accepts in that
   project:
   - bare, if it is in scope there, as `Circle`;
@@ -523,7 +524,7 @@ in the JSON.
   group, or renames or hides them.
 - **Each value is checked** against the type before it is written, with the same check as `check`, so what is written
   is accepted by `check` with the same types. A problem that the JSON alone cannot show, such as an omitted
-  argument that has no default, is found by that check and is reported at the value.
+  argument that is not optional, is found by that check and is reported at the value.
 - **Errors** are at the line and the column of the JSON that is wrong, and say what was expected and what was found:
   `Expected a string for String, found a number`.
 

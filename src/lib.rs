@@ -162,8 +162,8 @@ pub struct CheckOptions {
     /// The most nodes that the type inferred for a const may have, so that a value with an exponentially large type is
     /// refused instead of taking all the time and memory there is.
     pub infer_limit: usize,
-    /// The most nodes that the default value of an omitted argument may have, so that a default that is huge when
-    /// written out is refused.
+    /// The most nodes that the default value of an omitted argument or field may have, so that a default that is
+    /// huge when written out is refused.
     pub default_limit: usize,
     /// The experimental features of the syntax that are switched on.
     pub experimental: Experimental,

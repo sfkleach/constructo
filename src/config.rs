@@ -174,7 +174,7 @@ impl Config {
                     ),
                     Key::new(
                         "default-limit",
-                        "The most nodes that the default value of an omitted argument may have.",
+                        "The most nodes that the default value of an omitted argument or field may have.",
                         options.default_limit,
                     ),
                     Key::new(

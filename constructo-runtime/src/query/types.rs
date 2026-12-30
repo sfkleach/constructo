@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 /// What the gathering of the declarations asks of the check that read them.
 pub trait ConstScope {
-    /// The most nodes that the default value of an omitted argument may have.
+    /// The most nodes that the default value of an omitted argument or field may have.
     fn default_limit(&self) -> usize;
 
     /// The inferred type of a const that was declared without one, with the number of types that it leaves open.
@@ -69,7 +69,7 @@ impl Types {
         types
     }
 
-    /// Sets the most nodes that the default value of an omitted argument may have.
+    /// Sets the most nodes that the default value of an omitted argument or field may have.
     pub fn set_default_limit(&mut self, limit: usize) {
         self.default_limit = limit;
     }

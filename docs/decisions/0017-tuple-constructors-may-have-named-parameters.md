@@ -1,5 +1,9 @@
 # 0017 - Tuple constructors may have named parameters, 2026-10-23
 
+> Amended by [decision 72](0072-a-part-of-a-constructor-is-mandatory-unless-it-is-marked-optional.md):
+> a named parameter may be left out only if it is marked with `?:`, and that
+> decision gives the reason for allowing a named parameter to be given by position.
+
 ## Issue
 
 **Fork.** The parameters of a tuple constructor are only identified by position, so a constructor with many parameters

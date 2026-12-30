@@ -50,8 +50,8 @@ untyped query, since they would do nothing.
   `--type=TYPE`, every value is checked against the type, which is any type of
   the root project, such as `Shape`, `[Shape]` or `Option<Shape>`, as for
   `convert --from=json-typed`. Without it, a value has the type that the check
-  infers for it, so that `Pair(1)` of `enum Pair<T> = Pair(T, other: T);` is a
-  `Pair<Nat>`, whose omitted `other` is `0`, and `[1, 2.5]` is a `[Float]`. A
+  infers for it, so that `Pair(1)` of `enum Pair<T> = Pair(T, others?: [T]);`
+  is a `Pair<Nat>`, whose omitted `others` is `[]`, and `[1, 2.5]` is a `[Float]`. A
   type that the value leaves open, such as the `T` of `None`, stays unknown.
   Each value is also [validated](type-checking.md#where-clauses) against the
   `where` clauses of the types, with `--type` or without. The values that the
@@ -89,7 +89,7 @@ own. How a query is written is given by the
   it, and a child of another type is walked like any other. An array is walked with `iter()`. A walk may visit at most
   `--walk-factor` times the number of nodes of the input value that it started from, which is 2 if the option is not
   given, and every value, part of a value and constructor is a node, including, in a typed query, the default of an
-  argument that is left out of a tuple, and the value of a const in place of its name. The children that wait to be
+  part that is left out of a constructor, and the value of a const in place of its name. The children that wait to be
   visited may not have more nodes than that between them either, and all the children of a value are made and counted
   before any of them is yielded, so a later child that is too large, or that fails, stops `take` or `find` before it
   receives an earlier valid one. This stops a closure that doubles a value at each step, such as `|n| [{ a: n, b: n }]`,
@@ -261,20 +261,22 @@ type-checked. What the expression fixes is checked before any value is read, so
 `if v.ok then 1 else "failed" endif` is refused. What comes from the data is
 checked as each value arrives, by its kind, and a mismatch is an error at that
 value. Without the types, constructor names match by their exact text, a named
-argument that is not written by name, a const, and the default of an omitted
-argument cannot be known, and asking for one is an error that says to supply the
-types.
+argument that is not written by name, a const, and a field or argument that is
+left to its default cannot be known, and asking for one is an error that says to
+supply the types. So `s.port` on `Server { host: "a" }` is `This Server does not
+give port, and without the types it cannot be known whether it is left to its
+default`.
 
-Typed, a named argument is found however it was written, an omitted one takes
-its default, a const is seen into, a number takes the kind of its place, so a
-`5` in a `Float` field is a `Float`, and the constructor names of the query are
+Typed, a named argument is found however it was written, a field or argument
+that is left out takes its default, a const is seen into, a number takes the
+kind of its place, so a `5` in a `Float` field is a `Float`, and the constructor names of the query are
 resolved as a values file of the root project would resolve them, so an unknown
 one is an error. An array that the query makes, with `[...]` or `collect`, has
 the join of the types of its elements, as the types give `[1, 2.5]` the type
 `[Float]`, so collecting an `[Int]` and a `[Float]` makes a `[[Float]]`.
 `update` checks that the new value fits, by its type as well as its value, so
-`const h: Float = 5` does not fit a `Nat` field, and an omitted argument that it
-changes is written by name.
+`const h: Float = 5` does not fit a `Nat` field, and a field or argument that was
+left out and that it changes is written by name.
 
 A typed query may also name a const of the types in an expression, as `origin`
 or `shapes::origin`: a name that no pattern binds is a const, and a binding
@@ -288,7 +290,8 @@ supply the types. `true`, `false` and `null` are values of the query in both.
 
 A constructor that a typed query builds a value with must be used as it is
 declared, with `--type` or without: in the form that it has, with every field
-or argument that it requires and no other, and each of its type. So for
+or argument that is not [optional](type-checking.md#optional-parts) and no
+unknown one, and each of its type. So for
 `enum Box = Box { w: Float, h: Float };`, `Box { w: 3.0 }` is refused with
 `Missing field h in Box`, and `Box { w: 3.0, h: "x" }` with `The field h of Box
 is given a String, which does not fit its type, Float`. A record with a `..base`
