@@ -7,7 +7,6 @@ use crate::codec::Step;
 use crate::parser::Parsed;
 use crate::query::lexer::{Lexer, Tok, Token};
 use crate::query::types::ConstScope;
-use std::collections::HashSet;
 
 /// The most characters of a value that a message shows.
 const SHOWN_VALUE: usize = 60;
@@ -234,7 +233,10 @@ impl Validator {
             ValueKind::Tagged { name, body } => {
                 match body {
                     None => {}
-                    Some(TaggedBody::Record(members)) => self.members(item, members)?,
+                    Some(TaggedBody::Record(members)) => {
+                        self.members(item, members)?;
+                        self.left_out_fields(item, name, members)?;
+                    }
                     Some(TaggedBody::Array(items)) => self.elements(item, items)?,
                     Some(TaggedBody::Tuple(args)) => self.arguments(item, name, args)?,
                 }
@@ -257,6 +259,22 @@ impl Validator {
             let outcome = self.walk(&typed_part(item, at, &m.value, field_type(item, &m.name)));
             outcome.map_err(self.out_of(Step::Field(m.name.clone())))
         })
+    }
+
+    /// Walks the default of each field that was left out of a constructor.
+    fn left_out_fields(&mut self, item: &Item, ctor: &str, members: &[Member]) -> Checked {
+        for (name, ty) in self.typing.types.optional_fields(ctor, item.ty.as_ref()) {
+            if members.iter().any(|m| m.name == name) {
+                continue;
+            }
+            let child = default_of(item, ty).map_err(|e| failure(item, e))?;
+            let outcome = self.walk(&child).map_err(self.out_of(Step::Field(name)));
+            outcome.map_err(|mut e| {
+                add_note(&mut e, format!("in the default of a field that {} leaves out", ctor));
+                e
+            })?;
+        }
+        Ok(())
     }
 
     /// Walks every parameter of a tuple constructor, with its default if it was left out.

@@ -1494,6 +1494,161 @@ fn a_where_must_give_the_arguments_that_are_not_optional() {
     assert!(found[0].contains("Missing argument y in Pt"), "{:?}", found);
 }
 
+const SERVER: &str = "enum Server = Server { host: String, port?: Nat, tags?: [String], at?: { x: Nat, y: Nat } };\n\
+                      enum Holder = Holder { server?: Server };";
+
+#[test]
+fn a_field_that_is_left_out_cannot_be_read_without_the_types() {
+    let input = "Server { host: \"a\" };";
+    for text in ["#values.map(|s| s.port)", "#values.map(|s| s.update(|s| s.port = 1))"] {
+        let e = err(input, text);
+        assert!(
+            e.contains(
+                "This Server does not give port, and without the types it cannot be known whether it is left to its \
+                 default; supply the types"
+            ),
+            "{}: {}",
+            text,
+            e
+        );
+    }
+    let e = err(input, "#values.filter_match(|Server { port, .. }| port)");
+    assert!(e.contains("This Server does not give port"), "{}", e);
+    // Only the text is there to compare, or to match.
+    assert_eq!(
+        ok(input, "#values.map(|s| s == Server { host: \"a\", port: 0 })"),
+        "false;"
+    );
+    assert_eq!(ok(input, "#values.filter_match(|Server { host }| host)"), "\"a\";");
+    // A bare record has no optional fields.
+    let e = err("{ host: \"a\" };", "#values.map(|s| s.port)");
+    assert!(e.contains("This record has no field port"), "{}", e);
+}
+
+#[test]
+fn typed_a_field_that_is_left_out_is_its_default() {
+    let input = "Server { host: \"a\" };";
+    for (text, expected) in [
+        ("s.port", "0;"),
+        ("s.tags.len()", "0;"),
+        ("s.at.y", "0;"),
+        ("Server { host: \"b\" }.port", "0;"),
+        ("Holder {}.server.port", "0;"),
+        // It is still left out where the value is written.
+        ("s", "Server { host: \"a\" };"),
+        ("Server { host: \"b\", ..s }", "Server { host: \"b\" };"),
+        ("Holder { server: s }", "Holder { server: Server { host: \"a\" } };"),
+    ] {
+        let text = format!("#values.map(|s| {})", text);
+        assert_eq!(typed_ok(SERVER, input, &text), expected, "{}", text);
+    }
+}
+
+#[test]
+fn typed_an_update_adds_a_field_that_is_left_out() {
+    let input = "Server { host: \"a\" };";
+    for (path, expected) in [
+        ("s.port = 8", "Server { host: \"a\", port: 8 };"),
+        ("s.port += 1", "Server { host: \"a\", port: 1 };"),
+        ("s.at.y = 2", "Server { host: \"a\", at: { x: 0, y: 2 } };"),
+    ] {
+        let text = format!("#values.map(|s| s.update(|s| {}))", path);
+        assert_eq!(typed_ok(SERVER, input, &text), expected, "{}", path);
+    }
+    assert_eq!(
+        typed_ok(SERVER, "Holder {};", "#values.map(|h| h.update(|h| h.server.port = 2))"),
+        "Holder { server: Server { host: \"\", port: 2, tags: [], at: { x: 0, y: 0 } } };"
+    );
+    let e = typed_err(SERVER, input, "#values.map(|s| s.update(|s| s.port = \"x\"))");
+    assert!(e.contains("does not fit where it goes, which is of type Nat"), "{}", e);
+}
+
+#[test]
+fn typed_a_pattern_sees_a_field_that_is_left_out() {
+    let input = "Server { host: \"a\" };";
+    let text = "#values.filter_match(|Server { host, port, tags, at }| [port, at.x])";
+    assert_eq!(typed_ok(SERVER, input, text), "[0, 0];");
+    let text = "#values.map(|s| matches!(s, Server { port: 0, .. }))";
+    assert_eq!(typed_ok(SERVER, input, text), "true;");
+    let e = typed_err(SERVER, input, "#values.filter_match(|Server { host, port, at }| port)");
+    assert!(
+        e.contains("This has the field tags, which the pattern does not mention; add .. to ignore it"),
+        "{}",
+        e
+    );
+}
+
+#[test]
+fn typed_a_field_that_is_left_out_equals_its_default() {
+    let input = "Server { host: \"a\" };";
+    for (other, expected) in [
+        ("Server { host: \"a\" }", "true;"),
+        ("Server { port: 0, host: \"a\" }", "true;"),
+        ("Server { host: \"a\", tags: [], at: { y: 0, x: 0 } }", "true;"),
+        ("Server { host: \"a\", port: 1 }", "false;"),
+        ("Server { host: \"b\" }", "false;"),
+    ] {
+        for text in [format!("s == {}", other), format!("{} == s", other)] {
+            let text = format!("#values.map(|s| {})", text);
+            assert_eq!(typed_ok(SERVER, input, &text), expected, "{}", text);
+        }
+    }
+    // Each side leaves out a field that the other gives.
+    let text = "#values.map(|s| s == Server { host: \"a\", tags: [] })";
+    assert_eq!(typed_ok(SERVER, "Server { host: \"a\", port: 0 };", text), "true;");
+}
+
+#[test]
+fn typed_a_value_that_leaves_out_a_field_fits_its_type() {
+    let types = "enum Server = Server { host: String, port?: Nat };\nenum H = H { all: [Server] };";
+    let input = "H { all: [] };";
+    let text = "#values.map(|h| h.update(|h| h.all = [Server { host: \"a\" }]))";
+    assert_eq!(typed_ok(types, input, text), "H { all: [Server { host: \"a\" }] };");
+    let text = "#values.map(|h| h.update(|h| h.all = [Server { port: 1 }]))";
+    let e = typed_err(types, input, text);
+    assert!(e.contains("Missing field host in Server"), "{}", e);
+}
+
+#[test]
+fn a_field_that_is_left_out_counts_as_a_node_of_the_walk() {
+    // With the factor 1 the walk may visit as many values as there are nodes, so the default leaves must be counted.
+    let types = "enum Node = Leaf, Branch { left?: Node, right?: Node };";
+    let walk = "#values.walk_match(|Branch { left, right }| [left, right]).count()";
+    for input in [
+        "Branch {};",
+        "Branch { right: Leaf };",
+        "Branch { left: Leaf, right: Leaf };",
+    ] {
+        let count = with_walk_factor(1, || typed(types, input, walk, Some("Node")));
+        assert_eq!(count.unwrap(), "3;", "{}", input);
+    }
+}
+
+#[test]
+fn a_where_reads_a_field_that_is_left_out() {
+    let types = "enum S = S { host: String, port?: Nat } where port < 10 and self.port != 5;";
+    assert_eq!(
+        validation(types, "[S { host: \"a\" }, S { host: \"a\", port: 9 }];"),
+        ""
+    );
+    assert!(validation(types, "S { host: \"a\", port: 5 };").contains("S fails its where clause"));
+    let types = "enum S = S { lo?: Nat, hi: Nat } where lo < hi;";
+    let found = validation(types, "S { hi: 0 };");
+    assert!(found.contains("lo < hi, with lo = 0, hi = 0"), "{}", found);
+}
+
+#[test]
+fn the_default_of_a_field_that_is_left_out_is_validated() {
+    let types = "enum Span = Span(lo: Nat, hi: Nat) where lo < hi;\nenum W = W { at?: Span };";
+    let found = validation(types, "[W {}, W { at: Span(1, 2) }];");
+    assert!(
+        found.starts_with("1:2 Span fails") && found.contains("in the default of a field that W leaves out"),
+        "{}",
+        found
+    );
+    assert_eq!(validation(types, "W { at: Span(1, 2) };"), "");
+}
+
 #[test]
 fn a_where_cannot_build_a_constructor_that_is_not_as_it_is_declared() {
     let found = types_errors("enum Pt = Pt(Nat, Nat); enum E = E(p: Pt) where p != Pt(1);");
@@ -1871,7 +2026,11 @@ fn walk_match_accepts_a_plain_name_and_matches_inside() {
 #[test]
 fn a_missing_field_is_not_taken_for_no_children() {
     let e = err(TREE, "#values.walk_match(|n| [n.left, n.right]).count()");
-    assert!(e.contains("has no field left"), "{}", e);
+    assert!(
+        e.contains("This Leaf does not give left, and without the types"),
+        "{}",
+        e
+    );
 }
 
 #[test]

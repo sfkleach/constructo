@@ -1,0 +1,3 @@
+Server { host: "a" };
+Server { host: "a", tags: ["x"] };
+Server { port: 80, host: "a", backup: Some(Server { host: "b" }) };

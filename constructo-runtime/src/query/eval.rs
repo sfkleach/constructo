@@ -16,7 +16,7 @@ use crate::typing::TemporalType;
 use crate::typing::{bind_arguments, Ty};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub mod where_check;
@@ -916,16 +916,10 @@ fn argument(of: &Item, ctor: &str, args: &[Argument], param: Param) -> R<Item> {
                 },
             };
             let (targets, _) = bind_arguments(of.value.pos, ctor, &params, args).or_else(|e| at_item(of, e.message))?;
-            let ty = Some(tys[index].clone()).filter(known);
+            let ty = tys[index].clone();
             return match targets.iter().position(|t| *t == index) {
-                Some(at) => Ok(typed_part(of, at, &args[at].value, ty)),
-                None => {
-                    let default = typing
-                        .types
-                        .default_value(&tys[index], of.value.pos)
-                        .or_else(|m| at_item(of, m))?;
-                    Ok(beside(of, &default, ty))
-                }
+                Some(at) => Ok(typed_part(of, at, &args[at].value, Some(ty).filter(known))),
+                None => default_of(of, ty),
             };
         }
     }
@@ -957,6 +951,43 @@ fn argument(of: &Item, ctor: &str, args: &[Argument], param: Param) -> R<Item> {
                 ),
             ),
         },
+    }
+}
+
+/// The default of a part of a constructor that was left out, whose type is given.
+fn default_of(of: &Item, ty: Ty) -> R<Item> {
+    let Some(typing) = typing() else {
+        return at_item(of, "A default cannot be worked out without the types");
+    };
+    let default = typing
+        .types
+        .default_value(&ty, of.value.pos)
+        .or_else(|m| at_item(of, m))?;
+    Ok(beside(of, &default, Some(ty).filter(known)))
+}
+
+/// A field that a record does not have a member for: its default if it is one that the constructor may leave out, and
+/// `None` if there is no such field. Without the types it is an error for a constructor, since the field may have been
+/// left out. A bare record has every field that it is declared with.
+fn left_out_field(of: &Item, name: &str) -> R<Option<Item>> {
+    let ValueKind::Tagged { name: ctor, .. } = &of.value.kind else {
+        return Ok(None);
+    };
+    let Some(typing) = typing() else {
+        return at_item(
+            of,
+            format!(
+                "This {} does not give {}, and without the types it cannot be known whether it is left to its \
+                 default; supply the types",
+                shown(ctor),
+                name
+            ),
+        );
+    };
+    let optional = typing.types.optional_fields(ctor, of.ty.as_ref());
+    match optional.into_iter().find(|(field, _)| field == name) {
+        Some((_, ty)) => default_of(of, ty).map(Some),
+        None => Ok(None),
     }
 }
 
@@ -1004,7 +1035,10 @@ fn field(of: &Item, name: &str) -> R<Item> {
     };
     match members.iter().position(|m| m.name == name) {
         Some(at) => Ok(typed_part(of, at, &members[at].value, field_type(of, name))),
-        None => at_item(of, format!("This record has no field {}", name)),
+        None => match left_out_field(of, name)? {
+            Some(default) => Ok(default),
+            None => at_item(of, format!("This record has no field {}", name)),
+        },
     }
 }
 
@@ -1353,9 +1387,9 @@ fn nodes(value: &Value) -> usize {
     }
 }
 
-/// The number of nodes in a value that a typed query reads, which counts the default of an argument that is left out
-/// of a tuple, and the value of a const in place of its name, since the query finds them as it finds what is written.
-/// Untyped, or where a type is not known, it is the count of the nodes that are written.
+/// The number of nodes in a value that a typed query reads, which counts the default of an argument or a field that is
+/// left out of a constructor, and the value of a const in place of its name, since the query finds them as it finds
+/// what is written. Untyped, or where a type is not known, it is the count of the nodes that are written.
 fn typed_nodes(value: &Value, ty: Option<&Ty>) -> usize {
     let Some(typing) = typing() else { return nodes(value) };
     if let ValueKind::Tagged { name, body: None } = &value.kind {
@@ -1389,7 +1423,16 @@ fn typed_nodes(value: &Value, ty: Option<&Ty>) -> usize {
         ValueKind::Tagged { name, body } => match body {
             None => 0,
             Some(TaggedBody::Record(members)) => {
-                of_members(members, &typing.types.record_fields(value, ty).unwrap_or_default())
+                let given: HashSet<&str> = members.iter().map(|m| m.name.as_str()).collect();
+                let left_out = typing.types.optional_fields(name, ty).into_iter();
+                left_out
+                    .filter(|(field, _)| !given.contains(field.as_str()))
+                    // A default that cannot be made counts as nothing, since finding the field reports it.
+                    .map(|(_, ty)| typing.types.default_value(&ty, value.pos).map_or(0, |d| nodes(&d)))
+                    .fold(
+                        of_members(members, &typing.types.record_fields(value, ty).unwrap_or_default()),
+                        usize::saturating_add,
+                    )
             }
             Some(TaggedBody::Array(items)) => of_items(items, typing.types.ctor_element(name, ty).filter(known)),
             Some(TaggedBody::Tuple(args)) => {
@@ -1921,7 +1964,19 @@ fn set_path(at: &mut Value, ty: Option<Ty>, origin: Origin, steps: &[Step], new:
                     index = at;
                     &mut ms[at].value
                 }
-                None => return at_item(&here, format!("This record has no field {}", name)),
+                None => {
+                    // An optional field that was left out is given, with the value of its default.
+                    let Some(default) = left_out_field(&here, name)? else {
+                        return at_item(&here, format!("This record has no field {}", name));
+                    };
+                    ms.push(Member {
+                        name: name.clone(),
+                        pos: here.value.pos,
+                        value: default.value,
+                    });
+                    index = ms.len() - 1;
+                    &mut ms[index].value
+                }
             }
         }
         (
@@ -2139,10 +2194,14 @@ fn fits_body(types: &super::types::Types, ctor: &str, ty: &Ty, value: &Value, bo
         None => matches!(types.ctor(ctor), Some((_, v)) if matches!(v.body, crate::ast::VariantBody::Unit)),
         Some(TaggedBody::Record(members)) => match types.ctor_fields(ctor, Some(ty)) {
             Some(fields) => {
-                members.len() == fields.len()
-                    && members
+                let optional = types.optional_fields(ctor, Some(ty));
+                let given = |name: &str| members.iter().any(|m| m.name == name);
+                members
+                    .iter()
+                    .all(|m| fields.iter().any(|(name, t)| *name == m.name && fits(t, &m.value)))
+                    && fields
                         .iter()
-                        .all(|m| fields.iter().any(|(name, t)| *name == m.name && fits(t, &m.value)))
+                        .all(|(name, _)| given(name) || optional.iter().any(|(left_out, _)| left_out == name))
             }
             None => false,
         },
@@ -2479,8 +2538,12 @@ fn sequence(a: &Item, p: &[Value], b: &Item, q: &[Value]) -> R<bool> {
     Ok(true)
 }
 
+/// Whether the members of two records, or of two values of one constructor, are equal. With the types a field that one
+/// of them leaves out is its default, and one that both leave out is equal. Without them only the text is there to
+/// compare.
 fn members(a: &Item, p: &[Member], b: &Item, q: &[Member]) -> R<bool> {
-    if p.len() != q.len() {
+    let defaults = matches!(a.value.kind, ValueKind::Tagged { .. }) && typing().is_some();
+    if p.len() != q.len() && !defaults {
         return Ok(false);
     }
     for (i, m) in p.iter().enumerate() {
@@ -2492,7 +2555,19 @@ fn members(a: &Item, p: &[Member], b: &Item, q: &[Member]) -> R<bool> {
                     return Ok(false);
                 }
             }
-            None => return Ok(false),
+            None if !defaults => return Ok(false),
+            None => match left_out_field(b, &m.name)? {
+                Some(y) if equal(&typed_part(a, i, &m.value, field_type(a, &m.name)), &y)? => {}
+                _ => return Ok(false),
+            },
+        }
+    }
+    if defaults {
+        for (j, n) in q.iter().enumerate().filter(|(_, n)| p.iter().all(|m| m.name != n.name)) {
+            match left_out_field(a, &n.name)? {
+                Some(x) if equal(&x, &typed_part(b, j, &n.value, field_type(b, &n.name)))? => {}
+                _ => return Ok(false),
+            }
         }
     }
     Ok(true)
@@ -2591,26 +2666,32 @@ pub fn bind(pattern: &Pattern, of: &Item, env: &Env) -> R<Option<Env>> {
 
 fn bind_members(fields: &[FieldPat], rest: bool, ms: &[Member], of: &Item, env: &Env) -> R<Option<Env>> {
     if !rest {
-        if let Some(extra) = ms.iter().find(|m| !fields.iter().any(|f| f.name == m.name)) {
+        // Typed, the pattern is against the fields that are declared, so it must mention one that was left out as well.
+        let optional = match (&of.value.kind, typing()) {
+            (ValueKind::Tagged { name, .. }, Some(typing)) => typing.types.optional_fields(name, of.ty.as_ref()),
+            _ => Vec::new(),
+        };
+        let mut names = ms.iter().map(|m| &m.name).chain(optional.iter().map(|(name, _)| name));
+        if let Some(extra) = names.find(|name| !fields.iter().any(|f| f.name == **name)) {
             return at_item(
                 of,
                 format!(
                     "This has the field {}, which the pattern does not mention; add .. to ignore it",
-                    extra.name
+                    extra
                 ),
             );
         }
     }
     let mut env = env.clone();
     for f in fields {
-        let Some(at) = ms.iter().position(|m| m.name == f.name) else {
-            return at_item(of, format!("This has no field {}", f.name));
+        let value = match ms.iter().position(|m| m.name == f.name) {
+            Some(at) => typed_part(of, at, &ms[at].value, field_type(of, &f.name)),
+            None => match left_out_field(of, &f.name)? {
+                Some(default) => default,
+                None => return at_item(of, format!("This has no field {}", f.name)),
+            },
         };
-        match bind(
-            &f.pattern,
-            &typed_part(of, at, &ms[at].value, field_type(of, &f.name)),
-            &env,
-        )? {
+        match bind(&f.pattern, &value, &env)? {
             Some(e) => env = e,
             None => return Ok(None),
         }

@@ -124,6 +124,15 @@ fn valid() -> Vec<(&'static str, Vec<Entry>)> {
                 read!(Cells),
             ],
         ),
+        // The generated code does not know that a field is optional yet.
+        (
+            "omitted-fields.values",
+            vec![
+                refused!(schema::Server),
+                refused!(schema::Server),
+                refused!(schema::Server),
+            ],
+        ),
         ("omitted-named-argument.values", vec![read!(Image)]),
         (
             "prelude-consts.values",

@@ -2424,8 +2424,9 @@ expect_query "walk_match finds the leaves of a tree" "1; 2; 3;" \
     -e '#values.walk_match(|Branch { left, right }| [left, right]).filter_match(|Leaf { n }| n)' "$query_dir/tree.values"
 expect_query "walk_match with the factor 1 visits each node once" "5;" \
     --walk-factor=1 -e '#values.walk_match(|Branch { left, right }| [left, right]).count()' "$query_dir/tree.values"
+no_types="and without the types it cannot be known whether it is left to its default; supply the types"
 expect_query_error "an error at a child of a walk names the file of the child" 1 "" \
-    "ERROR: This record has no field left ($query_dir/tree.values, line 1, col 16)" \
+    "ERROR: This Leaf does not give left, $no_types ($query_dir/tree.values, line 1, col 16)" \
     -e '#values.walk_match(|n| [n.left, n.right]).count()' "$query_dir/tree.values"
 expect_query_error "a walk that never ends is stopped by the factor" 1 "" \
     "ERROR: This walk visited more than 16 values, which is 2 times the 8 nodes" \

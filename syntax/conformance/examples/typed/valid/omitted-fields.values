@@ -1,0 +1,4 @@
+// A field that is marked with `?:` can be left out of a constructor, and takes the default value of its type.
+Server { host: "a" };
+Server { host: "a", tags: ["x"] };
+Server { port: 80, host: "a", backup: Some(Server { host: "b" }) };

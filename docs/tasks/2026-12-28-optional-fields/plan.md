@@ -157,7 +157,8 @@ For each optional field and parameter in each types file, build the default and 
   `None` for one that is missing, and the generated code fills in the default. Bare records keep the present function.
 - **Validation.** `Body::Record` and `Body::Tuple` of the schema carry the marker, and the allowance of step 3 goes.
 - **The harness.** `omitted-mandatory-argument.values` is `Accepted` in `tests/codegen-harness` until this step, as the
-  codec does not refuse it. It becomes `refused!(Cells)`, and `Entry::Accepted` goes.
+  codec does not refuse it. It becomes `refused!(Cells)`, and `Entry::Accepted` goes. The values of
+  `omitted-fields.values`, which are valid, are `refused!` until this step, and become `read!`.
 - **No change** to the Rust types, or to writing, which writes every part.
 - **Tests.** Generate and compile a type with optional fields in `tests/codegen-harness`, and check that a codec and
   `check` give the same message for each error.
