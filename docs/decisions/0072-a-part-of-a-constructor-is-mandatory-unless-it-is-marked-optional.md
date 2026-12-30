@@ -42,8 +42,10 @@ enum Image = Image(String, width?: Nat, alt: String);
   constructor that says what a missing field would be.
 - **A default is fixed by the declaration.** An optional part whose type has no usable default, whatever the reason, is
   an error where it is declared, and the message suggests an `Option`. So `when?: Date` is an error, and so is `x?: T`,
-  as a type parameter has no default, though `x?: [T]` and `x?: Option<T>` are not. The one thing that waits until a
-  part is left out is `--default-limit`, since a setting of the run should not decide whether a declaration is valid.
+  as a type parameter has no default, though `x?: [T]` and `x?: Option<T>` are not. The size of a default waits until
+  a part is left out, since a setting of the run should not decide whether a declaration is valid. There is one
+  exception: a default that is too large or too deep to be built cannot be tried on the `where` clauses, so raising
+  `--default-limit` can show that a declaration is not valid after all.
 - **A named parameter can still be given by position, to avoid stutter.** `Something(Foo(...))` is better than
   `Something(foo: Foo(...))`, where the name repeats what the constructor already says. Decision 17 has the rule without
   this reason. It is also what tells a tuple from a record, which is for values in which every part should carry its

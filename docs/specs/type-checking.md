@@ -181,11 +181,15 @@ optional, whether or not anything leaves it out:
 - `Argument x cannot be optional, as the default value of T is nested more than N levels deep; use Option<T>`, if it is
   nested too deeply.
 
+The `where` clauses are tried on the default itself, so they are not tried if it cannot be built, because it has more
+nodes than `--default-limit` or its values are nested more than 200 levels deep. A clause that a large default fails is
+then not reported until the limit is raised.
+
 A message starts with `Field` for a field. The default of an `Option` is always `None`, which is why it is suggested,
 except under `--no-prelude`. A type that is never defaulted is not affected. The type parameters of the enum are left
 open, so `x?: T` is an error, but `x?: [T]` and `x?: Option<T>` are not, as their defaults do not depend on `T`.
 
-Only the size of a default is checked where the part is left out, since the limit is a setting of the run:
+The size of a default is checked where the part is left out, since the limit is a setting of the run:
 `The default value of T has more than N nodes, which is too large; give argument x or raise --default-limit`,
 or `give field x` for a field.
 
@@ -336,7 +340,8 @@ password that fails it.
 
 ### Defaults and consts
 
-The default of an optional part is validated where the part is declared, as [above](#optional-parts). A type that is
+The default of an optional part is validated where the part is declared, as [above](#optional-parts), unless it is too
+large or too deep to be built. A type that is
 never defaulted is not affected, so `Span(lo: Nat, hi: Nat) where lo < hi` is legal although `Span(0, 0)` fails it, and
 `during?: Span` is an error. The clause of a constructor sees the defaults of the parts that a value leaves out, so if
 `lo` and `hi` are optional in `Span`, the value `Span()` fails.
