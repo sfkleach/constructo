@@ -39,6 +39,17 @@ pub fn known(ty: &Ty) -> bool {
     !matches!(ty, Ty::Var(_) | Ty::Param(_) | Ty::Gen(_))
 }
 
+/// Why the default value of a type was not built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unbuilt {
+    /// It has more nodes than the limit.
+    TooLarge,
+    /// Its values are nested more deeply than the parser reads.
+    TooDeep,
+    /// The type has no default, which the message says.
+    None(String),
+}
+
 impl Types {
     /// Gathers the declarations of the types files, with the types of the consts from the environment that checked
     /// them.
@@ -198,15 +209,28 @@ impl Types {
     /// string and the empty array, the record of the defaults of its fields, and the first constructor of an enum with
     /// the defaults of its fields. The check of the value has found that it can be worked out within the limit.
     pub fn default_value(&self, ty: &Ty, pos: Pos) -> Result<Value, String> {
+        self.build_default(ty, pos).map_err(|why| match why {
+            Unbuilt::TooLarge | Unbuilt::TooDeep => {
+                "The default value of what is left out is too large to work out".to_string()
+            }
+            Unbuilt::None(message) => message,
+        })
+    }
+
+    /// The default value of a type, as `default_value` gives it, for a caller that needs to know why there is none.
+    pub fn build_default(&self, ty: &Ty, pos: Pos) -> Result<Value, Unbuilt> {
         let mut budget = self.default_limit;
         self.default_in(ty, pos, &mut budget, 0)
     }
 
-    fn default_in(&self, ty: &Ty, pos: Pos, budget: &mut usize, depth: u32) -> Result<Value, String> {
+    fn default_in(&self, ty: &Ty, pos: Pos, budget: &mut usize, depth: u32) -> Result<Value, Unbuilt> {
         // The check of the value counted the nodes against the same limit, so these are defensive checks that keep the
         // recursion bounded whatever the declarations are.
-        if *budget == 0 || depth > MAX_DEPTH {
-            return Err("The default value of what is left out is too large to work out".to_string());
+        if depth > MAX_DEPTH {
+            return Err(Unbuilt::TooDeep);
+        }
+        if *budget == 0 {
+            return Err(Unbuilt::TooLarge);
         }
         *budget -= 1;
         let value = |kind| Ok(Value { pos, kind });
@@ -219,8 +243,8 @@ impl Types {
                 text: temporal::TimeOfDay::MIDNIGHT.to_string(),
                 value: temporal::TimeOfDay::MIDNIGHT,
             }),
-            Ty::Temporal(temporal) => Err(format!("Type {} has no default value", temporal.name())),
-            Ty::Regex => Err("Type Regex has no default value".to_string()),
+            Ty::Temporal(temporal) => Err(Unbuilt::None(format!("Type {} has no default value", temporal.name()))),
+            Ty::Regex => Err(Unbuilt::None("Type Regex has no default value".to_string())),
             Ty::Array(_) => value(ValueKind::Array(Vec::new())),
             Ty::Record(fields) => {
                 let mut members = Vec::new();
@@ -235,10 +259,10 @@ impl Types {
             }
             Ty::Enum(name, args) => {
                 let Some(decl) = self.enums.get(name) else {
-                    return Err(format!("Cannot work out the default value of {}", name));
+                    return Err(Unbuilt::None(format!("Cannot work out the default value of {}", name)));
                 };
                 let Some(variant) = decl.variants.first() else {
-                    return Err(format!("Cannot work out the default value of {}", name));
+                    return Err(Unbuilt::None(format!("Cannot work out the default value of {}", name)));
                 };
                 let body = match &variant.body {
                     VariantBody::Unit => None,
@@ -273,7 +297,7 @@ impl Types {
                 })
             }
             // The declaration of an optional part that needs one of these is refused, so this is a defensive check.
-            _ => Err(format!("Type {} has no default value", type_name(ty))),
+            _ => Err(Unbuilt::None(format!("Type {} has no default value", type_name(ty)))),
         }
     }
 }

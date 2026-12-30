@@ -22,9 +22,10 @@ use eval::{eval, Env, Failure, Item, Stream, Val};
 use std::rc::Rc;
 use syntax::Expr;
 
-pub(crate) use eval::where_check::Validator;
+pub(crate) use eval::where_check::{Unproven, Validator};
 pub use eval::Failure as QueryFailure;
 pub use eval::{with_walk_factor, DEFAULT_WALK_FACTOR};
+pub(crate) use types::Unbuilt;
 
 /// Reads a query and checks what it fixes, before any data is read. In a typed query, a name that no pattern binds is
 /// a const of the types.

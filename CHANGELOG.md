@@ -12,6 +12,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   parameters. The error is `Missing argument alt in Image`.
 - An optional part whose type has no default that can be used is an error where it is declared, whether or not anything
   leaves it out. So `when?: Date` is refused, and so is `x?: T`, where `T` is a type parameter. Use an `Option`.
+  It is also an error if the default is too large or too deep for its `where` clause to be tried, and the message then
+  starts with `Cannot tell whether`.
 - An untyped `query` that asks for a field that a constructor does not give now says that the field may have been left
   to its default, and to supply the types. It said that the record has no such field.
 - Code that `codegen` generated has to be generated again. In the API of `constructo-runtime`, `codec::arguments` takes

@@ -2834,6 +2834,111 @@ fn a_default_that_breaks_its_where_is_an_error_where_it_is_declared() {
     );
 }
 
+/// A tree of enums, `L0` to `L13`, on one line. The default of the last has 32,767 nodes, which is over the limit.
+fn large_types() -> String {
+    let mut types = String::from("enum L0 = L0(Nat, Nat);");
+    for n in 1..=13 {
+        types.push_str(&format!(" enum L{n} = L{n}(L{p}, L{p});", n = n, p = n - 1));
+    }
+    types
+}
+
+/// The errors of types with a limit on the nodes of a default, without their positions.
+fn declaration_errors(types: &str, default_limit: usize) -> Vec<String> {
+    let source = crate::Source {
+        name: "a.types".to_string(),
+        text: types.to_string(),
+    };
+    let options = crate::CheckOptions {
+        default_limit,
+        ..Default::default()
+    };
+    let report = crate::check_sources_with(&[source], &options);
+    report.diagnostics.into_iter().map(|d| d.message).collect()
+}
+
+#[test]
+fn a_default_whose_where_cannot_be_tried_is_not_taken_to_pass() {
+    let limit = crate::DEFAULT_VALUE_LIMIT;
+    let types = |clause: &str| {
+        format!(
+            "{} enum Big = Big(l: L13, n: Nat) where {}; enum H = H {{ x?: Big }};",
+            large_types(),
+            clause
+        )
+    };
+    let unknown = "Cannot tell whether field x can be optional, as the default of Big has more than 10000 nodes, so \
+                   its where clause was not tried; raise --default-limit";
+    // The limit decides whether there is an answer, and never what it is.
+    assert_eq!(declaration_errors(&types("n == 0"), limit), [unknown]);
+    assert_eq!(declaration_errors(&types("n > 0"), limit), [unknown]);
+    assert!(declaration_errors(&types("n == 0"), 100_000).is_empty());
+    let failed = declaration_errors(&types("n > 0"), 100_000);
+    assert!(failed[0].starts_with("Field x cannot be optional"), "{:?}", failed);
+    // With the prelude, an `Option` is suggested too.
+    let user = crate::Source {
+        name: "a.types".to_string(),
+        text: types("n == 0"),
+    };
+    let found = crate::check_sources_with(&[crate::prelude_source(), user], &Default::default()).diagnostics;
+    assert_eq!(found[0].message, format!("{} or use Option<Big>", unknown));
+    // The depth has no setting, so there is none to raise.
+    let mut chain = String::from("enum C0 = C0(n: Nat);");
+    for n in 1..250 {
+        chain.push_str(&format!(" enum C{} = C{}(C{});", n, n, n - 1));
+    }
+    let deep = format!(
+        "{} enum Top = Top(n: Nat, c: C249) where n == 0; enum H = H(x?: Top);",
+        chain
+    );
+    assert_eq!(
+        declaration_errors(&deep, limit),
+        ["Cannot tell whether argument x can be optional, as the default of Top is nested more than 200 levels deep, \
+          so its where clause was not tried"]
+    );
+}
+
+#[test]
+fn the_where_of_a_small_part_of_a_large_default_is_tried() {
+    let limit = crate::DEFAULT_VALUE_LIMIT;
+    // Without a clause the size does not matter.
+    let none = format!("{} enum H = H(x?: L13);", large_types());
+    assert!(declaration_errors(&none, limit).is_empty());
+    let part = |clause: &str, holder: &str| {
+        format!(
+            "{} enum Big = Big(l: L13, n: Nat) where n == 0; enum Small = Small(n: Nat) where {}; {}",
+            large_types(),
+            clause,
+            holder
+        )
+    };
+    let beside = "enum H = H(x?: { l: L13, s: Small });";
+    assert!(declaration_errors(&part("n == 0", beside), limit).is_empty());
+    // A clause that fails is reported, even after one that could not be tried, and for each part that it is in.
+    let after = "enum H = H(x?: { b: Big, s: Small }, y?: Small);";
+    let found = declaration_errors(&part("n > 0", after), limit);
+    assert!(
+        found[0].starts_with("Argument x cannot be optional, as the default of Small fails its where clause: n > 0"),
+        "{:?}",
+        found
+    );
+}
+
+#[test]
+fn a_type_with_a_where_that_is_shared_is_only_tried_once() {
+    // There are 2^100 paths to `Small` through the records.
+    let mut types = String::from("enum Small = Small(n: Nat) where n == 0; enum E0<T> = E0(T);");
+    for n in 1..=100 {
+        types.push_str(&format!(
+            " enum E{n}<T> = E{n}(E{p}<{{ a: T, b: T }}>);",
+            n = n,
+            p = n - 1
+        ));
+    }
+    types.push_str(" enum H = H(x?: E100<Small>);");
+    assert!(declaration_errors(&types, crate::DEFAULT_VALUE_LIMIT).is_empty());
+}
+
 #[test]
 fn an_optional_part_with_no_default_is_reported_once_at_its_declaration() {
     let types = "enum Event = Event(title: String, when?: Date);\nconst birthday = Event(\"x\");";
@@ -2869,7 +2974,8 @@ fn an_optional_part_with_no_default_is_reported_once_at_its_declaration() {
 
 #[test]
 fn a_default_over_the_limit_is_an_error_only_where_it_is_left_out() {
-    let types = "enum Big = Big(a: Nat, b: Nat) where a == b;\nenum W = W(n: Nat, big?: Big);";
+    // The clause is not one that the default has to pass, as its size would then matter to the declaration.
+    let types = "enum Big = Big(a: Nat, b: Nat);\nenum W = W(n: Nat, big?: Big) where n > 0;";
     let source = |name: &str, text: &str| crate::Source {
         name: name.to_string(),
         text: text.to_string(),

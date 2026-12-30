@@ -43,9 +43,11 @@ enum Image = Image(String, width?: Nat, alt: String);
 - **A default is fixed by the declaration.** An optional part whose type has no usable default, whatever the reason, is
   an error where it is declared, and the message suggests an `Option`. So `when?: Date` is an error, and so is `x?: T`,
   as a type parameter has no default, though `x?: [T]` and `x?: Option<T>` are not. The size of a default waits until
-  a part is left out, since a setting of the run should not decide whether a declaration is valid. There is one
-  exception: a default that is too large or too deep to be built cannot be tried on the `where` clauses, so raising
-  `--default-limit` can show that a declaration is not valid after all.
+  a part is left out, since a setting of the run should not decide whether a declaration is valid.
+- **A check has three results: correct, incorrect, or that it cannot tell.** A `where` clause cannot be tried on a
+  default that is too large or too deep to be built. `check` promises that what it passes is correct, so not being able
+  to tell is an error, with a message that says so. A limit may decide whether there is an answer, but never what the
+  answer is. Each type in a default is tried on its own, so that this is rare.
 - **A named parameter can still be given by position, to avoid stutter.** `Something(Foo(...))` is better than
   `Something(foo: Foo(...))`, where the name repeats what the constructor already says. Decision 17 has the rule without
   this reason. It is also what tells a tuple from a record, which is for values in which every part should carry its
