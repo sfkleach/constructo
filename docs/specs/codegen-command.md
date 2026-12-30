@@ -46,7 +46,7 @@ codec reads and writes the names and consts of the run and no others.
 | `--widening`, `--no-widening`     | Whether a `Nat` fits where an `Int` or `Float` is, and the codec's default.    |
 | `--allow-refs`, `--no-allow-refs` | Whether the value of a const may name another const.                           |
 | `--infer-limit=N`                 | The most nodes that the type of a const may have.                              |
-| `--default-limit=N`               | The most nodes in an omitted argument's default, and the codec's default.      |
+| `--default-limit=N`               | The most nodes in the default of an omitted part, and the codec's default.     |
 | `--dev`, `--no-dev`               | Whether imported folders are left out of the lock check.                       |
 | `-x`, `--no-experimental`         | The experimental features of the syntax.                                       |
 
@@ -330,25 +330,27 @@ code 1, so that it is not left to fail on the first read: `Rust cannot hold the 
 
 ### Defaults
 
-**An argument that is left out of a tuple takes the default of its type,** as
+**Only a field or parameter that is [marked as optional](type-checking.md#optional-parts) can be left out.** Leaving out
+any other is an error with the message of `check`, as `Missing field host in Server`. The Rust type does not show which
+parts are optional: `port?: Nat` is a `u64`, as `port: Nat` is.
+
+**A part that is left out takes the default of its type,** as
 [decision 18](../decisions/0018-an-omitted-named-argument-takes-the-default-of-its-type.md) says, and as `check` and
 `convert` take it: `0` for a `u64` and an `i64`, `0.0` for an `f64`, the empty `String` and `Vec`, midnight for a
 `TimeOfDay`, `false`, `None`, the `struct` of the defaults of its fields, and the first constructor of an enum with
 the defaults of its own parts. It is the codec's `DefaultValue`, and not Rust's `Default`, whose rules differ.
 
-**A default that cannot be given is an error where the argument is left out,** with the path of the parameter and the
-position of the constructor, and the messages of `check`:
+**A default that cannot be given is an error where the part is left out,** with the path of the part and the position of
+the constructor. An optional part whose type has no default is refused when the code is generated, as `check` refuses
+it, so there are two such errors, which say `field` for a field:
 
-- a type whose default would expand for ever, as an enum whose first constructor leads back to it:
-  `Type List has no default value`;
-- a `Date`, a `DateTime`, an `OffsetDateTime` or a `Regex`, which have no default: `Type Date has no default value`;
 - a default with more nodes than the setting `default_limit`: `The default value of argument items has more than 10000
   nodes, which is too large; give argument items`;
 - a default of an adopted type that its function refuses: `The default value of argument id is refused: "" is not a
   UUID`.
 
-**The writer writes every argument,** by name if the parameter has one, including those that are equal to their
-defaults, so that the text does not depend on the defaults.
+**The writer writes every field and argument,** by name if the parameter has one, including those that are equal to
+their defaults, so that the text does not depend on the defaults.
 
 ### The settings of a codec
 
@@ -358,7 +360,7 @@ A setting is a property of the codec, read by a method of its name and changed b
 |-----------------|---------|--------------------------|-------------------------------------------------------------|
 | `names`         | `Names` | `Names::Project`         | Whether names are written as the root writes them, or full. |
 | `max_depth`     | `u32`   | 200, the parser's limit  | The deepest nesting read or written, through consts.        |
-| `default_limit` | `usize` | `--default-limit`, 10000 | The most nodes in the default of an omitted argument.       |
+| `default_limit` | `usize` | `--default-limit`, 10000 | The most nodes in the default of an omitted part.           |
 | `widening`      | `bool`  | `--widening`, `true`     | Whether a number is read where a wider one is expected.     |
 
 The defaults of `default_limit` and `widening` are the values of the options of the run that wrote the file, and are

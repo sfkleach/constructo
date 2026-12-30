@@ -28,7 +28,7 @@ pub struct Env<'a> {
     consts: HashMap<&'a str, &'a ConstDecl>,
     /// The types of the consts that were declared without one, once they have been inferred.
     inferred: HashMap<&'a str, Scheme>,
-    /// The most nodes that the default value of an omitted argument may have.
+    /// The most nodes that the default value of an omitted argument or field may have.
     default_limit: usize,
 }
 
@@ -76,7 +76,7 @@ impl<'a> Env<'a> {
         self
     }
 
-    /// Sets the most nodes that the default value of an omitted argument may have.
+    /// Sets the most nodes that the default value of an omitted argument or field may have.
     pub fn with_default_limit(mut self, limit: usize) -> Self {
         self.default_limit = limit;
         self
@@ -97,7 +97,7 @@ impl<'a> Env<'a> {
         self.declared.get(name).copied()
     }
 
-    /// The most nodes that the default value of an omitted argument may have.
+    /// The most nodes that the default value of an omitted argument or field may have.
     pub fn default_limit(&self) -> usize {
         self.default_limit
     }

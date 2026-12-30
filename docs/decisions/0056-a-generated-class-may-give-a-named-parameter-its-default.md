@@ -1,5 +1,9 @@
 # 0056 - A generated class may give a named parameter its default, 2026-11-26
 
+> Amended by [decision 72](0072-a-part-of-a-constructor-is-mandatory-unless-it-is-marked-optional.md):
+> only an optional part has a default in a generated class, which
+> a field of a record can be too, and the default of one never depends on a type parameter.
+
 ## Issue
 
 A named parameter of a tuple constructor may be left out of a text, and the argument then takes the default of its

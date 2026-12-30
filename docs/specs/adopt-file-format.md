@@ -124,9 +124,9 @@ generated runs on data that is read.
 - **A refusal of `to` is an error of writing,** with the path of the value, as
   `shapes[0].colour.0: The colour #336699 has no Constructo form`. The path goes through `Some`, as `.0`, since the
   value is written `Some(...)`.
-- **The default of an adopted type,** for an argument that is left out, is made by `from` from the defaults of the
-  arguments, and its refusal is an error where the argument is left out: `The default value of argument id is refused:
-  "" is not a UUID`.
+- **The default of an adopted type,** for a field or argument that is left out, is made by `from` from the defaults of
+  its own arguments, and its refusal is an error where the part is left out: `The default value of argument id is
+  refused: "" is not a UUID`.
 
 ### The functions of a basic type
 

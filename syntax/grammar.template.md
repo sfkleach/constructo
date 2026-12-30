@@ -43,6 +43,11 @@ An `enum` declaration has optional type parameters and one or more variants, whi
 tuples or arrays. An array variant such as `Users[User]` holds an array whose elements have the one type in the
 brackets, and it is a different form from the tuple `Users([User])`: a value of one is never accepted for the other.
 
+A field or a named parameter of a variant is optional if it has `?:` in place of its `:`, as `port` is in
+`Server { host: String, port?: Nat }`, and a value may then leave it out. The `?:` is one token, so there can be white
+space before it and not inside it. A parameter without a name cannot be optional, and nor can a field of a
+`RecordType`, which is a record without a constructor.
+
 A variant may be followed by `where` and an expression of the [query grammar](#query-grammar), which says what its
 values must satisfy. The expression ends where a query expression would, so it may hold commas of its own, as the arms
 of a `match` do, and it has no assignment. A bare constructor, and one with an empty body, has nothing to constrain, so
