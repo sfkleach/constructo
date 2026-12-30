@@ -44,9 +44,6 @@ enum Entry {
     Read(Round),
     /// It is refused.
     Refused(Round),
-    /// `check` refuses it because it leaves out an argument that is not optional, which the generated code does not
-    /// know yet, so it is read.
-    Accepted(Round),
     /// It has no Rust type, since it is a record without a name that no declaration has.
     Skip,
 }
@@ -124,13 +121,12 @@ fn valid() -> Vec<(&'static str, Vec<Entry>)> {
                 read!(Cells),
             ],
         ),
-        // The generated code does not know that a field is optional yet.
         (
             "omitted-fields.values",
             vec![
-                refused!(schema::Server),
-                refused!(schema::Server),
-                refused!(schema::Server),
+                read!(schema::Server),
+                read!(schema::Server),
+                read!(schema::Server),
             ],
         ),
         ("omitted-named-argument.values", vec![read!(Image)]),
@@ -196,7 +192,7 @@ fn invalid() -> Vec<(&'static str, Vec<Entry>)> {
         ("name-for-unnamed-parameter.values", vec![refused!(Image)]),
         ("named-argument-wrong-type.values", vec![refused!(Image)]),
         ("null-for-nat.values", vec![refused!(Shape)]),
-        ("omitted-mandatory-argument.values", vec![Entry::Accepted(round::<Cells>)]),
+        ("omitted-mandatory-argument.values", vec![refused!(Cells)]),
         ("omitted-unnamed-parameter.values", vec![refused!(Image)]),
         ("record-for-array-variant.values", vec![refused!(schema::Names)]),
         ("string-for-regex.values", vec![refused!(schema::Patterns)]),
@@ -305,10 +301,6 @@ impl Harness {
                         Entry::Refused(round) => match round(&text) {
                             Ok((written, _)) => self.fail(&name, &format!("accepted, as {}", written.trim_end())),
                             Err(_) => self.pass(&name),
-                        },
-                        Entry::Accepted(round) => match round(&text) {
-                            Ok(_) => self.pass(&name),
-                            Err(why) => self.fail(&name, &why),
                         },
                     }
                 }
@@ -730,7 +722,7 @@ impl Harness {
         let wrong = codec.read::<temporal::Diary>("Diary(TimeOfDay@\"10:00\", note: \"x\")");
         self.expect(
             "a date cannot be left out, and a time is not a date",
-            matches!(&omitted, Err(e) if e.message() == "Type Date has no default value")
+            matches!(&omitted, Err(e) if e.message() == "Missing argument when in Due")
                 && matches!(&wrong, Err(e) if e.message() == "Expected Date but found TimeOfDay"),
             || format!("{:?} {:?}", omitted, wrong),
         );
@@ -809,8 +801,8 @@ impl Harness {
 
         let deadline = codec.read::<basics::Deadline>("Deadline()");
         self.expect(
-            "an adopted Date that is left out has no default",
-            matches!(&deadline, Err(e) if e.message() == "Type Date has no default value"),
+            "an adopted Date cannot be left out",
+            matches!(&deadline, Err(e) if e.message() == "Missing argument when in Deadline"),
             || format!("{:?}", deadline),
         );
 

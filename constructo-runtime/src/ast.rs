@@ -499,7 +499,7 @@ impl Value {
                 format!("Constructor {} takes no fields", name),
             )),
             ("Some" | "constructo.prelude::Some", Some(TaggedBody::Tuple(args))) => {
-                let [inside] = codec::arguments(args, [None], name, self.pos)?;
+                let [inside] = codec::arguments(args, [(None, false)], name, self.pos)?;
                 Ok(Some(inside.expect("a parameter without a name is always bound")))
             }
             ("Some" | "constructo.prelude::Some", _) => Err(codec::Error::at(

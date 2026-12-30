@@ -4,12 +4,13 @@ enum Shape =
   Dot,
   Polygon[Point];
 
-enum Point = Point(x: Float, y: Float);
+enum Point = Point(x?: Float, y?: Float);
 
 enum Colour = Red, Green, Blue;
 
 enum Styled<T> = Styled { item: T, colour: Colour?, offset: { dx: Int, dy: Int } };
 
-enum Drawing = Drawing(id: ids::Uuid, title: String, shapes: [Styled<Shape>], layer: Nat);
+// The default of an id is Uuid(""), which the types allow and the function that adopts Uuid refuses.
+enum Drawing = Drawing(id?: ids::Uuid, title: String, shapes?: [Styled<Shape>], layer?: Nat);
 
 const unit_circle = Circle { radius: 1.0 };

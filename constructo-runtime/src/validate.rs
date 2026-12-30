@@ -29,7 +29,7 @@ pub struct Schema<'a> {
     pub enums: &'a [Enum<'a>],
     /// The consts.
     pub consts: &'a [Const<'a>],
-    /// The most nodes that the default of an omitted argument may have.
+    /// The most nodes that the default of an omitted argument or field may have.
     pub default_limit: usize,
 }
 
@@ -66,10 +66,11 @@ pub struct Constructor<'a> {
 pub enum Body<'a> {
     /// Nothing.
     Unit,
-    /// A record, of the names and types of its fields.
-    Record(&'a [(&'a str, Type<'a>)]),
-    /// A tuple, of the names, where they have them, and types of its parameters.
-    Tuple(&'a [(Option<&'a str>, Type<'a>)]),
+    /// A record, of its fields: the name of each, whether it is optional, and its type.
+    Record(&'a [(&'a str, bool, Type<'a>)]),
+    /// A tuple, of its parameters: the name of each, if it has one, whether it is optional, which only one with a name
+    /// can be, and its type.
+    Tuple(&'a [(Option<&'a str>, bool, Type<'a>)]),
     /// An array of one type.
     Array(Type<'a>),
 }
@@ -233,8 +234,8 @@ impl Validator {
         })
     }
 
-    /// Sets the most nodes that the default of an omitted argument may have, in place of that of the schema, as a
-    /// reader that is given another limit does.
+    /// Sets the most nodes that the default of an omitted argument or field may have, in place of that of the schema,
+    /// as a reader that is given another limit does.
     pub fn set_default_limit(&mut self, limit: usize) {
         if let Some(clauses) = &mut self.clauses {
             clauses.set_default_limit(limit);
@@ -301,17 +302,18 @@ fn ast_type(ty: &Type) -> AstType {
             args: args.iter().map(ast_type).collect(),
         },
         Type::Array(element) => AstType::Array(Box::new(ast_type(element))),
-        Type::Record(fields) => AstType::Record(ast_fields(fields)),
+        // A record type without a name has no optional fields.
+        Type::Record(fields) => AstType::Record(ast_fields(fields.iter().map(|(name, ty)| (*name, false, ty)))),
     }
 }
 
-fn ast_fields(fields: &[(&str, Type)]) -> Vec<Field> {
+/// The fields of a record, each from its name, whether it is optional, and its type.
+fn ast_fields<'a>(fields: impl Iterator<Item = (&'a str, bool, &'a Type<'a>)>) -> Vec<Field> {
     fields
-        .iter()
-        .map(|(name, ty)| Field {
+        .map(|(name, optional, ty)| Field {
             name: name.to_string(),
             pos: NOWHERE,
-            optional: false,
+            optional,
             ty: ast_type(ty),
         })
         .collect()
@@ -324,15 +326,16 @@ fn enum_decl(decl: &Enum) -> Result<EnumDecl, String> {
         .map(|constructor| {
             let body = match &constructor.body {
                 Body::Unit => VariantBody::Unit,
-                Body::Record(fields) => VariantBody::Record(ast_fields(fields)),
+                Body::Record(fields) => VariantBody::Record(ast_fields(
+                    fields.iter().map(|(name, optional, ty)| (*name, *optional, ty)),
+                )),
                 Body::Tuple(parameters) => VariantBody::Tuple(
                     parameters
                         .iter()
-                        .map(|(name, ty)| Parameter {
+                        .map(|(name, optional, ty)| Parameter {
                             name: name.map(str::to_string),
                             pos: NOWHERE,
-                            // The schema does not say which parameters are optional, so every named one is taken to be.
-                            optional: name.is_some(),
+                            optional: *optional,
                             ty: ast_type(ty),
                         })
                         .collect(),

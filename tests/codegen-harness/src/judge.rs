@@ -2,7 +2,9 @@
 //! Each value of `validate` is built in Rust, and each value of the readers is a text, and in both the generated code
 //! and `check` have to agree, with the same message.
 
-use crate::checked::{self, a_b, example_ids::Id, Circle, Doc, Node, Plain, Polygon, Same, Shape, Span, Tree};
+use crate::checked::{
+    self, a_b, example_ids::Id, Circle, Doc, Link, Node, Plain, Polygon, Same, Server, Shape, Span, Tree,
+};
 use crate::{unchecked, Harness};
 
 fn span(lo: u64, hi: u64) -> Span {
@@ -110,6 +112,8 @@ impl Harness {
              same: Same(1.0, []),\n  pair: { a: 0, b: Span(1, 2) }\n};",
         );
 
+        self.optional_parts();
+
         let codec = checked::codec();
         let shown = |error: Option<constructo_runtime::codec::Error>| {
             error.map_or_else(|| "accepted".to_string(), |e| e.to_string())
@@ -139,6 +143,82 @@ impl Harness {
             "validation has the codec's limit on defaults",
             small.read::<Span>("Span(hi: 3);").is_err() && codec.read::<Span>("Span(hi: 3);").is_ok(),
             || "the limit made no difference".to_string(),
+        );
+    }
+
+    /// Which parts can be left out of a constructor, and the error for each that cannot.
+    fn optional_parts(&self) {
+        let server = [
+            (
+                "every optional field left out",
+                true,
+                r#"Server { host: "a", window: Span(1, 2) };"#,
+            ),
+            (
+                "every field given, in another order",
+                true,
+                r#"Server { backup: null, tags: ["x"], window: Span(1, 2), port: 80, host: "a" };"#,
+            ),
+            (
+                "a mandatory field left out",
+                false,
+                r#"Server { host: "a", port: 80 };"#,
+            ),
+            ("both mandatory fields left out", false, "Server { port: 80 };"),
+            (
+                "a mandatory field left out of a value inside",
+                false,
+                "Server {\n  host: \"a\", window: Span(1, 2),\n  backup: Some(Server { host: \"b\" })\n};",
+            ),
+            (
+                "an unknown field with an optional one left out",
+                false,
+                r#"Server { host: "a", window: Span(1, 2), name: "b" };"#,
+            ),
+            ("an optional field given twice", false, "Server { port: 1, port: 2 };"),
+            (
+                "an optional field of the wrong type",
+                false,
+                r#"Server { host: "a", window: Span(1, 2), port: "b" };"#,
+            ),
+            (
+                "an optional field that fails the where",
+                false,
+                r#"Server { host: "a", window: Span(1, 2), port: 8080 };"#,
+            ),
+        ];
+        for (name, valid, text) in server {
+            self.read_as::<Server>(name, valid, text);
+        }
+        let link = [
+            ("every optional argument left out", true, "Link(1, 2);"),
+            (
+                "arguments given by name",
+                true,
+                "Link(1, during: Leaf, to: 3, from: 2);",
+            ),
+            ("a mandatory argument left out", false, "Link(1, to: 3);"),
+            ("an unnamed argument left out", false, "Link(from: 2);"),
+            ("too many arguments", false, "Link(1, 2, 3, Leaf, 5);"),
+            ("an argument given twice", false, "Link(1, 2, from: 2);"),
+            ("an unknown argument", false, "Link(1, 2, until: 3);"),
+        ];
+        for (name, valid, text) in link {
+            self.read_as::<Link>(name, valid, text);
+        }
+
+        let read = checked::codec().read::<Server>(r#"Server { host: "a", window: Span(1, 2) };"#);
+        let expected = Server {
+            host: "a".to_string(),
+            port: 0,
+            window: span(1, 2),
+            tags: Vec::new(),
+            backup: None,
+        };
+        self.expect(
+            "a field that is left out has the default of its type",
+            matches!(&read, Ok(server) if format!("{:?}", server) == format!("{:?}", expected)),
+            || format!("{:?}", read),
         );
     }
 

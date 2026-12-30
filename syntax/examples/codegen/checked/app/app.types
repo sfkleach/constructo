@@ -19,3 +19,7 @@ enum Tree =
 enum Doc = Doc { owner: ids::Id, spans: [Span], shape: Shape?, same: Same<Float>, pair: { a: Nat, b: Span } };
 
 enum Plain = Plain(Nat);
+
+enum Server = Server { host: String, port?: Nat, window: Span, tags?: [String], backup?: Server? } where port < 1000;
+
+enum Link = Link(Nat, from: Nat, to?: Nat, during?: Tree);

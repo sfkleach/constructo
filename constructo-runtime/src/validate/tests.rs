@@ -15,13 +15,14 @@ fn validate(schema: &Schema, ty: Type, text: &str) -> Option<String> {
     validator.validate(&value, &ty).err().map(|v| v.to_string())
 }
 
-/// `enum Span = Span(lo: Nat, hi: Nat) where lo < hi;` and
-/// `enum Doc = Doc { spans: [Span], last: Span };` in the project `p`.
+/// `enum Span = Span(lo: Nat, hi?: Nat) where lo < hi;` and
+/// `enum Doc = Doc { spans?: [Span], last?: Span };` in the project `p`. `check` refuses the second, as
+/// the default of `last` fails, and a schema holds what it is given.
 fn spans<T>(with: impl FnOnce(&Schema) -> T) -> T {
     let span = Type::Named("Span@p", &[]);
     let spans = Type::Array(&span);
-    let parameters = [(Some("lo"), NAT), (Some("hi"), NAT)];
-    let fields = [("spans", spans), ("last", span)];
+    let parameters = [(Some("lo"), false, NAT), (Some("hi"), true, NAT)];
+    let fields = [("spans", true, spans), ("last", true, span)];
     let span_constructors = [Constructor {
         name: "Span@p",
         written: "Span",
@@ -93,14 +94,29 @@ fn a_default_that_fails_is_noted() {
     });
 }
 
+#[test]
+fn an_optional_part_that_is_left_out_has_its_default_validated() {
+    spans(|schema| {
+        let doc = Type::Named("Doc@p", &[]);
+        assert_eq!(validate(schema, doc, "Doc { last: Span(1, 2) };"), None);
+        let shown = validate(schema, doc, "Doc { spans: [] };").expect("the default of last fails");
+        assert!(
+            shown.starts_with("last: Span fails its where clause: lo < hi"),
+            "{shown}"
+        );
+        let shown = validate(schema, doc, "Doc { last: Span(hi: 2) };").expect("lo is not optional");
+        assert!(shown.contains("Missing argument lo in Span"), "{shown}");
+    });
+}
+
 /// `const half = 0.5;` and `enum Box<T> = Box(of: T, rest: [T]) where rest.iter().all(|x| x == of);`, and
 /// `enum Part = Part(x: Float) where x > half;`.
 #[test]
 fn types_are_those_of_the_value_and_consts_are_seen_into() {
     let of = Type::Named("T", &[]);
     let rest = Type::Array(&of);
-    let boxed = [(Some("of"), of), (Some("rest"), rest)];
-    let part = [(Some("x"), FLOAT)];
+    let boxed = [(Some("of"), false, of), (Some("rest"), false, rest)];
+    let part = [(Some("x"), false, FLOAT)];
     let box_constructors = [Constructor {
         name: "Box",
         written: "Box",
@@ -163,7 +179,7 @@ fn a_schema_without_a_where_accepts_every_value() {
 #[test]
 fn a_name_that_a_closure_binds_is_not_shown_as_the_field() {
     let values = Type::Array(&NAT);
-    let fields = [("n", NAT), ("xs", values)];
+    let fields = [("n", false, NAT), ("xs", false, values)];
     let constructors = [Constructor {
         name: "P",
         written: "P",
