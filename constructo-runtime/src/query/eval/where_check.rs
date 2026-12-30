@@ -118,6 +118,15 @@ impl Validator {
         }
     }
 
+    /// Validates the default of a type, for a part that is declared as optional in the file named `src`. A default that
+    /// is too large to build is left until something leaves the part out, as only that needs it.
+    pub fn default_of_type(&mut self, ty: &Ty, pos: Pos, src: &str) -> Checked {
+        match self.typing.types.default_value(ty, pos) {
+            Ok(value) => self.validate(&value, Some(ty.clone()), src),
+            Err(_) => Ok(()),
+        }
+    }
+
     /// Sets the most nodes that the default of an omitted argument may have.
     pub fn set_default_limit(&mut self, limit: usize) {
         // Nothing else holds the types between walks, which is when this is called.

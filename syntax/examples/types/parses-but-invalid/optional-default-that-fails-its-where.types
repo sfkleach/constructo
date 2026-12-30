@@ -1,0 +1,3 @@
+// expect: Argument during cannot be optional, as the default of Span fails its where clause: lo < hi, with lo = 0, hi = 0; use Option<Span>
+enum Span = Span(lo: Nat, hi: Nat) where lo < hi;
+enum Event = Event(title: String, during?: Span);
