@@ -183,6 +183,11 @@ record_error record-const-wrong-field-type.types "Expected Nat but found String"
 record_error record-const-tagged-value.types "Expected { x: Nat } but found Point of type Shape"
 record_error record-const-for-enum.types "Expected Shape but found a record"
 record_error record-type-duplicate-field.types "Duplicate field a"
+for f in "$PBI"/optional-*.types; do
+    record_error "$(basename "$f")" "$(sed -n 's|^// expect: ||p' "$f")"
+done
+expect_exit "an optional part with no default is not looked for without the type-check" 0 \
+    check --no-type-check "$PBI/optional-date.types"
 expect_exit "consts without a type are inferred" 0 check "$EXAMPLES/valid/inferred-consts.types"
 expect_exit "inferred consts may refer to one another with --allow-refs" 0 \
     check --allow-refs "$REFS/inferred-chain.types"

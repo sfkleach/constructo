@@ -1,0 +1,3 @@
+// expect: Field chain cannot be optional, as type Chain has no default value; use Option<Chain>
+enum Chain = Link { next: Chain }, End;
+enum Linked = Linked { chain?: Chain };

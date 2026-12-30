@@ -108,6 +108,99 @@ impl<'a> Env<'a> {
     }
 }
 
+/// The canonical name of the `Option` of the prelude.
+const PRELUDE_OPTION: &str = "Option@constructo.prelude";
+
+/// A field or a parameter that is marked as optional, whose type has to have a default.
+pub struct OptionalPart<'a> {
+    /// What a message calls the part: `argument` or `field`.
+    noun: &'static str,
+    name: &'a str,
+    /// The position of the part in its declaration.
+    pub pos: Pos,
+    /// The type, with the type parameters of the enum left open.
+    pub ty: Ty,
+}
+
+/// The optional fields and parameters of an enum, in order.
+pub fn optional_parts(decl: &EnumDecl) -> Vec<OptionalPart<'_>> {
+    let open: Vec<Ty> = decl.params.iter().map(|p| Ty::Param(p.name.clone())).collect();
+    let mut parts = Vec::new();
+    for variant in &decl.variants {
+        match &variant.body {
+            VariantBody::Record(fields) => parts.extend(fields.iter().filter(|f| f.optional).map(|f| OptionalPart {
+                noun: "field",
+                name: &f.name,
+                pos: f.pos,
+                ty: instantiate(&f.ty, &decl.params, &open),
+            })),
+            VariantBody::Tuple(parameters) => {
+                parts.extend(parameters.iter().filter(|p| p.optional).map(|p| OptionalPart {
+                    noun: "argument",
+                    name: p.name.as_deref().unwrap_or_default(),
+                    pos: p.pos,
+                    ty: instantiate(&p.ty, &decl.params, &open),
+                }))
+            }
+            VariantBody::Unit | VariantBody::Array(_) => {}
+        }
+    }
+    parts
+}
+
+/// The message for an optional part whose default cannot be used, where `why` says what is wrong with the default. It
+/// suggests an `Option`, whose default is always `None`, unless the types were read without the prelude.
+pub fn cannot_be_optional(env: &Env, part: &OptionalPart, why: &str) -> String {
+    let noun = if part.noun == "field" { "Field" } else { "Argument" };
+    let mut message = format!("{} {} cannot be optional, as {}", noun, part.name, why);
+    if env.declared_enum(PRELUDE_OPTION).is_some() {
+        let ty = value_checker(env).show(&part.ty);
+        message.push_str(&format!("; use {}<{}>", PRELUDE_OPTION, ty));
+    }
+    message
+}
+
+/// Checks that the type of every optional field and parameter has a default, and returns the errors with the indexes of
+/// the sources. A default is fixed by the declaration, so a type parameter has none. A default that is merely large is
+/// not an error here, since how large one may be is a setting of the run, and not a matter of the declaration.
+pub fn check_optional_parts<'a>(
+    env: &Env,
+    decls: impl IntoIterator<Item = (usize, &'a EnumDecl)>,
+) -> Vec<(usize, TypeError)> {
+    let checker = value_checker(env);
+    let mut errors = Vec::new();
+    // The types that are known to have a default, which are shared by all of the parts, so that a type that many of
+    // them reach is only looked into once.
+    let mut sound = HashSet::new();
+    for (source, decl) in decls {
+        for part in optional_parts(decl) {
+            let why = match checker.default_nodes(&part.ty, &mut Extent::Any(&mut sound)) {
+                Ok(()) | Err(NoDefault::TooLarge) => continue,
+                Err(NoDefault::None(ty)) => format!("type {} has no default value", checker.show(&ty)),
+                Err(NoDefault::TooDeep) => format!(
+                    "the default value of {} is nested more than {} levels deep",
+                    checker.show(&part.ty),
+                    MAX_TYPE_DEPTH
+                ),
+            };
+            let message = cannot_be_optional(env, &part, &why);
+            errors.push((source, TypeError { pos: part.pos, message }));
+        }
+    }
+    errors
+}
+
+/// A checker for a value, or for the types alone, that does not keep the type of each part.
+fn value_checker<'a, 'e>(env: &'e Env<'a>) -> Checker<'a, 'e> {
+    Checker {
+        env,
+        widening: true,
+        slots: Vec::new(),
+        omitted: Vec::new(),
+        notes: None,
+    }
+}
+
 /// Checks one top-level value. With `widening`, a Nat fits where an Int or Float is expected and an Int where a Float
 /// is expected; otherwise a number must have exactly the type it is expected to have.
 pub fn check_value(env: &Env, widening: bool, value: &Value) -> Result<()> {
@@ -952,17 +1045,11 @@ impl Checker<'_, '_> {
         let Omitted { pos, noun, name, ty } = omitted;
         let pos = *pos;
         let limit = self.env.default_limit;
-        let mut remaining = limit;
-        match self.default_nodes(ty, &mut remaining) {
+        match self.default_nodes(ty, &mut Extent::Limit(limit)) {
             Ok(()) => Ok(()),
-            Err(NoDefault::Unknown) => {
-                let message = format!(
-                    "Cannot work out the default value of {} {}: its type is not known",
-                    noun, name
-                );
-                error(pos, message)
-            }
-            Err(NoDefault::Recursive(found)) => error(pos, format!("Type {} has no default value", self.show(&found))),
+            // The declaration of an optional part has been refused if its type has no default, or is nested too deeply,
+            // so only the size is left to find here. The others are defensive checks.
+            Err(NoDefault::None(found)) => error(pos, format!("Type {} has no default value", self.show(&found))),
             Err(NoDefault::TooLarge) => {
                 let message = format!(
                     "The default value of {} has more than {} nodes, which is too large; give {} {} or raise \
@@ -987,10 +1074,10 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Counts the nodes of the default value of a type, taking them off `remaining`. The traversal is depth-first and
-    /// uses an explicit stack, because a chain of declarations that each start with the next one is only as deep as
+    /// Counts the nodes of the default value of a type against the extent that is allowed. The traversal is depth-first
+    /// and uses an explicit stack, because a chain of declarations that each start with the next one is only as deep as
     /// the number of declarations, which the parser's nesting limit does not bound.
-    fn default_nodes(&self, ty: &Ty, remaining: &mut usize) -> std::result::Result<(), NoDefault> {
+    fn default_nodes(&self, ty: &Ty, extent: &mut Extent) -> std::result::Result<(), NoDefault> {
         enum Step {
             Visit(Ty),
             /// The end of the expansion of an enum, which takes the type off the path.
@@ -998,51 +1085,60 @@ impl Checker<'_, '_> {
         }
         // The hashes of the types that are being expanded, to catch a type that contains itself. The type arguments
         // are part of it, so `Box<Box<Nat>>` containing `Box<Nat>` is not a cycle, while a type whose arguments keep
-        // changing is stopped by the limit.
+        // changing is stopped by the limits.
         let mut path: HashSet<u128> = HashSet::new();
+        let mut depths: HashMap<usize, (Ty, u32)> = HashMap::new();
         let mut memo: HashMap<usize, (Ty, u128)> = HashMap::new();
         let mut stack = vec![Step::Visit(ty.clone())];
         while let Some(step) = stack.pop() {
             let ty = match step {
                 Step::Leave(key) => {
                     path.remove(&key);
+                    if let Extent::Any(sound) = extent {
+                        sound.insert(key);
+                    }
                     continue;
                 }
                 Step::Visit(ty) => self.shallow(&ty),
             };
             if matches!(ty, Ty::Var(_) | Ty::Param(_) | Ty::Gen(_)) {
-                return Err(NoDefault::Unknown);
+                return Err(NoDefault::None(ty));
             }
             // A type whose arguments keep growing would otherwise be expanded until the node limit, and a type that is
             // thousands of levels deep overflows the stack when it is cloned or freed.
-            if is_deeper_than(&ty, MAX_TYPE_DEPTH) {
+            if depth_within(&ty, MAX_TYPE_DEPTH, &mut depths).is_none() {
                 return Err(NoDefault::TooDeep);
             }
-            if *remaining == 0 {
-                return Err(NoDefault::TooLarge);
+            if let Extent::Limit(remaining) = extent {
+                if *remaining == 0 {
+                    return Err(NoDefault::TooLarge);
+                }
+                *remaining -= 1;
             }
-            *remaining -= 1;
             // The parts are pushed in reverse, so that they are taken in order.
             match &ty {
                 // A time of day has midnight as its default. No date is a better default than any other.
                 Ty::Temporal(TemporalType::TimeOfDay) => {}
                 // Nor is any pattern a better default than any other.
-                Ty::Temporal(_) | Ty::Regex => return Err(NoDefault::Recursive(ty.clone())),
+                Ty::Temporal(_) | Ty::Regex => return Err(NoDefault::None(ty.clone())),
                 Ty::Record(fields) => {
                     stack.extend(fields.iter().rev().map(|(_, field)| Step::Visit(field.clone())));
                 }
                 Ty::Enum(name, args) => {
                     let key = self.type_hash(&ty, &mut memo);
+                    if matches!(extent, Extent::Any(sound) if sound.contains(&key)) {
+                        continue;
+                    }
                     if !path.insert(key) {
-                        return Err(NoDefault::Recursive(ty.clone()));
+                        return Err(NoDefault::None(ty.clone()));
                     }
                     // Validation has checked that every type that is used is declared, so this is only a defensive check.
                     let Some(&decl) = self.env.declared.get(name.as_str()) else {
-                        return Err(NoDefault::Unknown);
+                        return Err(NoDefault::None(ty.clone()));
                     };
                     // Validation does not insist that an enum has a constructor, and one that has none has no default.
                     let Some(first) = decl.variants.first() else {
-                        return Err(NoDefault::Recursive(ty.clone()));
+                        return Err(NoDefault::None(ty.clone()));
                     };
                     stack.push(Step::Leave(key));
                     let types: Vec<&Type> = match &first.body {
@@ -1064,31 +1160,58 @@ impl Checker<'_, '_> {
     }
 }
 
-/// Whether a type has more than `levels` levels of arrays, records and type arguments. The search stops at the limit, so
-/// it cannot overflow the stack however deep the type is.
-fn is_deeper_than(ty: &Ty, levels: u32) -> bool {
+/// The number of levels of arrays, records and type arguments that a type has, or `None` if it has more than `levels`.
+/// The search stops at the limit, so it cannot overflow the stack however deep the type is. The depth of each part is
+/// remembered by its address, since a type whose arguments are used twice at every level shares its parts, and has far
+/// more paths through them than parts. The part is kept with it, so that the address stays its own.
+fn depth_within(ty: &Ty, levels: u32, depths: &mut HashMap<usize, (Ty, u32)>) -> Option<u32> {
     if levels == 0 {
-        return true;
+        return None;
     }
+    let address = Checker::address(ty);
+    if let Some((_, depth)) = address.and_then(|address| depths.get(&address)) {
+        return Some(*depth).filter(|depth| *depth <= levels);
+    }
+    let mut inner = 0;
     match ty {
-        Ty::Array(element) => is_deeper_than(element, levels - 1),
-        Ty::Enum(_, args) => args.iter().any(|arg| is_deeper_than(arg, levels - 1)),
-        Ty::Record(fields) => fields.iter().any(|(_, field)| is_deeper_than(field, levels - 1)),
-        _ => false,
+        Ty::Array(element) => inner = depth_within(element, levels - 1, depths)?,
+        Ty::Enum(_, args) => {
+            for arg in args.iter() {
+                inner = inner.max(depth_within(arg, levels - 1, depths)?);
+            }
+        }
+        Ty::Record(fields) => {
+            for (_, field) in fields.iter() {
+                inner = inner.max(depth_within(field, levels - 1, depths)?);
+            }
+        }
+        _ => {}
     }
+    if let Some(address) = address {
+        depths.insert(address, (ty.clone(), inner + 1));
+    }
+    Some(inner + 1)
+}
+
+/// How much of a default may be looked into.
+enum Extent<'s> {
+    /// As many nodes as are left.
+    Limit(usize),
+    /// Any number, as the size does not matter, but only whether there is a default. The types that are found to have
+    /// one are kept, by their hashes, and are not looked into again, so that a default that would be too large to build
+    /// takes no longer than the number of types in it.
+    Any(&'s mut HashSet<u128>),
 }
 
 /// Why a type has no default value that can be used.
 enum NoDefault {
-    /// The type has no default: it is a date type, an enum without constructors, or it was met again while
-    /// working out its own default, so the expansion would never end.
-    Recursive(Ty),
+    /// The type has no default: it is a date type, a regex, a type parameter or an enum without constructors, or it was
+    /// met again while working out its own default, so the expansion would never end.
+    None(Ty),
     /// The expansion has more nodes than the limit.
     TooLarge,
     /// The type is nested more deeply than a type can be written.
     TooDeep,
-    /// The type, or a part of it, is not known.
-    Unknown,
 }
 
 /// Adds the name of the parameter to a mismatch that is for the argument itself, giving "Expected Nat for argument x
@@ -1185,21 +1308,25 @@ mod tests {
 
     #[test]
     fn a_regex_is_of_its_own_type_and_has_no_default() {
-        let types = "enum E = E(Regex); enum F = F(x?: Regex); const r = Regex@\"a+\";";
+        let types = "enum E = E(Regex); const r = Regex@\"a+\";";
         assert_eq!(errors(types, r#"[E(r), E(Regex@"b")]"#, true), Vec::<String>::new());
         assert_eq!(
             errors(types, r#"E("a")"#, true),
             ["1:3 Expected Regex but found String"]
         );
-        assert_eq!(errors(types, "F()", true), ["1:1 Type Regex has no default value"]);
+        assert_eq!(
+            declared("enum F = F(x?: Regex);"),
+            ["1:12 Argument x cannot be optional, as type Regex has no default value"]
+        );
     }
 
     #[test]
     fn a_date_type_has_no_default_value() {
         for name in ["Date", "DateTime", "OffsetDateTime"] {
-            let types = format!("enum E = E(x?: {name}); enum F = F(x?: {name}?);");
-            let expected = vec![format!("1:1 Type {name} has no default value")];
-            assert_eq!(errors(&types, "E()", true), expected);
+            let expected = format!("1:12 Argument x cannot be optional, as type {name} has no default value");
+            assert_eq!(declared(&format!("enum E = E(x?: {name});")), [expected]);
+            let types = format!("enum Option<T> = None, Some(T); enum F = F(x?: {name}?);");
+            assert!(declared(&types).is_empty());
             assert_eq!(errors(&types, "F()", true), Vec::<String>::new());
         }
     }
@@ -1316,9 +1443,8 @@ mod tests {
 
     #[test]
     fn only_an_optional_field_may_be_left_out() {
-        let types = "enum Date2 = Date2(Date); enum Big = Big { a: { x: Nat, y: Nat }, b: Nat }; \
-                     enum S = S { host: String, port?: Nat, tags?: [String] }; \
-                     enum H = H { at: { x: Nat, y: Nat }, d?: Date2, b?: Big };";
+        let types = "enum S = S { host: String, port?: Nat, tags?: [String] }; \
+                     enum H = H { at: { x: Nat, y: Nat }, n?: Nat };";
         let values = "S { host: \"a\" }; S { tags: [], host: \"a\" }; S { host: \"a\", port: 1, tags: [\"b\"] }";
         assert_eq!(errors(types, values, true), Vec::<String>::new());
         for (value, expected) in [
@@ -1328,7 +1454,6 @@ mod tests {
             ("S { host: \"a\", ports: 1 }", "1:16 Unknown field ports in S"),
             // A bare record has no optional fields, even inside a constructor.
             ("H { at: { x: 1 } }", "1:9 Missing field y in record"),
-            ("H { at: { x: 1, y: 2 } }", "1:1 Type Date has no default value"),
         ] {
             assert_eq!(errors(types, value, true), vec![expected.to_string()], "{}", value);
         }
@@ -1369,35 +1494,72 @@ mod tests {
     const DEFAULTS: &str = "enum Bool = False, True; enum Option<T> = None, Some(T); \
                             enum Mixed = Mixed(a?: Nat, b?: Int, c?: Float, d?: String, e?: [Nat], \
                                 f?: { x: Bool, y: Option<Nat> }); \
-                            enum Box<T> = Box(label: String, content?: T); \
+                            enum Box<T> = Box(label: String, content?: [T]); \
                             enum Holder = Holder(b?: Box<Nat>);";
 
     #[test]
     fn every_type_has_a_default() {
         assert_eq!(
-            errors(DEFAULTS, "Mixed(); Mixed(1, e: [2]); Holder(); Box(\"x\", 1)", true),
+            errors(
+                DEFAULTS,
+                "Mixed(); Mixed(1, e: [2]); Holder(); Box(\"x\", [1]); Box(\"x\")",
+                true
+            ),
             Vec::<String>::new()
         );
         assert_eq!(errors(DEFAULTS, "Holder(Box(\"x\"))", true), Vec::<String>::new());
     }
 
+    /// Checks the optional parts of the enums, and returns the errors as `line:column message`. There is no prelude, so
+    /// no message has a suggestion.
+    fn declared(text: &str) -> Vec<String> {
+        let file = parse(text).unwrap();
+        let env = Env::new(&file.enums, &file.consts);
+        check_optional_parts(&env, file.enums.iter().map(|decl| (0, decl)))
+            .into_iter()
+            .map(|(_, e)| format!("{}:{} {}", e.pos.line, e.pos.col, e.message))
+            .collect()
+    }
+
     #[test]
-    fn the_order_of_the_arguments_does_not_matter_to_a_default() {
-        let types = "enum Cell<T> = Cell(content?: T); enum Pair<T> = Pair(cell: Cell<T>, value: T);";
-        let values = "Pair(cell: Cell(), value: 1); Pair(value: 1, cell: Cell()); Pair(Cell(), 1)";
-        assert_eq!(errors(types, values, true), Vec::<String>::new());
-        // Nothing fixes the type here, wherever it is looked at from.
+    fn a_default_that_needs_a_type_parameter_is_an_error_at_the_declaration() {
+        let types = "enum Option<T> = None, Some(T); enum Box<T> = Box(content: T);\n\
+                     enum A<T> = A(a?: T), B { b?: Box<T> }, C(c?: { x: T });\n\
+                     enum D<T> = D(a?: [T], b?: Option<T>, c?: { x: [T] }, d?: Box<Nat>, e?: Box<[T]>, f: T);";
         assert_eq!(
-            errors(types, "Pair(cell: Cell(), value: Cell())", true),
-            vec!["1:12 Cannot work out the default value of argument content: its type is not known"]
+            declared(types),
+            [
+                "2:15 Argument a cannot be optional, as type T has no default value",
+                "2:27 Field b cannot be optional, as type T has no default value",
+                "2:43 Argument c cannot be optional, as type T has no default value",
+            ]
         );
     }
 
     #[test]
-    fn a_default_needs_its_type_to_be_known() {
+    fn the_size_of_a_default_does_not_matter_to_its_declaration() {
+        let mut types = String::from("enum E0 = E0; ");
+        for n in 1..=200 {
+            types.push_str(&format!("enum E{n} = E{n}(a: E{p}, b: E{p}); ", n = n, p = n - 1));
+        }
+        // The default would have more than 2^200 nodes, but only 201 types, so this ends.
+        assert!(declared(&format!("{}enum Holder = Holder(x?: E200);", types)).is_empty());
+        let dated = types.replace("enum E0 = E0;", "enum E0 = E0(Date);");
+        let found = declared(&format!("{}enum Holder = Holder(x?: E200);", dated));
+        assert_eq!(found.len(), 1);
+        assert!(found[0].ends_with("as type Date has no default value"), "{:?}", found);
+    }
+
+    #[test]
+    fn a_type_whose_arguments_double_at_every_level_is_refused_quickly() {
+        // The type at level n has 2^n paths through it, though only n parts.
+        let types = "enum Two<A, B> = Two(A, B); enum N<T> = N(next: N<Two<T, T>>); enum H = H(x?: N<Nat>);";
         assert_eq!(
-            errors(DEFAULTS, "Box(\"x\")", true),
-            vec!["1:1 Cannot work out the default value of argument content: its type is not known"]
+            declared(types),
+            [format!(
+                "1:75 Argument x cannot be optional, as the default value of N<Nat> is nested more than {} levels deep",
+                MAX_TYPE_DEPTH
+            )]
         );
     }
 
@@ -1406,15 +1568,12 @@ mod tests {
         let types =
             "enum Box<T> = Box(T); enum Holder = Holder(x?: Box<Box<Nat>>); enum Deep = Deep(x?: Box<Box<Box<Nat>>>);";
         assert_eq!(errors(types, "Holder(); Deep()", true), Vec::<String>::new());
-        // The arguments of this one change at every level, so it never ends and the limit stops it.
+        assert!(declared(types).is_empty());
+        // The arguments of this one change at every level, so it never ends and the limit on the depth stops it.
         let nest = "enum Nest<T> = Nest(next: Nest<[T]>); enum Holder = Holder(x?: Nest<Nat>);";
-        let found = errors(nest, "Holder()", true);
+        let found = declared(nest);
         assert_eq!(found.len(), 1, "{:?}", found);
-        assert!(
-            found[0].contains("is too large") || found[0].contains("has no default value"),
-            "{:?}",
-            found
-        );
+        assert!(found[0].contains("levels deep"), "{:?}", found);
     }
 
     #[test]
@@ -1430,19 +1589,25 @@ mod tests {
     }
 
     #[test]
-    fn a_recursive_default_is_an_error_at_the_omission() {
-        let list = "enum List<T> = Cons { head: T, tail: List<T> }, Nil; enum Holder = Holder(items?: List<Nat>); ";
+    fn a_recursive_default_is_an_error_at_the_declaration() {
+        let list = "enum List<T> = Cons { head: T, tail: List<T> }, Nil; enum Holder = Holder(items?: List<Nat>);";
         assert_eq!(
-            errors(list, "Holder(Nil); Holder()", true),
-            vec!["1:14 Type List<Nat> has no default value"]
+            declared(list),
+            ["1:75 Argument items cannot be optional, as type List<Nat> has no default value"]
         );
         let nil_first =
-            "enum List<T> = Nil, Cons { head: T, tail: List<T> }; enum Holder = Holder(items?: List<Nat>); ";
+            "enum List<T> = Nil, Cons { head: T, tail?: List<T> }; enum Holder = Holder(items?: List<Nat>);";
+        assert!(declared(nil_first).is_empty());
         assert_eq!(errors(nil_first, "Holder()", true), Vec::<String>::new());
         let mutual = "enum A = A(b: B); enum B = B(a: A); enum Holder = Holder(x?: A);";
         assert_eq!(
-            errors(mutual, "Holder()", true),
-            vec!["1:1 Type A has no default value"]
+            declared(mutual),
+            ["1:58 Argument x cannot be optional, as type A has no default value"]
+        );
+        let itself = "enum Loop = Loop(next?: Loop);";
+        assert_eq!(
+            declared(itself),
+            ["1:18 Argument next cannot be optional, as type Loop has no default value"]
         );
     }
 
@@ -1461,6 +1626,8 @@ mod tests {
                 .err()
                 .map(|e| e.message)
         };
+        let env = Env::new(&file.enums, &file.consts);
+        assert!(check_optional_parts(&env, file.enums.iter().map(|decl| (0, decl))).is_empty());
         assert_eq!(check(1_000_000), None);
         assert!(check(DEFAULT_VALUE_LIMIT).unwrap().contains("is too large"));
     }

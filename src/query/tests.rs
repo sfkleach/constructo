@@ -1638,18 +1638,6 @@ fn a_where_reads_a_field_that_is_left_out() {
 }
 
 #[test]
-fn the_default_of_a_field_that_is_left_out_is_validated() {
-    let types = "enum Span = Span(lo: Nat, hi: Nat) where lo < hi;\nenum W = W { at?: Span };";
-    let found = validation(types, "[W {}, W { at: Span(1, 2) }];");
-    assert!(
-        found.starts_with("1:2 Span fails") && found.contains("in the default of a field that W leaves out"),
-        "{}",
-        found
-    );
-    assert_eq!(validation(types, "W { at: Span(1, 2) };"), "");
-}
-
-#[test]
 fn a_where_cannot_build_a_constructor_that_is_not_as_it_is_declared() {
     let found = types_errors("enum Pt = Pt(Nat, Nat); enum E = E(p: Pt) where p != Pt(1);");
     assert!(
@@ -1702,8 +1690,9 @@ fn conditions_within_conditions_are_read_in_reasonable_time() {
 
 #[test]
 fn the_arguments_that_the_check_infers_are_kept() {
-    let types = "enum Pair<T> = Pair(T, other?: T);";
-    assert_eq!(typed_ok(types, "Pair(1);", "#values.map(|p| p.other)"), "0;");
+    // The type `T` is a Float because of the second argument, so the first is one too.
+    let types = "enum Pair<T> = Pair(T, T);";
+    assert_eq!(typed_ok(types, "Pair(1, 2.5);", "#values.map(|p| p.0 > 0.5)"), "true;");
 }
 
 #[test]
@@ -1727,11 +1716,13 @@ fn a_bare_value_has_the_type_that_the_check_infers() {
 
 #[test]
 fn a_type_that_is_given_still_wins() {
-    let types = "enum Pair<T> = Pair(T, other?: T);";
+    let types = "enum Pair<T> = Pair(T, T);";
+    let query = "#values.map(|p| p.0 > 0.5)";
     assert_eq!(
-        typed(types, "Pair(1.5);", "#values.map(|p| p.other)", Some("Pair<Float>")).unwrap(),
-        "0.0;"
+        typed(types, "Pair(1, 2);", query, Some("Pair<Float>")).unwrap(),
+        "true;"
     );
+    assert!(typed(types, "Pair(1, 2);", query, Some("Pair<Nat>")).is_err());
 }
 
 // The consts of the types, which a typed query may name in its expressions.
@@ -2183,21 +2174,15 @@ fn an_argument_that_is_left_out_counts_as_a_node_of_the_walk() {
 }
 
 #[test]
-fn the_type_of_a_member_is_found_by_its_name_when_the_walk_counts_it() {
-    // The default of `Val(v: T)` can be made only where `T` is known, so `Val()` is two nodes when it is counted with
-    // its type, `Node<Nat>`, and one when it is not. The message gives the count of the value that the walk started
-    // from, which is 4 only if each part is counted with the type of its own field or parameter.
-    let types = "enum Node<T> = Leaf, Val(v?: T), Two(a: Node<T>, b: T), Rec { x: Node<T>, y: Node<T> };";
+fn a_default_inside_a_member_is_counted_in_whatever_order_the_members_are_written() {
+    // The message gives the count of the value that the walk started from, which is 4 only if the default that `Val()`
+    // leaves out is counted.
+    let types = "enum Node<T> = Leaf, Val(v?: [T]), Two(a: Node<T>, b: T), Rec { x: Node<T>, y: Node<T> };";
     let walk = "#values.walk_match(|n| [n, n]).count()";
-    // The members are written in the other order from the fields.
-    let e = with_walk_factor(1, || {
-        typed(types, "Rec { y: Val(), x: Leaf };", walk, Some("Node<Nat>"))
-    })
-    .unwrap_err();
-    assert!(e.contains("1 times the 4 nodes"), "{}", e);
-    // The arguments are named, in the other order from the parameters, which are of different types.
-    let e = with_walk_factor(1, || typed(types, "Two(b: 5, a: Val());", walk, Some("Node<Nat>"))).unwrap_err();
-    assert!(e.contains("1 times the 4 nodes"), "{}", e);
+    for input in ["Rec { y: Val(), x: Leaf };", "Two(b: 5, a: Val());"] {
+        let e = with_walk_factor(1, || typed(types, input, walk, Some("Node<Nat>"))).unwrap_err();
+        assert!(e.contains("1 times the 4 nodes"), "{}: {}", input, e);
+    }
 }
 
 #[test]
@@ -2814,16 +2799,91 @@ fn a_const_that_needs_itself_to_be_validated_is_a_cycle() {
 }
 
 #[test]
-fn a_default_that_breaks_its_where_is_an_error_where_it_is_left_out() {
-    let types = "enum Span = Span(lo: Nat, hi: Nat) where lo < hi;\nenum W = W(at?: Span);";
-    let found = validation(types, "[W(), W(Span(1, 2))];");
+fn a_default_that_breaks_its_where_is_an_error_where_it_is_declared() {
+    let span = "enum Span = Span(lo: Nat, hi: Nat) where lo < hi;\n";
+    let why = "cannot be optional, as the default of Span fails its where clause: lo < hi, with lo = 0, hi = 0; the \
+               where is at a.types, line 1, col 42";
+    for (decl, part) in [
+        ("enum W = W(at?: Span);", "2:12 Argument at"),
+        ("enum W = W { at?: Span };", "2:14 Field at"),
+        // The clause is that of a part of the default.
+        ("enum W = W(n: Nat, at?: { n: Nat, s: Span });", "2:20 Argument at"),
+    ] {
+        let types = format!("{}{}", span, decl);
+        // It is an error whether or not a value leaves the part out.
+        for value in ["1;", "W();"] {
+            assert_eq!(validation(&types, value), format!("{} {}", part, why), "{}", decl);
+        }
+    }
+    // A type that is never defaulted is not affected, though its default does not pass.
+    for decl in ["enum W = W(at: Span);", "enum W = W(at: Span, all?: [Span]);"] {
+        assert_eq!(
+            validation(&format!("{}{}", span, decl), "W(Span(1, 2));"),
+            "",
+            "{}",
+            decl
+        );
+    }
+    // A clause may use a const.
+    let types = "const least = 1;\nenum N = N(n: Nat) where n >= least;\nenum W = W(n?: N);";
+    let found = validation(types, "1;");
     assert!(
-        found.starts_with("1:2 Span fails") && found.contains("in the default of an argument that W"),
+        found.starts_with("3:12 Argument n cannot be optional, as the default of N fails its where clause: n >= least"),
         "{}",
         found
     );
-    // A type that is never defaulted is not affected, though its default does not pass.
-    assert_eq!(validation(types, "W(Span(1, 2));"), "");
+}
+
+#[test]
+fn an_optional_part_with_no_default_is_reported_once_at_its_declaration() {
+    let types = "enum Event = Event(title: String, when?: Date);\nconst birthday = Event(\"x\");";
+    let source = |name: &str, text: &str| crate::Source {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let check = |prelude: bool, type_check: bool| {
+        let mut sources = vec![source("a.types", types), source("a.values", "Event(\"a\");")];
+        if prelude {
+            sources.insert(0, crate::prelude_source());
+        }
+        let options = crate::CheckOptions {
+            type_check,
+            ..Default::default()
+        };
+        let found = crate::check_sources_with(&sources, &options).diagnostics;
+        found.iter().map(|d| d.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        check(true, true),
+        [
+            "ERROR: Argument when cannot be optional, as type Date has no default value; use Option<Date> (a.types, \
+          line 1, col 35)"
+        ]
+    );
+    assert_eq!(
+        check(false, true),
+        ["ERROR: Argument when cannot be optional, as type Date has no default value (a.types, line 1, col 35)"]
+    );
+    assert!(check(true, false).is_empty());
+}
+
+#[test]
+fn a_default_over_the_limit_is_an_error_only_where_it_is_left_out() {
+    let types = "enum Big = Big(a: Nat, b: Nat) where a == b;\nenum W = W(n: Nat, big?: Big);";
+    let source = |name: &str, text: &str| crate::Source {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let options = crate::CheckOptions {
+        default_limit: 2,
+        ..Default::default()
+    };
+    let check = |value: &str| {
+        let report = crate::check_sources_with(&[source("a.types", types), source("a.values", value)], &options);
+        report.diagnostics.into_iter().map(|d| d.message).collect::<Vec<_>>()
+    };
+    assert!(check("W(1, Big(2, 2));").is_empty());
+    assert!(check("W(1);")[0].starts_with("The default value of Big has more than 2 nodes"));
 }
 
 #[test]
@@ -2851,7 +2911,7 @@ fn a_where_that_compares_self_does_not_depend_on_how_the_arguments_are_written()
 
 #[test]
 fn a_low_infer_limit_does_not_change_which_values_pass_a_where() {
-    let types = "enum Pair<T> = Pair(T, other?: T) where self.0 == other;";
+    let types = "enum Pair<T> = Pair([T], other?: [T]) where self.0 == other;";
     let source = |name: &str, text: &str| crate::Source {
         name: name.to_string(),
         text: text.to_string(),
@@ -2860,6 +2920,12 @@ fn a_low_infer_limit_does_not_change_which_values_pass_a_where() {
         infer_limit: 1,
         ..Default::default()
     };
-    let report = crate::check_sources_with(&[source("a.types", types), source("a.values", "Pair(0);")], &options);
+    let report = crate::check_sources_with(
+        &[
+            source("a.types", types),
+            source("a.values", "Pair([]); Pair([1], [1]);"),
+        ],
+        &options,
+    );
     assert!(report.diagnostics.is_empty(), "{}", report.diagnostics[0].message);
 }

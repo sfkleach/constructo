@@ -1,0 +1,2 @@
+// expect: Argument content cannot be optional, as type T has no default value; use Option<T>
+enum Cell<T> = Cell(name: String, content?: T);

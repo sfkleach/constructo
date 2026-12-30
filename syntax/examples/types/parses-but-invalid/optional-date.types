@@ -1,0 +1,2 @@
+// expect: Argument when cannot be optional, as type Date has no default value; use Option<Date>
+enum Event = Event(title: String, when?: Date);

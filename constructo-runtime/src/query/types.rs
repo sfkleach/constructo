@@ -272,7 +272,8 @@ impl Types {
                     body,
                 })
             }
-            _ => Err("Cannot work out the default value of what is left out: its type is not known".to_string()),
+            // The declaration of an optional part that needs one of these is refused, so this is a defensive check.
+            _ => Err(format!("Type {} has no default value", type_name(ty))),
         }
     }
 }

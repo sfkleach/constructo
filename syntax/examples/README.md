@@ -7,7 +7,8 @@
 - `types/parses-but-invalid`: grammatical, but must be rejected by the
   post-parse validity check (duplicates, unknown names, wrong arity). The examples
   are checked with the standard prelude loaded, which declares `Bool` and `Option`;
-  `redeclares-bool.types` is only valid under `--no-prelude`.
+  `redeclares-bool.types` is only valid under `--no-prelude`. The `optional-*` examples have an optional part whose type
+  has no default that can be used, which is found by the type-check. Each has a `// expect: <message>` line.
 
 - `types/valid/record-consts.types` and the `record-*` examples show the type of an untagged record.
 - `types/valid/generic-consts.types` also shows consts that refer to `null`, `true` and `false` of the prelude.

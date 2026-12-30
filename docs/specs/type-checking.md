@@ -154,25 +154,27 @@ alone:
 So the order of the constructors of an enum matters: the prelude has `enum Bool = False, True;` so that the default of a
 `Bool` is `false`, and `Option<T>` has `None` first. The checker only checks, and does not write the omitted values out.
 
-A default that cannot be used is an error where the argument is omitted, and not at the declaration, so a type that is
-never defaulted is not affected:
+A default is fixed by the declaration, so a part whose default cannot be used is an error where it is declared as
+optional, whether or not anything leaves it out:
 
-- `Type T has no default value`, if the default contains the type itself, or is a `Date`, a `DateTime` or an
-  `OffsetDateTime` or a `Regex`, which have none. A date that may be absent is written `Date?`, whose default is
-  `None`. See
-  [decision 66](../decisions/0066-the-defaults-of-the-date-and-time-types.md).
-- `The default value of T has more than N nodes, which is too large; give argument x or raise --default-limit`, if it is
-  not recursive but is too big.
-- `The default value of T is nested more than N levels deep, which is too large; give argument x`, if it is nested too
-  deeply.
-- `Cannot work out the default value of argument x: its type is not known`, if the type is a type parameter that is
-  still open.
+- `Argument when cannot be optional, as type Date has no default value; use Option<Date>`, if the type is a `Date`, a
+  `DateTime`, an `OffsetDateTime`, a `Regex` or a type parameter, or its default contains one of these or contains the
+  type itself. See [decision 66](../decisions/0066-the-defaults-of-the-date-and-time-types.md).
+- `Argument during cannot be optional, as the default of Span fails its where clause: lo < hi, with lo = 0, hi = 0; use
+  Option<Span>`, if a constructor in the default has a [`where`](#where-clauses) that the default does not pass.
+- `Argument x cannot be optional, as the default value of T is nested more than N levels deep; use Option<T>`, if it is
+  nested too deeply.
 
-A default is also [validated](#where-clauses) where it is used, if a constructor in it has a `where`.
+A message starts with `Field` for a field. The default of an `Option` is always `None`, which is why it is suggested,
+except under `--no-prelude`. A type that is never defaulted is not affected. The type parameters of the enum are left
+open, so `x?: T` is an error, but `x?: [T]` and `x?: Option<T>` are not, as their defaults do not depend on `T`.
+
+Only the size of a default is checked where the argument is omitted, since the limit is a setting of the run:
+`The default value of T has more than N nodes, which is too large; give argument x or raise --default-limit`.
 
 The size of a default is the number of values in it, counted without building it. The limit is applied to each omitted
 argument, and `--default-limit=N` sets it, with 10,000 as the default. An enum whose first constructor contains the enum
-cannot be omitted, so write the base case first, as in `enum List<T> = Nil, Cons { head: T, tail: List<T> };`.
+has no default, so write the base case first, as in `enum List<T> = Nil, Cons { head: T, tail: List<T> };`.
 
 ## Generic types
 

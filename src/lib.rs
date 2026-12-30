@@ -38,7 +38,9 @@ use convert::Json;
 use diagnostics::{Diagnostic, Pos};
 use parser::{parse_file, Parsed};
 use std::cell::RefCell;
-use typecheck::{check_consts, check_value, check_value_typed, Env, Ty};
+use typecheck::{
+    cannot_be_optional, check_consts, check_optional_parts, check_value, check_value_typed, optional_parts, Env, Ty,
+};
 use typed::encode_typed;
 use validate::{validate, ParsedFile};
 
@@ -847,7 +849,20 @@ fn type_check_values(
         .iter()
         .flat_map(|&(index, file)| file.consts.iter().map(move |c| (index, c)))
         .collect();
-    let errors = check_consts(&mut everything, options.widening, options.infer_limit, &all_consts);
+    let all_enums = || {
+        types_files
+            .iter()
+            .flat_map(|&(index, file)| file.enums.iter().map(move |decl| (index, decl)))
+    };
+    // The optional parts come first, so that one whose type has no default is reported where it is declared, and not
+    // where a const leaves it out.
+    let mut errors = check_optional_parts(&everything, all_enums());
+    errors.extend(check_consts(
+        &mut everything,
+        options.widening,
+        options.infer_limit,
+        &all_consts,
+    ));
     // The first type error stops the run, unless it was asked to carry on. Every file with an error has failed even if
     // its error is not reported, because the errors have all been found already.
     let mut stopped = false;
@@ -906,6 +921,25 @@ fn type_check_values(
             if !stopped {
                 diagnostics.push((index, diagnostic));
                 stopped = !options.continue_after_error;
+            }
+        }
+    }
+    let consts_failed = types_files.iter().any(|(index, _)| outcomes[*index] == Outcome::Failed);
+    // The defaults of the optional parts are validated after the consts, since a clause may use one.
+    if let Some(validator) = validator.as_mut().filter(|_| !consts_failed) {
+        for (index, decl) in all_enums() {
+            for part in optional_parts(decl) {
+                let Err(e) = validator.default_of_type(&part.ty, part.pos, &sources[index].name) else {
+                    continue;
+                };
+                let message = cannot_be_optional(&env, &part, &format!("the default of {}", e.message));
+                let mut diagnostic = Diagnostic::new(&sources[index].name, part.pos, message);
+                diagnostic.note = e.note;
+                outcomes[index] = Outcome::Failed;
+                if !stopped {
+                    diagnostics.push((index, diagnostic));
+                    stopped = !options.continue_after_error;
+                }
             }
         }
     }
