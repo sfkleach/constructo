@@ -2899,6 +2899,35 @@ fn a_default_whose_where_cannot_be_tried_is_not_taken_to_pass() {
 }
 
 #[test]
+fn a_default_may_be_as_deep_as_the_parser_reads_and_no_deeper() {
+    // `C0(0)` has two levels, as a number is one, and each constructor around it adds another.
+    let types = |levels: usize| {
+        let last = levels - 2;
+        let mut types = String::from("enum C0 = C0(n: Nat);");
+        for n in 1..last {
+            types.push_str(&format!(" enum C{} = C{}(C{});", n, n, n - 1));
+        }
+        format!(
+            "{} enum C{} = C{}(c: C{}) where 1 == 1; enum H = H(x?: C{});",
+            types,
+            last,
+            last,
+            last - 1,
+            last
+        )
+    };
+    let deepest = constructo_runtime::limits::MAX_DEPTH as usize;
+    let limit = crate::DEFAULT_VALUE_LIMIT;
+    assert!(declaration_errors(&types(deepest), limit).is_empty());
+    let found = declaration_errors(&types(deepest + 1), limit);
+    assert!(
+        found.len() == 1 && found[0].contains("is nested more than 200 levels deep"),
+        "{:?}",
+        found
+    );
+}
+
+#[test]
 fn the_where_of_a_small_part_of_a_large_default_is_tried() {
     let limit = crate::DEFAULT_VALUE_LIMIT;
     // Without a clause the size does not matter.
