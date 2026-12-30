@@ -636,6 +636,12 @@ mod tests {
     }
 
     #[test]
+    fn a_named_parameter_that_is_left_out_and_is_not_optional_is_refused_by_the_check() {
+        let e = read(SHAPES, "Shape", "{\"Named\": []}").unwrap_err();
+        assert!(e.starts_with("1:1 Missing argument x in Named"), "{e}");
+    }
+
+    #[test]
     fn an_unnamed_parameter_that_is_left_out_is_refused_by_the_check() {
         let e = read(SHAPES, "Shape", "{\"Rect\": [1]}").unwrap_err();
         assert!(e.starts_with("1:1 Constructor Rect takes 2 value(s) but has 1"), "{e}");

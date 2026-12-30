@@ -93,8 +93,8 @@ pub fn fill(ty: &Ty, args: &[Ty]) -> Ty {
 }
 
 /// Matches the arguments of a tuple constructor to its parameters, returning the index of the parameter that each
-/// argument is for, and the indexes of the named parameters that no argument is for. A parameter can be bound at most
-/// once.
+/// argument is for, and the indexes of the optional parameters that no argument is for. A parameter can be bound at
+/// most once, and must be bound unless it is optional.
 pub fn bind_arguments(
     pos: Pos,
     constructor: &str,
@@ -131,8 +131,8 @@ pub fn bind_arguments(
         bound[target] = Some(index);
         targets.push(target);
     }
-    // An unnamed parameter can only be bound by position, so leaving one out is a count error. A named parameter that
-    // is left out takes the default value of its type.
+    // An unnamed parameter can only be bound by position, so leaving one out is a count error. It is reported before a
+    // named parameter that is missing, as the count covers both.
     let unbound: Vec<usize> = (0..parameters.len()).filter(|&i| bound[i].is_none()).collect();
     if unbound.iter().any(|&i| parameters[i].name.is_none()) {
         let message = format!(
@@ -142,6 +142,11 @@ pub fn bind_arguments(
             arguments.len()
         );
         return error(pos, message);
+    }
+    // Only an optional parameter takes the default value of its type.
+    if let Some(parameter) = unbound.iter().map(|&i| &parameters[i]).find(|p| !p.optional) {
+        let name = parameter.name.as_deref().unwrap_or_default();
+        return error(pos, format!("Missing argument {} in {}", name, constructor));
     }
     Ok((targets, unbound))
 }
