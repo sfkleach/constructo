@@ -1155,7 +1155,7 @@ mod tests {
 
     #[test]
     fn a_regex_is_of_its_own_type_and_has_no_default() {
-        let types = "enum E = E(Regex); enum F = F(x: Regex); const r = Regex@\"a+\";";
+        let types = "enum E = E(Regex); enum F = F(x?: Regex); const r = Regex@\"a+\";";
         assert_eq!(errors(types, r#"[E(r), E(Regex@"b")]"#, true), Vec::<String>::new());
         assert_eq!(
             errors(types, r#"E("a")"#, true),
@@ -1167,7 +1167,7 @@ mod tests {
     #[test]
     fn a_date_type_has_no_default_value() {
         for name in ["Date", "DateTime", "OffsetDateTime"] {
-            let types = format!("enum E = E(x: {name}); enum F = F(x: {name}?);");
+            let types = format!("enum E = E(x?: {name}); enum F = F(x?: {name}?);");
             let expected = vec![format!("1:1 Type {name} has no default value")];
             assert_eq!(errors(&types, "E()", true), expected);
             assert_eq!(errors(&types, "F()", true), Vec::<String>::new());
@@ -1176,7 +1176,7 @@ mod tests {
 
     #[test]
     fn a_time_of_day_has_midnight_as_its_default_value() {
-        let types = "enum E = E(x: TimeOfDay);";
+        let types = "enum E = E(x?: TimeOfDay);";
         assert_eq!(errors(types, "E()", true), Vec::<String>::new());
     }
 
@@ -1196,7 +1196,7 @@ mod tests {
         }
     }
 
-    const IMAGES: &str = "enum Image = Image(String, hOffset: Nat, vOffset: Nat), Span(start: Nat, end: Nat);";
+    const IMAGES: &str = "enum Image = Image(String, hOffset?: Nat, vOffset?: Nat), Span(start?: Nat, end?: Nat);";
 
     #[test]
     fn arguments_are_bound_by_position_or_by_name() {
@@ -1242,7 +1242,7 @@ mod tests {
     fn a_deeply_nested_finite_type_has_a_default() {
         // The text of the type is cut short, so the outer type and the types inside it start with the same text.
         let ty = format!("{}Nat{}", "Box<".repeat(40), ">".repeat(40));
-        let types = format!("enum Box<T> = Box(T); enum Holder = Holder(x: {});", ty);
+        let types = format!("enum Box<T> = Box(T); enum Holder = Holder(x?: {});", ty);
         assert_eq!(errors(&types, "Holder()", true), Vec::<String>::new());
     }
 
@@ -1260,9 +1260,10 @@ mod tests {
     }
 
     const DEFAULTS: &str = "enum Bool = False, True; enum Option<T> = None, Some(T); \
-                            enum Mixed = Mixed(a: Nat, b: Int, c: Float, d: String, e: [Nat], f: { x: Bool, y: Option<Nat> }); \
-                            enum Box<T> = Box(label: String, content: T); \
-                            enum Holder = Holder(b: Box<Nat>);";
+                            enum Mixed = Mixed(a?: Nat, b?: Int, c?: Float, d?: String, e?: [Nat], \
+                                f?: { x: Bool, y: Option<Nat> }); \
+                            enum Box<T> = Box(label: String, content?: T); \
+                            enum Holder = Holder(b?: Box<Nat>);";
 
     #[test]
     fn every_type_has_a_default() {
@@ -1275,7 +1276,7 @@ mod tests {
 
     #[test]
     fn the_order_of_the_arguments_does_not_matter_to_a_default() {
-        let types = "enum Cell<T> = Cell(content: T); enum Pair<T> = Pair(cell: Cell<T>, value: T);";
+        let types = "enum Cell<T> = Cell(content?: T); enum Pair<T> = Pair(cell: Cell<T>, value: T);";
         let values = "Pair(cell: Cell(), value: 1); Pair(value: 1, cell: Cell()); Pair(Cell(), 1)";
         assert_eq!(errors(types, values, true), Vec::<String>::new());
         // Nothing fixes the type here, wherever it is looked at from.
@@ -1296,10 +1297,10 @@ mod tests {
     #[test]
     fn a_type_inside_itself_with_other_arguments_is_not_recursive() {
         let types =
-            "enum Box<T> = Box(T); enum Holder = Holder(x: Box<Box<Nat>>); enum Deep = Deep(x: Box<Box<Box<Nat>>>);";
+            "enum Box<T> = Box(T); enum Holder = Holder(x?: Box<Box<Nat>>); enum Deep = Deep(x?: Box<Box<Box<Nat>>>);";
         assert_eq!(errors(types, "Holder(); Deep()", true), Vec::<String>::new());
         // The arguments of this one change at every level, so it never ends and the limit stops it.
-        let nest = "enum Nest<T> = Nest(next: Nest<[T]>); enum Holder = Holder(x: Nest<Nat>);";
+        let nest = "enum Nest<T> = Nest(next: Nest<[T]>); enum Holder = Holder(x?: Nest<Nat>);";
         let found = errors(nest, "Holder()", true);
         assert_eq!(found.len(), 1, "{:?}", found);
         assert!(
@@ -1314,7 +1315,7 @@ mod tests {
         // Each part is within the nesting limit of the parser, but the field of the result is 300 levels deep.
         let arrays = |inner: &str| format!("{}{}{}", "[".repeat(150), inner, "]".repeat(150));
         let types = format!(
-            "enum Wrap<T> = Wrap(v: {}); enum Holder = Holder(x: Wrap<{}>);",
+            "enum Wrap<T> = Wrap(v: {}); enum Holder = Holder(x?: Wrap<{}>);",
             arrays("T"),
             arrays("Nat")
         );
@@ -1323,14 +1324,15 @@ mod tests {
 
     #[test]
     fn a_recursive_default_is_an_error_at_the_omission() {
-        let list = "enum List<T> = Cons { head: T, tail: List<T> }, Nil; enum Holder = Holder(items: List<Nat>); ";
+        let list = "enum List<T> = Cons { head: T, tail: List<T> }, Nil; enum Holder = Holder(items?: List<Nat>); ";
         assert_eq!(
             errors(list, "Holder(Nil); Holder()", true),
             vec!["1:14 Type List<Nat> has no default value"]
         );
-        let nil_first = "enum List<T> = Nil, Cons { head: T, tail: List<T> }; enum Holder = Holder(items: List<Nat>); ";
+        let nil_first =
+            "enum List<T> = Nil, Cons { head: T, tail: List<T> }; enum Holder = Holder(items?: List<Nat>); ";
         assert_eq!(errors(nil_first, "Holder()", true), Vec::<String>::new());
-        let mutual = "enum A = A(b: B); enum B = B(a: A); enum Holder = Holder(x: A);";
+        let mutual = "enum A = A(b: B); enum B = B(a: A); enum Holder = Holder(x?: A);";
         assert_eq!(
             errors(mutual, "Holder()", true),
             vec!["1:1 Type A has no default value"]
@@ -1344,7 +1346,7 @@ mod tests {
         for n in 1..=50_000 {
             types.push_str(&format!("enum E{n} = E{n}(a: E{p}); ", n = n, p = n - 1));
         }
-        types.push_str("enum Holder = Holder(x: E50000);");
+        types.push_str("enum Holder = Holder(x?: E50000);");
         let file = parse(&types).unwrap();
         let check = |limit: usize| {
             let env = Env::new(&file.enums, &file.consts).with_default_limit(limit);
@@ -1362,7 +1364,7 @@ mod tests {
         for n in 1..=15 {
             types.push_str(&format!("enum E{n} = E{n}(a: E{p}, b: E{p}); ", n = n, p = n - 1));
         }
-        types.push_str("enum Holder = Holder(x: E15, y: E3);");
+        types.push_str("enum Holder = Holder(x?: E15, y?: E3);");
         let file = parse(&types).unwrap();
         let check = |limit: usize| {
             let env = Env::new(&file.enums, &file.consts).with_default_limit(limit);

@@ -732,7 +732,7 @@ fn e20_typed_a_nat_in_a_float_field_is_a_float() {
     assert_eq!(typed_ok(types, "M { y: 5 };", "#values.map(|m| m.y * 2.0)"), "10.0;");
 }
 
-const SHAPES: &str = "enum Shape = Circle { r: Float }, Dot;\nenum T = T(a: Nat, b: Shape);\nconst origin = T(a: 3);";
+const SHAPES: &str = "enum Shape = Circle { r: Float }, Dot;\nenum T = T(a: Nat, b?: Shape);\nconst origin = T(a: 3);";
 
 #[test]
 fn typed_defaults_consts_and_positions() {
@@ -750,7 +750,7 @@ fn typed_defaults_consts_and_positions() {
 
 #[test]
 fn typed_an_omitted_time_of_day_is_midnight() {
-    let types = "enum Alarm = Alarm(label: String, at: TimeOfDay);";
+    let types = "enum Alarm = Alarm(label: String, at?: TimeOfDay);";
     assert_eq!(
         typed_ok(types, "Alarm(\"wake\");", "#values.map(|a| a.at)"),
         "TimeOfDay@\"00:00:00\";"
@@ -1145,7 +1145,7 @@ fn typed_equality_uses_the_types_of_the_parts() {
 
 #[test]
 fn typed_equality_sees_the_parameters_and_not_how_the_arguments_are_written() {
-    let types = "enum P = P(x: Nat, y: Nat);";
+    let types = "enum P = P(x?: Nat, y?: Nat);";
     let input = "P(); P(0); P(x: 0); P(y: 0); P(y: 0, x: 0); P(0, y: 0); P(y: 1); P(1);";
     assert_eq!(typed_ok(types, input, "#values.filter(|p| p == P(0)).count()"), "6;");
     assert_eq!(typed_ok(types, input, "#values.filter(|p| P(0, 0) != p).count()"), "2;");
@@ -1230,7 +1230,7 @@ fn typed_update_checks_the_parts_of_the_new_value() {
     assert!(e.starts_with("before any value"), "{}", e);
 }
 
-const BUILT: &str = "enum Box = Box { w: Float, h: Float }, Rect(w: Float, h: Float), Pt(Nat, Nat), Dot, Ns[Nat];\n\
+const BUILT: &str = "enum Box = Box { w: Float, h: Float }, Rect(w?: Float, h?: Float), Pt(Nat, Nat), Dot, Ns[Nat];\n\
                      enum Held<T> = Held { of: T, n: Nat };\n\
                      enum In = In { s: String, n: Nat, o: Option<Nat>, f: Float };\n\
                      const half: Float = 5;";
@@ -1513,7 +1513,7 @@ fn conditions_within_conditions_are_read_in_reasonable_time() {
 
 #[test]
 fn the_arguments_that_the_check_infers_are_kept() {
-    let types = "enum Pair<T> = Pair(T, other: T);";
+    let types = "enum Pair<T> = Pair(T, other?: T);";
     assert_eq!(typed_ok(types, "Pair(1);", "#values.map(|p| p.other)"), "0;");
 }
 
@@ -1538,7 +1538,7 @@ fn a_bare_value_has_the_type_that_the_check_infers() {
 
 #[test]
 fn a_type_that_is_given_still_wins() {
-    let types = "enum Pair<T> = Pair(T, other: T);";
+    let types = "enum Pair<T> = Pair(T, other?: T);";
     assert_eq!(
         typed(types, "Pair(1.5);", "#values.map(|p| p.other)", Some("Pair<Float>")).unwrap(),
         "0.0;"
@@ -1981,7 +1981,7 @@ fn walk_match_is_checked_against_the_types() {
 #[test]
 fn an_argument_that_is_left_out_counts_as_a_node_of_the_walk() {
     // `Branch()` has one written node, but the closure finds two default leaves in it, so they are in the budget.
-    let types = "enum Node = Leaf, Branch(left: Node, right: Node);";
+    let types = "enum Node = Leaf, Branch(left?: Node, right?: Node);";
     let walk = "#values.walk_match(|Branch(left, right)| [left, right]).count()";
     assert_eq!(typed(types, "Branch();", walk, Some("Node")).unwrap(), "3;");
     assert_eq!(typed(types, "Branch(left: Leaf);", walk, Some("Node")).unwrap(), "3;");
@@ -1994,7 +1994,7 @@ fn the_type_of_a_member_is_found_by_its_name_when_the_walk_counts_it() {
     // The default of `Val(v: T)` can be made only where `T` is known, so `Val()` is two nodes when it is counted with
     // its type, `Node<Nat>`, and one when it is not. The message gives the count of the value that the walk started
     // from, which is 4 only if each part is counted with the type of its own field or parameter.
-    let types = "enum Node<T> = Leaf, Val(v: T), Two(a: Node<T>, b: T), Rec { x: Node<T>, y: Node<T> };";
+    let types = "enum Node<T> = Leaf, Val(v?: T), Two(a: Node<T>, b: T), Rec { x: Node<T>, y: Node<T> };";
     let walk = "#values.walk_match(|n| [n, n]).count()";
     // The members are written in the other order from the fields.
     let e = with_walk_factor(1, || {
@@ -2524,7 +2524,7 @@ fn validation(types: &str, value: &str) -> String {
 
 #[test]
 fn a_value_that_breaks_its_where_is_refused_with_the_first_false_conjunct() {
-    let types = "enum Span = Span(lo: Nat, hi: Nat)\n    where lo < hi and // the order\n          hi < 100;\n\
+    let types = "enum Span = Span(lo?: Nat, hi?: Nat)\n    where lo < hi and // the order\n          hi < 100;\n\
                  enum Name = Name { it: String } where it != \"\" && it.char_count() < 3;\n\
                  enum Tags = Tags[String] where self.len() > 0;\n\
                  enum W = W(Span, Span) where self.0.hi < self.1.lo or self.1.hi < self.0.lo;\n\
@@ -2622,7 +2622,7 @@ fn a_const_that_needs_itself_to_be_validated_is_a_cycle() {
 
 #[test]
 fn a_default_that_breaks_its_where_is_an_error_where_it_is_left_out() {
-    let types = "enum Span = Span(lo: Nat, hi: Nat) where lo < hi;\nenum W = W(at: Span);";
+    let types = "enum Span = Span(lo: Nat, hi: Nat) where lo < hi;\nenum W = W(at?: Span);";
     let found = validation(types, "[W(), W(Span(1, 2))];");
     assert!(
         found.starts_with("1:2 Span fails") && found.contains("in the default of an argument that W"),
@@ -2650,7 +2650,7 @@ fn a_query_validates_the_values_that_it_is_given_and_not_those_that_it_makes() {
 
 #[test]
 fn a_where_that_compares_self_does_not_depend_on_how_the_arguments_are_written() {
-    let types = "enum P = P(x: Nat) where self == P(0);";
+    let types = "enum P = P(x?: Nat) where self == P(0);";
     for value in ["P();", "P(0);", "P(x: 0);"] {
         assert_eq!(validation(types, value), "", "{}", value);
     }
@@ -2658,7 +2658,7 @@ fn a_where_that_compares_self_does_not_depend_on_how_the_arguments_are_written()
 
 #[test]
 fn a_low_infer_limit_does_not_change_which_values_pass_a_where() {
-    let types = "enum Pair<T> = Pair(T, other: T) where self.0 == other;";
+    let types = "enum Pair<T> = Pair(T, other?: T) where self.0 == other;";
     let source = |name: &str, text: &str| crate::Source {
         name: name.to_string(),
         text: text.to_string(),

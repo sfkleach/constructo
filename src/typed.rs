@@ -523,8 +523,8 @@ mod tests {
         let types = "enum Speed = Fast, Slow;
                      enum Inner = In { n: Nat, m: Float };
                      enum Pt = Pt(x: Nat, y: Nat);
-                     enum P = P(a: Nat, b: Int, c: Float, d: String, e: [Nat], f: Option<Nat>, g: Bool, h: Speed, \
-                     i: { x: Float, s: String }, j: Inner, k: Pt);";
+                     enum P = P(a?: Nat, b?: Int, c?: Float, d?: String, e?: [Nat], f?: Option<Nat>, g?: Bool, \
+                     h?: Speed, i?: { x: Float, s: String }, j?: Inner, k?: Pt);";
         assert_eq!(
             json(types, "P()"),
             "{\"P\":[0,0,0.0,\"\",[],null,false,\"Fast\",{\"x\":0.0,\"s\":\"\"},{\"In\":{\"n\":0,\"m\":0.0}},\
@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn an_omitted_time_of_day_is_written_as_midnight() {
-        let types = "enum Alarm = Alarm(label: String, at: TimeOfDay);";
+        let types = "enum Alarm = Alarm(label: String, at?: TimeOfDay);";
         assert_eq!(
             json(types, "Alarm(label: \"wake\")"),
             "{\"Alarm\":[\"wake\",\"00:00:00\"]}"
@@ -544,7 +544,7 @@ mod tests {
 
     #[test]
     fn the_default_of_an_enum_with_one_parameter_is_unwrapped_and_an_array_variant_is_empty() {
-        let types = "enum Item = Item[Nat]; enum One = One(Nat); enum W = W(a: One, b: Item, c: Ping2); \
+        let types = "enum Item = Item[Nat]; enum One = One(Nat); enum W = W(a?: One, b?: Item, c?: Ping2); \
                      enum Ping2 = Ping2();";
         assert_eq!(json(types, "W()"), "{\"W\":[{\"One\":0},{\"Item\":[]},{\"Ping2\":[]}]}");
     }
@@ -625,7 +625,7 @@ mod tests {
         for i in 0..depth {
             types.push_str(&format!("enum E{} = A{}(n: E{});\n", i, i, i + 1));
         }
-        types.push_str(&format!("enum E{} = Last;\nenum Top = Top(e: E0);", depth));
+        types.push_str(&format!("enum E{} = Last;\nenum Top = Top(e?: E0);", depth));
         let out = json(&types, "Top()");
         assert!(out.starts_with("{\"Top\":{\"A0\":{\"A1\":"), "{}", &out[..40]);
         // One level for each enum of the chain, and one for Top.

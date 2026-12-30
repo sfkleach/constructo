@@ -1393,7 +1393,7 @@ mod tests {
     #[test]
     fn the_default_of_a_type_can_use_an_enum_that_is_declared_later() {
         let report = check_sources(&sources(&[
-            "enum Holder = Holder(x: Later);",
+            "enum Holder = Holder(x?: Later);",
             "enum Later = Ready;",
             "Holder()",
         ]));
@@ -1404,7 +1404,7 @@ mod tests {
     fn a_postfix_question_is_checked_as_option_and_some() {
         let mut all = vec![prelude_source()];
         all.extend(sources(&[
-            "enum Job = Job(String, retries: Nat?, backup: Job?);",
+            "enum Job = Job(String, retries?: Nat?, backup?: Job?);",
             "Job(\"a\", 3?, Job(\"b\")?); Job(\"c\"); Job(\"d\", retries: null)",
         ]));
         let options = CheckOptions {

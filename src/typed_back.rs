@@ -430,7 +430,7 @@ mod tests {
     }
 
     const SHAPES: &str = "enum Shape = Circle { r: Float }, Square(Float), Rect(Float, Float), Dot, Ping(), \
-         Many[Nat], Named(x: Nat, y: Nat);\nenum Pair<T> = Pair(T, T);";
+         Many[Nat], Named(x: Nat, y?: Nat);\nenum Pair<T> = Pair(T, T);";
 
     #[test]
     fn date_and_time_strings_are_read_by_the_rules_of_the_literals() {

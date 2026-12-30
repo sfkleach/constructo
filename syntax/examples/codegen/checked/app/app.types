@@ -1,7 +1,7 @@
 const limit = 100;
 const low: Float = 0.5;
 
-enum Span = Span(lo: Nat, hi: Nat)
+enum Span = Span(lo?: Nat, hi?: Nat)
   where lo < hi and hi <= limit;
 
 enum Shape =

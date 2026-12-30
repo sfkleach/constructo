@@ -290,7 +290,7 @@ trap 'rm -f "$chain" "$doubling"' EXIT
 {
     echo "enum E0 = E0;"
     for i in $(seq 1 20); do echo "enum E$i = E$i(a: E$(( i - 1 )), b: E$(( i - 1 )));"; done
-    echo "enum Holder = Holder(x: E20);"
+    echo "enum Holder = Holder(x?: E20);"
 } > "$doubling"
 doubled_values="$(mktemp)"
 trap 'rm -f "$chain" "$doubling" "$doubled_values"' EXIT
@@ -303,14 +303,14 @@ trap 'rm -f "$chain" "$doubling" "$doubled_values" "$long_chain"' EXIT
 {
     echo "enum E0 = E0;"
     for i in $(seq 1 50000); do echo "enum E$i = E$i(a: E$(( i - 1 )));"; done
-    echo "enum Holder = Holder(x: E50000);"
+    echo "enum Holder = Holder(x?: E50000);"
 } > "$long_chain"
 # The default of a type may need an enum that only a later types file declares, which the values cannot name.
 forward_types="$(mktemp)"
 forward_later="$(mktemp)"
 forward_values="$(mktemp)"
 trap 'rm -f "$chain" "$doubling" "$doubled_values" "$long_chain" "$forward_types" "$forward_later" "$forward_values"' EXIT
-echo "enum Holder = Holder(x: Later);" > "$forward_types"
+echo "enum Holder = Holder(x?: Later);" > "$forward_types"
 echo "enum Later = Ready;" > "$forward_later"
 echo "Holder();" > "$forward_values"
 expect_exit "the default may use an enum that is declared in a later types file" 0 \

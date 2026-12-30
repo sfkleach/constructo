@@ -29,7 +29,7 @@ mod temporal;
 mod unchecked;
 
 use constructo_runtime::codec::{self, Error, Names};
-use schema::{Cell, Cells, Config, Holder, Image, Job, JoinList, Linked, List, Shape};
+use schema::{Cells, Config, Holder, Image, Job, JoinList, List, Shape};
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -44,8 +44,6 @@ enum Entry {
     Read(Round),
     /// It is refused.
     Refused(Round),
-    /// `check` refuses it only because it cannot work out a type, which the harness gives, so it is read.
-    Accepted(Round),
     /// It has no Rust type, since it is a record without a name that no declaration has.
     Skip,
 }
@@ -186,11 +184,6 @@ fn invalid() -> Vec<(&'static str, Vec<Entry>)> {
         ("name-for-unnamed-parameter.values", vec![refused!(Image)]),
         ("named-argument-wrong-type.values", vec![refused!(Image)]),
         ("null-for-nat.values", vec![refused!(Shape)]),
-        ("omitted-argument-recursive-default.values", vec![refused!(Linked)]),
-        (
-            "omitted-argument-unknown-type.values",
-            vec![Entry::Accepted(round::<Cell<u64>>)],
-        ),
         ("omitted-unnamed-parameter.values", vec![refused!(Image)]),
         ("record-for-array-variant.values", vec![refused!(schema::Names)]),
         ("string-for-regex.values", vec![refused!(schema::Patterns)]),
@@ -299,10 +292,6 @@ impl Harness {
                         Entry::Refused(round) => match round(&text) {
                             Ok((written, _)) => self.fail(&name, &format!("accepted, as {}", written.trim_end())),
                             Err(_) => self.pass(&name),
-                        },
-                        Entry::Accepted(round) => match round(&text) {
-                            Ok(_) => self.pass(&name),
-                            Err(why) => self.fail(&name, &why),
                         },
                     }
                 }
