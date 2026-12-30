@@ -85,7 +85,8 @@ be left for step 3 to find.
 - The schema in generated code does not carry the marker until step 7. Until then
   [validate.rs](../../../constructo-runtime/src/validate.rs) treats every named parameter as optional, as now.
 - **Tests.** An optional parameter before, between and after mandatory ones, given by position, by name and not at all;
-  the `Window` and `Range` examples of the design; and a missing argument in a const, a values file and a query.
+  the `Range` example of the design, with the optional parameter first; and a missing argument in a const, a
+  values file and a query.
 
 ## Step 4: Allow a field to be left out
 
@@ -155,6 +156,8 @@ For each optional field and parameter in each types file, build the default and 
   optional, and has the new error. A constructor with optional fields needs a form of `codec::fields` that gives
   `None` for one that is missing, and the generated code fills in the default. Bare records keep the present function.
 - **Validation.** `Body::Record` and `Body::Tuple` of the schema carry the marker, and the allowance of step 3 goes.
+- **The harness.** `omitted-mandatory-argument.values` is `Accepted` in `tests/codegen-harness` until this step, as the
+  codec does not refuse it. It becomes `refused!(Cells)`, and `Entry::Accepted` goes.
 - **No change** to the Rust types, or to writing, which writes every part.
 - **Tests.** Generate and compile a type with optional fields in `tests/codegen-harness`, and check that a codec and
   `check` give the same message for each error.

@@ -1461,6 +1461,40 @@ fn typed_a_part_of_a_constructor_whose_type_is_not_known_is_checked_when_it_is_b
 }
 
 #[test]
+fn typed_an_argument_that_is_not_optional_must_be_given() {
+    let types = "enum E = E(a?: Nat, b: Nat, c?: Nat);";
+    for (built, expected) in [("E(b: 2).a", "0;"), ("E(1, 2).c", "0;"), ("E(1, c: 3, b: 2).b", "2;")] {
+        assert_eq!(
+            typed_ok(types, "1;", &format!("#values.map(|v| {})", built)),
+            expected,
+            "{}",
+            built
+        );
+    }
+    for built in ["E()", "E(1)", "E(a: 1, c: 3)", "[E(1, 2), E(1)]"] {
+        let e = typed_err(types, "1;", &format!("#values.map(|v| {})", built));
+        assert!(
+            e.starts_with("before any value") && e.contains("Missing argument b in E"),
+            "{}: {}",
+            built,
+            e
+        );
+    }
+}
+
+#[test]
+fn typed_a_value_must_give_the_arguments_that_are_not_optional() {
+    let e = typed_err("enum E = E(a?: Nat, b: Nat);", "E(1);", "#values.map(|e| e.a)");
+    assert!(e.contains("Missing argument b in E"), "{}", e);
+}
+
+#[test]
+fn a_where_must_give_the_arguments_that_are_not_optional() {
+    let found = types_errors("enum Pt = Pt(x: Nat, y: Nat); enum E = E(p: Pt) where p != Pt(1);");
+    assert!(found[0].contains("Missing argument y in Pt"), "{:?}", found);
+}
+
+#[test]
 fn a_where_cannot_build_a_constructor_that_is_not_as_it_is_declared() {
     let found = types_errors("enum Pt = Pt(Nat, Nat); enum E = E(p: Pt) where p != Pt(1);");
     assert!(

@@ -44,6 +44,9 @@ enum Entry {
     Read(Round),
     /// It is refused.
     Refused(Round),
+    /// `check` refuses it because it leaves out an argument that is not optional, which the generated code does not
+    /// know yet, so it is read.
+    Accepted(Round),
     /// It has no Rust type, since it is a record without a name that no declaration has.
     Skip,
 }
@@ -184,6 +187,7 @@ fn invalid() -> Vec<(&'static str, Vec<Entry>)> {
         ("name-for-unnamed-parameter.values", vec![refused!(Image)]),
         ("named-argument-wrong-type.values", vec![refused!(Image)]),
         ("null-for-nat.values", vec![refused!(Shape)]),
+        ("omitted-mandatory-argument.values", vec![Entry::Accepted(round::<Cells>)]),
         ("omitted-unnamed-parameter.values", vec![refused!(Image)]),
         ("record-for-array-variant.values", vec![refused!(schema::Names)]),
         ("string-for-regex.values", vec![refused!(schema::Patterns)]),
@@ -292,6 +296,10 @@ impl Harness {
                         Entry::Refused(round) => match round(&text) {
                             Ok((written, _)) => self.fail(&name, &format!("accepted, as {}", written.trim_end())),
                             Err(_) => self.pass(&name),
+                        },
+                        Entry::Accepted(round) => match round(&text) {
+                            Ok(_) => self.pass(&name),
+                            Err(why) => self.fail(&name, &why),
                         },
                     }
                 }

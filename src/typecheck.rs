@@ -1259,6 +1259,52 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_named_argument_that_is_not_optional_must_be_given() {
+        // The optional parameters are before, between and after the mandatory ones.
+        let types = "enum Range = Range(lo?: Nat, hi: Nat); \
+                     enum Window = Window(String, x?: Nat, width: Nat, y?: Nat, height: Nat, title?: String);";
+        let values = "Range(1, 2); Range(1, hi: 2); Range(hi: 2); Range(hi: 2, lo: 1); \
+                      Window(\"w\", 1, 2, 3, 4, \"t\"); Window(\"w\", 1, 2, 3, 4); Window(\"w\", 1, 2, height: 4); \
+                      Window(\"w\", height: 4, width: 2); Window(\"w\", title: \"t\", width: 2, y: 3, height: 4)";
+        assert_eq!(errors(types, values, true), Vec::<String>::new());
+        for (value, expected) in [
+            ("Range()", "1:1 Missing argument hi in Range"),
+            // The one argument is for the first parameter, even though that is the optional one.
+            ("Range(2)", "1:1 Missing argument hi in Range"),
+            ("Range(lo: 1)", "1:1 Missing argument hi in Range"),
+            ("[Range(1, 2), Range(1)]", "1:15 Missing argument hi in Range"),
+            ("Window(\"w\")", "1:1 Missing argument width in Window"),
+            ("Window(\"w\", 1, 2, 3)", "1:1 Missing argument height in Window"),
+            ("Window(\"w\", height: 4)", "1:1 Missing argument width in Window"),
+            // An unnamed argument that is missing is reported first.
+            ("Window()", "1:1 Constructor Window takes 6 value(s) but has 0"),
+        ] {
+            assert_eq!(errors(types, value, true), vec![expected.to_string()], "{}", value);
+        }
+    }
+
+    #[test]
+    fn the_default_of_a_type_supplies_its_mandatory_arguments() {
+        let types = "enum Rect = Rect(w: Nat, h: Nat); enum Holder = Holder(rect?: Rect);";
+        assert_eq!(errors(types, "Holder()", true), Vec::<String>::new());
+        assert_eq!(
+            errors(types, "Holder(Rect(1))", true),
+            vec!["1:8 Missing argument h in Rect"]
+        );
+    }
+
+    #[test]
+    fn a_const_must_give_the_arguments_that_are_not_optional() {
+        let rect = "enum Rect = Rect(w: Nat, h: Nat, d?: Nat);";
+        assert!(const_errors(&format!("{}\nconst a: Rect = Rect(1, 2);", rect)).is_empty());
+        for declared in ["const a: Rect = Rect(1);", "const a = Rect(1);"] {
+            let found = const_errors(&format!("{}\n{}", rect, declared));
+            assert_eq!(found.len(), 1, "{:?}", found);
+            assert!(found[0].ends_with(" Missing argument h in Rect"), "{:?}", found);
+        }
+    }
+
     const DEFAULTS: &str = "enum Bool = False, True; enum Option<T> = None, Some(T); \
                             enum Mixed = Mixed(a?: Nat, b?: Int, c?: Float, d?: String, e?: [Nat], \
                                 f?: { x: Bool, y: Option<Nat> }); \

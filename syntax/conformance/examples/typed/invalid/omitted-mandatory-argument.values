@@ -1,0 +1,2 @@
+// expect: Missing argument content in Cell
+Cells(Cell("x"));
