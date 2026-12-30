@@ -5,7 +5,7 @@ enum Mid = Mid(
     Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf,
     Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf
 );
-enum Item = Item(id: Nat, rest: Mid);
+enum Item = Item(id: Nat, rest?: Mid);
 const c0 = Item(id: 1);
 const c1 = [c0, c0];
 const c2 = [c1, c1];

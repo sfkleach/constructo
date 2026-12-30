@@ -1,5 +1,5 @@
-// The date and time types, which are built in. Only a time of day has a default value, which is midnight, so an
-// argument of one of the others cannot be left out unless it is optional.
+// The date and time types, which are built in. Only a time of day has a default value, which is midnight, so a
+// parameter of one of the others can only be optional as an `Option`.
 enum Event = Event {
     on: Date,
     at: TimeOfDay,
@@ -9,13 +9,13 @@ enum Event = Event {
     history: [Date],
 };
 
-enum Diary = Diary(Date, note: String, until: Date?);
+enum Diary = Diary(Date, note: String, until?: Date?);
 
 const launch = Date@"2026-12-05";
 const first = Diary(Date@"2026-12-05", note: "first");
 
-// A named argument could be left out if its type had a default value, which a date has not.
+// A date has no default value, so this parameter cannot be optional.
 enum Due = Due(when: Date);
 
 // A time of day can be left out: it is midnight.
-enum Alarm = Alarm(label: String, at: TimeOfDay);
+enum Alarm = Alarm(label: String, at?: TimeOfDay);

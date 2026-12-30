@@ -73,7 +73,8 @@ declares a named parameter, so no lesson changes. The places that matter are:
   `query/typed_check.rs`, `codegen/` and the runtime's `validate/tests.rs`;
 - `syntax/examples/codegen/` and `tests/codegen-harness`.
 
-Any that are missed fail in step 3, with a message that names the parameter.
+Step 3's rule was switched on for a while to find them, and every test passed with it on as well as off, so none should
+be left for step 3 to find.
 
 ## Step 3: Enforce it for tuples
 
@@ -130,6 +131,10 @@ For each optional field and parameter in each types file, build the default and 
   it goes, from `typecheck.rs`, `types.rs` and the type-checking spec.
 - **Examples.** Add `x?: T` and a recursive default to `syntax/examples/types/parses-but-invalid`, in place of the
   two that step 2 removed.
+- **Unit tests to change.** Step 2 marked some parameters that this step refuses, since the tests are about leaving them
+  out: `other?: T` of `Pair` and `v?: T` of `Val`, and `at?: Span` of `W`, in `query/tests.rs`; and in `typecheck.rs`
+  `content?: T` of `Box` and `Cell`, and the types with no default or a recursive one. The error moves to the
+  declaration, or the test needs a type that does not depend on `T`.
 - **Not reported here:** a default that is over `--default-limit`, which is still reported where the part is left out.
 - **Tests.** Each type with no default, a recursive enum, a failing clause, a clause that uses a const, `x?: T`,
   `x?: Box<T>` whose default needs a `T`, `x?: [T]` and `x?: Option<T>`, which are fine, a default over the limit, and
@@ -161,7 +166,8 @@ These change the API of `constructo-runtime`, so generated code must be generate
 - **Decision 72,** with the reasons in the design, including the one for giving named parameters by position. It amends
   decisions 17 and 18, and 56, since only an optional parameter would now have a default in a generated class.
 - **Specs:** `type-checking.md` mostly, then `query-command.md`, `convert-command.md`, `codegen-command.md` and
-  `adopt-file-format.md`.
+  `adopt-file-format.md`. The example `Pair(1)` in `query-command.md` leaves out an `other: T`, which can no longer be
+  optional, so it needs another example.
 - **Changelog:** an entry under Breaking changes, for the language and for the API of the runtime.
 - **Lessons:** the generated code in them is made again once the new version is released, as for 0.4.0.
 
