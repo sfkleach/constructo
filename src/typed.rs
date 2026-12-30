@@ -203,11 +203,17 @@ impl Encoder {
             (VariantBody::Unit, _) => Ok(Json::Str(local.to_string())),
             (VariantBody::Record(fields), Some(TaggedBody::Record(members))) => {
                 let mut object = Vec::new();
-                for (field, _) in instantiate_fields(fields, &decl.params, &args) {
-                    let Some(member) = members.iter().find(|m| m.name == field) else {
-                        return error(node.pos, format!("Missing field {} in {}", field, local));
+                for field in fields {
+                    let json = match members.iter().find(|m| m.name == field.name) {
+                        Some(member) => self.encode(typed, &member.value, depth + 1)?,
+                        None if field.optional => {
+                            let ty = instantiate(&field.ty, &decl.params, &args);
+                            self.default(typed, &ty, node.pos)?
+                        }
+                        // The check of the value has refused this already.
+                        None => return error(node.pos, format!("Missing field {} in {}", field.name, local)),
                     };
-                    object.push((field, self.encode(typed, &member.value, depth + 1)?));
+                    object.push((field.name.clone(), json));
                 }
                 Ok(wrap(Json::Object(object)))
             }
@@ -235,8 +241,8 @@ impl Encoder {
         }
     }
 
-    /// The default value of a type, which is what an omitted argument is: the zero of a number, the empty string
-    /// and the empty array, the record of the defaults of its fields, and the first constructor of an enum with
+    /// The default value of a type, which is what an omitted argument or field is: the zero of a number, the empty
+    /// string and the empty array, the record of the defaults of its fields, and the first constructor of an enum with
     /// the defaults of its fields. It is built with a stack of its own, since a chain of enums that each start
     /// with the next can be as deep as the number of declarations. The check has counted the nodes against the
     /// same limit, so this does not fail for that reason, and the limit is only a defensive check here. Each node is
@@ -258,11 +264,11 @@ impl Encoder {
                 Step::Visit(ty) => {
                     let ty = typed.shallow(&ty);
                     if remaining == 0 {
-                        return error(pos, "The default value of an omitted argument is too large");
+                        return error(pos, "The default value of what is left out is too large");
                     }
                     remaining -= 1;
                     // The nodes of a default count against the budget of the whole value, as the nodes that are written
-                    // out do. Otherwise a const that is used many times, each time with an omitted argument whose
+                    // out do. Otherwise a const that is used many times, each time with an omitted part whose
                     // default is large, would be written out as more nodes than the budget allows.
                     let Some(left) = self.budget.get().checked_sub(1) else {
                         return error(pos, "The value is too large to convert");
@@ -275,7 +281,7 @@ impl Encoder {
                         Ty::Temporal(TemporalType::TimeOfDay) => {
                             results.push(Json::Str(temporal::TimeOfDay::MIDNIGHT.to_string()))
                         }
-                        // The check of the value has already refused to omit an argument of one of these types.
+                        // The check of the value has already refused to omit a part of one of these types.
                         Ty::Temporal(temporal) => {
                             return error(pos, format!("Type {} has no default value", temporal.name()))
                         }
@@ -328,7 +334,7 @@ impl Encoder {
                                 }
                             }
                         }
-                        _ => return error(pos, "Cannot work out the default value of an omitted argument"),
+                        _ => return error(pos, "Cannot work out the default value of what is left out"),
                     }
                 }
                 Step::Object(names) => {
@@ -531,6 +537,20 @@ mod tests {
              {\"Pt\":[0,0]}]}"
         );
         assert!(json(types, "P(a: 7, d: \"z\")").starts_with("{\"P\":[7,0,0.0,\"z\",[]"));
+    }
+
+    #[test]
+    fn an_omitted_field_is_written_as_its_default_in_the_order_of_the_declaration() {
+        let types = "enum Pt = Pt { x: Nat, y: Nat }; \
+                     enum S<T> = S { port?: Nat, host: String, tags?: [T], at?: Pt, o?: Option<T>, \
+                     to?: { n: Float } };";
+        assert_eq!(
+            json(types, "S { host: \"a\" }"),
+            "{\"S\":{\"port\":0,\"host\":\"a\",\"tags\":[],\"at\":{\"Pt\":{\"x\":0,\"y\":0}},\"o\":null,\
+             \"to\":{\"n\":0.0}}}"
+        );
+        assert!(json(types, "S { tags: [1], host: \"a\", port: 8 }")
+            .starts_with("{\"S\":{\"port\":8,\"host\":\"a\",\"tags\":[1],"));
     }
 
     #[test]

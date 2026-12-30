@@ -7,7 +7,7 @@
 //! types that were read, and is checked once more against the type before it is given back, which is the proof that
 //! what is written is what `check` accepts.
 
-use crate::ast::{Argument, Member, TaggedBody, Value, ValueKind, VariantBody};
+use crate::ast::{Argument, Field, Member, TaggedBody, Value, ValueKind, VariantBody};
 use crate::diagnostics::{shown, Diagnostic, Pos};
 use crate::json::{Kind, Member as JsonMember, Node};
 use crate::project::PRELUDE_PROJECT;
@@ -191,7 +191,7 @@ impl Reader<'_, '_, '_> {
                 _ => return Err(self.expected(node, "an array", ty)),
             },
             Ty::Record(fields) => match &node.kind {
-                Kind::Object(members) => ValueKind::Record(self.members(fields, members, node, "the record")?),
+                Kind::Object(members) => ValueKind::Record(self.members(fields, &[], members, node, "the record")?),
                 _ => return Err(self.expected(node, "an object", ty)),
             },
             Ty::Enum(name, args) => return self.enum_value(ty, name, args, node),
@@ -207,10 +207,13 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The members of an object as the fields of a record: each key is one of the fields, once, and every field is
-    /// there. The members are in the order of the JSON.
+    /// there, except that an optional one may be missing, and is then left out of the value. `declared` has the fields
+    /// of a constructor as they are declared, in the order of `fields`, and is empty for a bare record, which has no
+    /// optional fields. The members are in the order of the JSON.
     fn members(
         &self,
         fields: &[(String, Ty)],
+        declared: &[Field],
         members: &[JsonMember],
         object: &Node,
         what: &str,
@@ -238,7 +241,11 @@ impl Reader<'_, '_, '_> {
                 value: self.read(ty, &member.value)?,
             });
         }
-        if let Some((name, _)) = fields.iter().find(|(name, _)| out.iter().all(|m| m.name != *name)) {
+        let missing = fields.iter().enumerate().find(|(index, (name, _))| {
+            let optional = declared.get(*index).is_some_and(|field| field.optional);
+            !optional && out.iter().all(|m| m.name != *name)
+        });
+        if let Some((_, (name, _))) = missing {
             return Err(self.fail(object.pos, format!("Missing field \"{}\" in {}", name, what)));
         }
         Ok(out)
@@ -337,8 +344,8 @@ impl Reader<'_, '_, '_> {
                 let Kind::Object(members) = &body.kind else {
                     return Err(self.fail(body.pos, format!("Expected an object for the fields of {}", key)));
                 };
-                let fields = instantiate_fields(fields, &decl.params, args);
-                Some(TaggedBody::Record(self.members(&fields, members, body, key)?))
+                let types = instantiate_fields(fields, &decl.params, args);
+                Some(TaggedBody::Record(self.members(&types, fields, members, body, key)?))
             }
             (VariantBody::Array(element), Some(body)) => {
                 let element = instantiate(element, &decl.params, args);
@@ -627,6 +634,29 @@ mod tests {
         assert_eq!(
             shape("{\"Circle\": {}}").unwrap_err(),
             "1:12 Missing field \"r\" in Circle"
+        );
+    }
+
+    #[test]
+    fn an_optional_field_may_be_missing_from_the_object() {
+        let types = "enum S<T> = S { host: String, port?: Nat, tags?: [T] }; enum H = H { at: { x: Nat, y: Nat } };";
+        let server = |json: &str| read(types, "S<Nat>", json);
+        assert_eq!(server("{\"S\": {\"host\": \"a\"}}").unwrap(), "S { host: \"a\" };\n");
+        assert_eq!(
+            server("{\"S\": {\"tags\": [1], \"host\": \"a\"}}").unwrap(),
+            "S { tags: [1], host: \"a\" };\n"
+        );
+        assert_eq!(
+            server("{\"S\": {\"port\": 1}}").unwrap_err(),
+            "1:7 Missing field \"host\" in S"
+        );
+        assert!(server("{\"S\": {\"host\": \"a\", \"port\": null}}")
+            .unwrap_err()
+            .contains("Expected a number"));
+        // A bare record has no optional fields, even inside a constructor.
+        assert_eq!(
+            read(types, "H", "{\"H\": {\"at\": {\"x\": 1}}}").unwrap_err(),
+            "1:14 Missing field \"y\" in the record"
         );
     }
 

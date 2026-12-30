@@ -2240,6 +2240,35 @@ for values in shapes config list options; do
     expect_exit "from typed: the values of $values.values are accepted by check" 0 check "$TS" "$TB/$values.values"
 done
 
+# A field that is left out is written as its default where the types are known, and is not written where they are not.
+LEFT_OUT="$VALUES/typed/valid/omitted-fields.values"
+LEFT_OUT_TYPES="$VALUES/typed/schema.types"
+grep -v '^//' "$LEFT_OUT" >"$conv_dir/left-out.values"
+for format in jsonl-exact xml; do
+    "$CONSTRUCTO" convert --to="$format" "$LEFT_OUT" >"$conv_dir/left-out.$format" 2>/dev/null || true
+    expect_json "a field that is left out stays so through $format" "$conv_dir/left-out.values" \
+        --from="$format" --compact "$conv_dir/left-out.$format"
+done
+cat >"$conv_dir/left-out.jsonl" <<'EOF'
+{"Server":{"host":"a","port":0,"tags":[],"backup":null}}
+{"Server":{"host":"a","port":0,"tags":["x"],"backup":null}}
+{"Server":{"host":"a","port":80,"tags":[],"backup":{"Server":{"host":"b","port":0,"tags":[],"backup":null}}}}
+EOF
+expect_json "jsonl-typed: a field that is left out is written as its default" "$conv_dir/left-out.jsonl" \
+    --to=jsonl-typed "$LEFT_OUT_TYPES" "$LEFT_OUT"
+cat >"$conv_dir/short.jsonl" <<'EOF'
+{"Server":{"host":"a"}}
+{"Server":{"host":"a","tags":["x"]}}
+{"Server":{"port":80,"host":"a","backup":{"Server":{"host":"b"}}}}
+EOF
+expect_json "from jsonl-typed: an optional field may be missing, and is left out of the value" \
+    "$conv_dir/left-out.values" --from=jsonl-typed --type=Server "$LEFT_OUT_TYPES" "$conv_dir/short.jsonl"
+echo '{"Server":{"port":80}}' >"$conv_dir/no-host.json"
+expect_convert_error "from json-typed: a field that is not optional may not be missing" 1 \
+    "ERROR: Missing field \"host\" in Server (*no-host.json, line 1, col 11)" \
+    --from=json-typed --type=Server "$LEFT_OUT_TYPES" "$conv_dir/no-host.json"
+rm -f "$conv_dir"/left-out.* "$conv_dir/short.jsonl" "$conv_dir/no-host.json"
+
 # The files before the first JSON file are types files, and an empty one among them is left out. The `--` ends them.
 expect_json "from typed: an empty file before the types is a types file" "$TB/loose.values" --from=jsonl-typed \
     --type=Shape /dev/null "$TS" "$TB/loose.jsonl"
