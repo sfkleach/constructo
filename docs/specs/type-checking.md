@@ -181,9 +181,12 @@ optional, whether or not anything leaves it out:
 - `Argument x cannot be optional, as the default value of T is nested more than N levels deep; use Option<T>`, if it is
   nested too deeply.
 
-The `where` clauses are tried on the default itself, so they are not tried if it cannot be built, because it has more
-nodes than `--default-limit` or its values are nested more than 200 levels deep. A clause that a large default fails is
-then not reported until the limit is raised.
+A check of a declaration has three results: it is correct, it is not, or the checker cannot tell. A `where` clause has
+to be tried on the default of its own constructor, which cannot be built if it has more nodes than `--default-limit` or
+is nested more than 200 levels deep. That is an error too, since `check` does not pass what it has not established:
+`Cannot tell whether argument x can be optional, as the default of T has more than N nodes, so its where clause was not
+tried; raise --default-limit or use Option<T>`. So the limit decides whether there is an answer, and never what the
+answer is. The size of a default with no such clause does not matter to its declaration.
 
 A message starts with `Field` for a field. The default of an `Option` is always `None`, which is why it is suggested,
 except under `--no-prelude`. A type that is never defaulted is not affected. The type parameters of the enum are left
@@ -340,8 +343,8 @@ password that fails it.
 
 ### Defaults and consts
 
-The default of an optional part is validated where the part is declared, as [above](#optional-parts), unless it is too
-large or too deep to be built. A type that is
+The default of an optional part is validated where the part is declared, as [above](#optional-parts), and it is an
+error if that cannot be done. A type that is
 never defaulted is not affected, so `Span(lo: Nat, hi: Nat) where lo < hi` is legal although `Span(0, 0)` fails it, and
 `during?: Span` is an error. The clause of a constructor sees the defaults of the parts that a value leaves out, so if
 `lo` and `hi` are optional in `Span`, the value `Span()` fails.

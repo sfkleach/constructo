@@ -9,11 +9,13 @@
 use crate::ast::{ConstDecl, EnumDecl, Field, TaggedBody, Type, Value, ValueKind, Variant, VariantBody};
 use crate::diagnostics::Pos;
 use crate::limits::{DEFAULT_VALUE_LIMIT, MAX_TYPE_DEPTH};
+use crate::query::{Unbuilt, Unproven, Validator};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
+use constructo_runtime::limits::MAX_DEPTH as MAX_VALUE_DEPTH;
 pub(crate) use constructo_runtime::typing::{bind_arguments, fill, instantiate, instantiate_fields};
 use constructo_runtime::typing::{error, Result};
 pub use constructo_runtime::typing::{TemporalType, Ty, TypeError};
@@ -150,14 +152,19 @@ pub fn optional_parts(decl: &EnumDecl) -> Vec<OptionalPart<'_>> {
 
 /// The message for an optional part whose default cannot be used, where `why` says what is wrong with the default. It
 /// suggests an `Option`, whose default is always `None`, unless the types were read without the prelude.
-pub fn cannot_be_optional(env: &Env, part: &OptionalPart, why: &str) -> String {
+fn cannot_be_optional(env: &Env, part: &OptionalPart, why: &str) -> String {
     let noun = if part.noun == "field" { "Field" } else { "Argument" };
     let mut message = format!("{} {} cannot be optional, as {}", noun, part.name, why);
-    if env.declared_enum(PRELUDE_OPTION).is_some() {
-        let ty = value_checker(env).show(&part.ty);
-        message.push_str(&format!("; use {}<{}>", PRELUDE_OPTION, ty));
+    if let Some(advice) = use_an_option(env, part) {
+        message.push_str(&format!("; {}", advice));
     }
     message
+}
+
+/// The suggestion of an `Option` of the type of the part, unless the types were read without the prelude.
+fn use_an_option(env: &Env, part: &OptionalPart) -> Option<String> {
+    env.declared_enum(PRELUDE_OPTION)?;
+    Some(format!("use {}<{}>", PRELUDE_OPTION, value_checker(env).show(&part.ty)))
 }
 
 /// Checks that the type of every optional field and parameter has a default, and returns the errors with the indexes of
@@ -188,6 +195,114 @@ pub fn check_optional_parts<'a>(
         }
     }
     errors
+}
+
+/// A default that is not known to pass a clause: the type whose clause it is, and why.
+type Doubt = Option<(Ty, Unproven)>;
+
+/// Checks the defaults of the optional parts against the `where` clauses. The types have been checked, so each part has
+/// a default. There are three results: a default passes, or it does not, or it is not known to, because a clause could
+/// not be tried on a default that is too large or too deep to build.
+///
+/// A type has one default, and a clause sees only the value of its own constructor, so each type is tried once, on its
+/// own. That decides the clause of a small part of a large default, and builds nothing for a type without a clause.
+pub(crate) struct DefaultClauses<'a, 'e> {
+    checker: Checker<'a, 'e>,
+    /// What has been found for each type, with what is inside it, by the hash of the type.
+    known: HashMap<u128, Doubt>,
+}
+
+impl<'a, 'e> DefaultClauses<'a, 'e> {
+    pub fn new(env: &'e Env<'a>) -> Self {
+        DefaultClauses {
+            checker: value_checker(env),
+            known: HashMap::new(),
+        }
+    }
+
+    /// The error for an optional part whose default is not known to pass, with what follows its position.
+    pub fn check(&mut self, part: &OptionalPart, validator: &mut Validator) -> Option<(String, Option<String>)> {
+        let env = self.checker.env;
+        let (ty, why) = self.doubt(&part.ty, part.pos, validator)?;
+        let shown = self.checker.show(&ty);
+        let (large, raise) = match why {
+            Unproven::Fails(e) => {
+                return Some((
+                    cannot_be_optional(env, part, &format!("the default of {}", e.message)),
+                    e.note,
+                ))
+            }
+            Unproven::Untried(Unbuilt::TooLarge) => (
+                format!("has more than {} nodes", env.default_limit),
+                Some("raise --default-limit".to_string()),
+            ),
+            Unproven::Untried(Unbuilt::TooDeep) => {
+                (format!("is nested more than {} levels deep", MAX_VALUE_DEPTH), None)
+            }
+            // The types have been checked, so this is a defensive check.
+            Unproven::Untried(Unbuilt::None(_)) => ("cannot be built".to_string(), None),
+        };
+        let mut message = format!(
+            "Cannot tell whether {} {} can be optional, as the default of {} {}, so its where clause was not tried",
+            part.noun, part.name, shown, large
+        );
+        let advice: Vec<String> = raise.into_iter().chain(use_an_option(env, part)).collect();
+        if !advice.is_empty() {
+            message.push_str(&format!("; {}", advice.join(" or ")));
+        }
+        Some((message, None))
+    }
+
+    /// Tries the clauses of the default of a type from the inside out. The traversal uses an explicit stack for the
+    /// reason that `default_nodes` does, and ends since a type that contains itself has been refused.
+    fn doubt(&mut self, ty: &Ty, pos: Pos, validator: &mut Validator) -> Doubt {
+        enum Step {
+            Visit(Ty),
+            Leave(u128, Ty),
+        }
+        /// Adds what was found for a part. A clause that fails settles the matter, whatever could not be tried.
+        fn add(doubt: &mut Doubt, found: Doubt) {
+            let fails = matches!(found, Some((_, Unproven::Fails(_))));
+            if doubt.is_none() || fails && matches!(doubt, Some((_, Unproven::Untried(_)))) {
+                *doubt = found;
+            }
+        }
+        let mut memo = HashMap::new();
+        // What has been found so far for each type that is being looked into, under that for the whole.
+        let mut open: Vec<Doubt> = Vec::new();
+        let mut whole = None;
+        let mut stack = vec![Step::Visit(ty.clone())];
+        while let Some(step) = stack.pop() {
+            let found = match step {
+                Step::Visit(ty) => {
+                    let parts = match &ty {
+                        Ty::Record(fields) => fields.iter().map(|(_, field)| field.clone()).collect(),
+                        Ty::Enum(name, args) => self.checker.default_parts(name, args).unwrap_or_default(),
+                        _ => continue,
+                    };
+                    let key = self.checker.type_hash(&ty, &mut memo);
+                    match self.known.get(&key) {
+                        Some(found) => found.clone(),
+                        None => {
+                            open.push(None);
+                            stack.push(Step::Leave(key, ty));
+                            stack.extend(parts.into_iter().rev().map(Step::Visit));
+                            continue;
+                        }
+                    }
+                }
+                Step::Leave(key, ty) => {
+                    let inside = open.pop().flatten();
+                    // A clause relies on what is inside the value, so it is only tried if all of that has passed.
+                    let found = inside.or_else(|| validator.default_holds(&ty, pos).err().map(|why| (ty, why)));
+                    self.known.insert(key, found.clone());
+                    found
+                }
+            };
+            add(open.last_mut().unwrap_or(&mut whole), found);
+        }
+        whole
+    }
 }
 
 /// A checker for a value, or for the types alone, that does not keep the type of each part.
@@ -1074,6 +1189,25 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The types of the parts of the default of an enum, which is its first constructor. It is `None` if there is no
+    /// such constructor.
+    fn default_parts(&self, name: &str, args: &[Ty]) -> Option<Vec<Ty>> {
+        let decl = *self.env.declared.get(name)?;
+        let types: Vec<&Type> = match &decl.variants.first()?.body {
+            VariantBody::Unit => Vec::new(),
+            VariantBody::Record(fields) => fields.iter().map(|f| &f.ty).collect(),
+            VariantBody::Tuple(parameters) => parameters.iter().map(|p| &p.ty).collect(),
+            // The default of an array is the empty one, which has no parts.
+            VariantBody::Array(_) => Vec::new(),
+        };
+        Some(
+            types
+                .into_iter()
+                .map(|ty| instantiate(ty, &decl.params, args))
+                .collect(),
+        )
+    }
+
     /// Counts the nodes of the default value of a type against the extent that is allowed. The traversal is depth-first
     /// and uses an explicit stack, because a chain of declarations that each start with the next one is only as deep as
     /// the number of declarations, which the parser's nesting limit does not bound.
@@ -1142,25 +1276,13 @@ impl Checker<'_, '_> {
                     if !path.insert(key) {
                         return Err(NoDefault::None(ty.clone()));
                     }
-                    // Validation has checked that every type that is used is declared, so this is only a defensive check.
-                    let Some(&decl) = self.env.declared.get(name.as_str()) else {
-                        return Err(NoDefault::None(ty.clone()));
-                    };
-                    // Validation does not insist that an enum has a constructor, and one that has none has no default.
-                    let Some(first) = decl.variants.first() else {
+                    // Validation has checked that every type that is used is declared, but not that an enum has a
+                    // constructor, and one that has none has no default.
+                    let Some(parts) = self.default_parts(name, args) else {
                         return Err(NoDefault::None(ty.clone()));
                     };
                     stack.push(Step::Leave(key));
-                    let types: Vec<&Type> = match &first.body {
-                        VariantBody::Unit => Vec::new(),
-                        VariantBody::Record(fields) => fields.iter().map(|f| &f.ty).collect(),
-                        VariantBody::Tuple(parameters) => parameters.iter().map(|p| &p.ty).collect(),
-                        // The default of an array is the empty one, which has no parts.
-                        VariantBody::Array(_) => Vec::new(),
-                    };
-                    for declared in types.into_iter().rev() {
-                        stack.push(Step::Visit(instantiate(declared, &decl.params, args)));
-                    }
+                    stack.extend(parts.into_iter().rev().map(Step::Visit));
                 }
                 // The primitive types and the arrays have a default with no parts.
                 _ => {}

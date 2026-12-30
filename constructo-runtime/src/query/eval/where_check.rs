@@ -6,7 +6,7 @@ use crate::ast::{ConstDecl, WhereClause};
 use crate::codec::Step;
 use crate::parser::Parsed;
 use crate::query::lexer::{Lexer, Tok, Token};
-use crate::query::types::ConstScope;
+use crate::query::types::{ConstScope, Unbuilt};
 
 /// The most characters of a value that a message shows.
 const SHOWN_VALUE: usize = 60;
@@ -47,6 +47,15 @@ struct Conjunct {
 }
 
 type Checked = Result<(), Box<Diagnostic>>;
+
+/// Why the default of a type is not known to pass the clause of its constructor.
+#[derive(Debug, Clone)]
+pub enum Unproven {
+    /// It does not pass, as the message says.
+    Fails(Box<Diagnostic>),
+    /// The clause was not tried, since the default could not be built.
+    Untried(Unbuilt),
+}
 
 impl Validator {
     /// Prepares the clauses of types that have been checked. It is `None` if there is no clause, and then no value
@@ -118,12 +127,37 @@ impl Validator {
         }
     }
 
-    /// Validates the default of a type, for a part that is declared as optional in the file named `src`. A default that
-    /// is too large to build is left until something leaves the part out, as only that needs it.
-    pub fn default_of_type(&mut self, ty: &Ty, pos: Pos, src: &str) -> Checked {
-        match self.typing.types.default_value(ty, pos) {
-            Ok(value) => self.validate(&value, Some(ty.clone()), src),
-            Err(_) => Ok(()),
+    /// Tries the clause of the constructor of the default of an enum on that default, if it has a clause. The clauses
+    /// of what is inside the default are not tried, so the caller tries those of the types inside first.
+    pub fn default_holds(&mut self, ty: &Ty, pos: Pos) -> Result<(), Unproven> {
+        let Ty::Enum(name, _) = ty else { return Ok(()) };
+        let first = self.typing.types.enum_decl(name).and_then(|decl| decl.variants.first());
+        let Some(ctor) = first.map(|variant| variant.name.clone()) else {
+            return Ok(());
+        };
+        // Nothing is built for a constructor without a clause, so its size does not matter.
+        if !self.clauses.contains_key(&ctor) {
+            return Ok(());
+        }
+        let value = self.typing.types.build_default(ty, pos).map_err(Unproven::Untried)?;
+        let item = Item {
+            value,
+            src: Rc::from(""),
+            lit: false,
+            ty: Some(ty.clone()),
+            file: 0,
+            parts: None,
+        };
+        let typing = Some(self.typing.clone());
+        with_typing(typing, || self.holds(&item, &ctor)).map_err(Unproven::Fails)?;
+        // Every const has been validated by the time that this is called, so this is a defensive check that no clause
+        // is taken to hold when it was put off.
+        match self.missing.pop() {
+            None => Ok(()),
+            Some((name, _)) => {
+                let message = format!("{} needs the const {}, which has not been validated", ctor, name);
+                Err(Unproven::Fails(Box::new(Diagnostic::new("", pos, message))))
+            }
         }
     }
 

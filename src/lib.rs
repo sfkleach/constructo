@@ -39,7 +39,7 @@ use diagnostics::{Diagnostic, Pos};
 use parser::{parse_file, Parsed};
 use std::cell::RefCell;
 use typecheck::{
-    cannot_be_optional, check_consts, check_optional_parts, check_value, check_value_typed, optional_parts, Env, Ty,
+    check_consts, check_optional_parts, check_value, check_value_typed, optional_parts, DefaultClauses, Env, Ty,
 };
 use typed::encode_typed;
 use validate::{validate, ParsedFile};
@@ -927,14 +927,14 @@ fn type_check_values(
     let consts_failed = types_files.iter().any(|(index, _)| outcomes[*index] == Outcome::Failed);
     // The defaults of the optional parts are validated after the consts, since a clause may use one.
     if let Some(validator) = validator.as_mut().filter(|_| !consts_failed) {
+        let mut clauses = DefaultClauses::new(&env);
         for (index, decl) in all_enums() {
             for part in optional_parts(decl) {
-                let Err(e) = validator.default_of_type(&part.ty, part.pos, &sources[index].name) else {
+                let Some((message, note)) = clauses.check(&part, validator) else {
                     continue;
                 };
-                let message = cannot_be_optional(&env, &part, &format!("the default of {}", e.message));
                 let mut diagnostic = Diagnostic::new(&sources[index].name, part.pos, message);
-                diagnostic.note = e.note;
+                diagnostic.note = note;
                 outcomes[index] = Outcome::Failed;
                 if !stopped {
                     diagnostics.push((index, diagnostic));
