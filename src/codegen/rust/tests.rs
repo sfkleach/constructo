@@ -638,7 +638,8 @@ fn each_body_is_read_in_its_form_and_written_with_its_names() {
             r#"                "example.app::Pair" => {"#,
             concat!(
                 r#"                    let [a0, a1] = ::constructo_runtime::codec::arguments(args, "#,
-                r#"[::std::option::Option::None, ::std::option::Option::Some("y")], "Pair", value.pos)?;"#
+                r#"[(::std::option::Option::None, false), (::std::option::Option::Some("y"), false)], "Pair", "#,
+                r#"value.pos)?;"#
             ),
             concat!(
                 r#"                    ::std::result::Result::Ok(self::Shape::Pair(self::Pair { _0: "#,
@@ -745,6 +746,32 @@ fn a_default_is_the_first_constructor_with_its_defaults_or_an_error_if_there_is_
                 r#"        "#,
                 r#"::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None("#,
                 r#"::std::string::String::from("Chain")))"#
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_constructor_with_an_optional_part_gives_the_reader_which_are_optional() {
+    let generated = rust("enum Server = Server { host: String, port?: Nat };\nenum At = At(Nat, y?: Nat);");
+    assert_lines(
+        &generated,
+        &[
+            "impl self::ReadValue<self::Server> for self::Codec {",
+            concat!(
+                r#"                    let [f0, f1] = ::constructo_runtime::codec::optional_fields(members, "#,
+                r#"[("host", false), ("port", true)], "Server", value.pos)?;"#
+            ),
+            concat!(
+                r#"                    ::std::result::Result::Ok(self::Server { host: "#,
+                r#"self.optional_field::<::std::string::String>(f0, depth, value, "host")?, port: "#,
+                r#"self.optional_field::<::std::primitive::u64>(f1, depth, value, "port")? })"#
+            ),
+            "impl self::ReadValue<self::At> for self::Codec {",
+            concat!(
+                r#"                    let [a0, a1] = ::constructo_runtime::codec::arguments(args, "#,
+                r#"[(::std::option::Option::None, false), (::std::option::Option::Some("y"), true)], "At", "#,
+                r#"value.pos)?;"#
             ),
         ],
     );

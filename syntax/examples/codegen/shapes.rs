@@ -149,7 +149,8 @@ pub trait WriteValue<T> {
     ) -> ::std::result::Result<::constructo_runtime::ast::Value, ::constructo_runtime::codec::Error>;
 }
 
-/// The default of the type `T`, for an argument that is left out: the rules of Constructo, and not Rust's `Default`.
+/// The default of the type `T`, for an argument or a field that is left out: the rules of Constructo, and not Rust's
+/// `Default`.
 pub trait DefaultValue<T> {
     /// The default, whose nodes are counted against what is left of the codec's limit in `budget`.
     fn default_value(&self, budget: &mut usize) -> ::std::result::Result<T, ::constructo_runtime::codec::NoDefault>;
@@ -341,12 +342,12 @@ impl self::Codec {
         self.max_depth = depth.min(::constructo_runtime::limits::MAX_DEPTH);
     }
 
-    /// The most nodes in the default of an argument that is left out.
+    /// The most nodes in the default of an argument or a field that is left out.
     pub fn default_limit(&self) -> usize {
         self.default_limit
     }
 
-    /// Sets the most nodes in the default of an argument that is left out.
+    /// Sets the most nodes in the default of an argument or a field that is left out.
     pub fn set_default_limit(&mut self, limit: usize) {
         self.default_limit = limit;
     }
@@ -512,8 +513,25 @@ impl self::Codec {
             .map_err(|e| e.step(::constructo_runtime::codec::Step::Field(::std::string::String::from(name))))
     }
 
+    /// Reads a field of a constructor that has an optional one, or gives the default of its type if it was left out.
+    fn optional_field<T>(
+        &self,
+        slot: ::std::option::Option<&::constructo_runtime::ast::Value>,
+        depth: u32,
+        constructor: &::constructo_runtime::ast::Value,
+        name: &str,
+    ) -> ::std::result::Result<T, ::constructo_runtime::codec::Error>
+    where
+        Self: self::ReadValue<T> + self::DefaultValue<T>,
+    {
+        match slot {
+            ::std::option::Option::Some(value) => self.field(value, depth, name),
+            ::std::option::Option::None => self.left_out("field", constructor, name),
+        }
+    }
+
     /// Reads the argument of a parameter of a tuple, by its position and its name if it has one, or gives the default
-    /// of its type if it was left out, which is an error at the constructor if there is none.
+    /// of its type if it was left out.
     fn argument<T>(
         &self,
         slot: ::std::option::Option<&::constructo_runtime::ast::Value>,
@@ -525,25 +543,36 @@ impl self::Codec {
     where
         Self: self::ReadValue<T> + self::DefaultValue<T>,
     {
-        let step = || match name {
-            ::std::option::Option::Some(name) => {
-                ::constructo_runtime::codec::Step::Field(::std::string::String::from(name))
+        match (slot, name) {
+            (::std::option::Option::Some(value), ::std::option::Option::Some(name)) => self.field(value, depth, name),
+            (::std::option::Option::Some(value), ::std::option::Option::None) => {
+                <Self as self::ReadValue<T>>::read_value(self, value, depth)
+                    .map_err(|e| e.step(::constructo_runtime::codec::Step::Position(position)))
             }
-            ::std::option::Option::None => ::constructo_runtime::codec::Step::Position(position),
-        };
-        match slot {
-            ::std::option::Option::Some(value) => {
-                <Self as self::ReadValue<T>>::read_value(self, value, depth).map_err(|e| e.step(step()))
-            }
-            ::std::option::Option::None => {
-                let mut budget = self.default_limit;
-                <Self as self::DefaultValue<T>>::default_value(self, &mut budget).map_err(|why| {
-                    let param = name.unwrap_or_default();
-                    let limit = self.default_limit;
-                    ::constructo_runtime::codec::no_default(why, param, limit, constructor.pos).step(step())
-                })
+            // Only a parameter with a name can be left out.
+            (::std::option::Option::None, name) => {
+                self.left_out("argument", constructor, name.unwrap_or_default())
             }
         }
+    }
+
+    /// The default of the type of a part that was left out, which is an error at the constructor if there is none.
+    /// `kind` is what a message calls the part.
+    fn left_out<T>(
+        &self,
+        kind: &str,
+        constructor: &::constructo_runtime::ast::Value,
+        name: &str,
+    ) -> ::std::result::Result<T, ::constructo_runtime::codec::Error>
+    where
+        Self: self::DefaultValue<T>,
+    {
+        let mut budget = self.default_limit;
+        <Self as self::DefaultValue<T>>::default_value(self, &mut budget).map_err(|why| {
+            let part = ::std::format!("{} {}", kind, name);
+            ::constructo_runtime::codec::no_default(why, &part, self.default_limit, constructor.pos)
+                .step(::constructo_runtime::codec::Step::Field(::std::string::String::from(name)))
+        })
     }
 
     /// What a function of an adoption made, or its refusal, as an error of reading at the value.
@@ -1099,7 +1128,7 @@ impl<T> self::ReadValue<::std::option::Option<T>> for self::Codec where self::Co
                 }
                 "constructo.prelude::Some" => {
                     let args = self.tuple_body(value, body, "Some")?;
-                    let [a0] = ::constructo_runtime::codec::arguments(args, [::std::option::Option::None], "Some", value.pos)?;
+                    let [a0] = ::constructo_runtime::codec::arguments(args, [(::std::option::Option::None, false)], "Some", value.pos)?;
                     ::std::result::Result::Ok(::std::option::Option::Some(self.argument::<T>(a0, depth, value, 0, ::std::option::Option::None)?))
                 }
                 _ => ::std::result::Result::Err(self.mismatch("Option", value)),
@@ -1180,7 +1209,7 @@ impl self::ReadValue<self::Point> for self::Codec {
             match name {
                 "com.example.shapes::Point" => {
                     let args = self.tuple_body(value, body, "Point")?;
-                    let [a0, a1] = ::constructo_runtime::codec::arguments(args, [::std::option::Option::Some("x"), ::std::option::Option::Some("y")], "Point", value.pos)?;
+                    let [a0, a1] = ::constructo_runtime::codec::arguments(args, [(::std::option::Option::Some("x"), true), (::std::option::Option::Some("y"), true)], "Point", value.pos)?;
                     ::std::result::Result::Ok(self::Point { x: self.argument::<::std::primitive::f64>(a0, depth, value, 0, ::std::option::Option::Some("x"))?, y: self.argument::<::std::primitive::f64>(a1, depth, value, 1, ::std::option::Option::Some("y"))? })
                 }
                 _ => ::std::result::Result::Err(self.mismatch("Point", value)),
@@ -1285,7 +1314,7 @@ impl self::ReadValue<self::Drawing> for self::Codec {
             match name {
                 "com.example.shapes::Drawing" => {
                     let args = self.tuple_body(value, body, "Drawing")?;
-                    let [a0, a1, a2, a3] = ::constructo_runtime::codec::arguments(args, [::std::option::Option::Some("id"), ::std::option::Option::Some("title"), ::std::option::Option::Some("shapes"), ::std::option::Option::Some("layer")], "Drawing", value.pos)?;
+                    let [a0, a1, a2, a3] = ::constructo_runtime::codec::arguments(args, [(::std::option::Option::Some("id"), true), (::std::option::Option::Some("title"), false), (::std::option::Option::Some("shapes"), true), (::std::option::Option::Some("layer"), true)], "Drawing", value.pos)?;
                     ::std::result::Result::Ok(self::Drawing { id: self.argument::<self::com_example_ids::Uuid>(a0, depth, value, 0, ::std::option::Option::Some("id"))?, title: self.argument::<::std::string::String>(a1, depth, value, 1, ::std::option::Option::Some("title"))?, shapes: self.argument::<::std::vec::Vec<self::Styled<self::Shape>>>(a2, depth, value, 2, ::std::option::Option::Some("shapes"))?, layer: self.argument::<::std::primitive::u64>(a3, depth, value, 3, ::std::option::Option::Some("layer"))? })
                 }
                 _ => ::std::result::Result::Err(self.mismatch("Drawing", value)),
@@ -1358,7 +1387,7 @@ pub mod com_example_ids {
                 match name {
                     "com.example.ids::Uuid" => {
                         let args = self.tuple_body(value, body, "Uuid")?;
-                        let [a0] = ::constructo_runtime::codec::arguments(args, [::std::option::Option::None], "Uuid", value.pos)?;
+                        let [a0] = ::constructo_runtime::codec::arguments(args, [(::std::option::Option::None, false)], "Uuid", value.pos)?;
                         ::std::result::Result::Ok(self::Uuid(self.argument::<::std::string::String>(a0, depth, value, 0, ::std::option::Option::None)?))
                     }
                     _ => ::std::result::Result::Err(self.mismatch("Uuid", value)),

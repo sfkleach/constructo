@@ -246,22 +246,34 @@ pub fn expected(what: &str, value: &Value) -> Error {
     Error::at(value.pos, format!("Expected {} but found {}", what, found(value)))
 }
 
-/// The members of a record, or of a constructor with a record, in the order of `names`, which are the fields. Every
-/// field is required and no other is allowed, and the errors are `check`'s, in its order: a duplicate or an unknown
-/// field at the member, then a missing one at the record. `owner` is the constructor, or `record` for a record
-/// without a name.
+/// The members of a record, or of a constructor with a record that has no optional field, in the order of `names`,
+/// which are the fields. Every field is required and no other is allowed, and the errors are `check`'s, in its order: a
+/// duplicate or an unknown field at the member, then a missing one at the record. `owner` is the constructor, or
+/// `record` for a record without a name.
 pub fn fields<'a, const N: usize>(
     members: &'a [Member],
     names: [&str; N],
     owner: &str,
     pos: Pos,
 ) -> Result<[&'a Value; N], Error> {
+    let slots = optional_fields(members, names.map(|name| (name, false)), owner, pos)?;
+    Ok(slots.map(|slot| slot.expect("every field has been found")))
+}
+
+/// The members of a constructor with a record, as `fields` gives them, where each field is given by its name and by
+/// whether it is optional. An optional field that is left out is `None`, and takes the default of its type.
+pub fn optional_fields<'a, const N: usize>(
+    members: &'a [Member],
+    fields: [(&str, bool); N],
+    owner: &str,
+    pos: Pos,
+) -> Result<[Option<&'a Value>; N], Error> {
     let mut slots: [Option<&'a Value>; N] = [None; N];
     for (index, member) in members.iter().enumerate() {
         if members[..index].iter().any(|m| m.name == member.name) {
             return Err(Error::at(member.pos, format!("Duplicate field {}", member.name)));
         }
-        match names.iter().position(|name| *name == member.name) {
+        match fields.iter().position(|(name, _)| *name == member.name) {
             Some(at) => slots[at] = Some(&member.value),
             None => {
                 return Err(Error::at(
@@ -271,20 +283,22 @@ pub fn fields<'a, const N: usize>(
             }
         }
     }
-    if let Some(at) = slots.iter().position(Option::is_none) {
-        return Err(Error::at(pos, format!("Missing field {} in {}", names[at], owner)));
+    for ((name, optional), slot) in fields.iter().zip(&slots) {
+        if slot.is_none() && !optional {
+            return Err(Error::at(pos, format!("Missing field {} in {}", name, owner)));
+        }
     }
-    Ok(slots.map(|slot| slot.expect("every field has been found")))
+    Ok(slots)
 }
 
-/// The arguments of a constructor with a tuple, in the order of its parameters, which are given by their names, or
-/// `None` for a parameter that has none. The arguments without a name bind the parameters in order, and those with a
-/// name bind the parameter of that name, which may be one that could have been bound in order. A named parameter that
-/// is not bound is `None`, and takes the default of its type; an unnamed one is an error. The errors are `check`'s, in
-/// its order.
+/// The arguments of a constructor with a tuple, in the order of its parameters. Each parameter is given by its name, or
+/// `None` if it has none, and by whether it is optional, which only one with a name can be. The arguments without a
+/// name bind the parameters in order, and those with a name bind the parameter of that name, which may be one that
+/// could have been bound in order. An optional parameter that is not bound is `None`, and takes the default of its
+/// type; any other is an error. The errors are `check`'s, in its order.
 pub fn arguments<'a, const N: usize>(
     args: &'a [Argument],
-    params: [Option<&str>; N],
+    params: [(Option<&str>, bool); N],
     owner: &str,
     pos: Pos,
 ) -> Result<[Option<&'a Value>; N], Error> {
@@ -294,13 +308,13 @@ pub fn arguments<'a, const N: usize>(
         let target = match &arg.name {
             None if index < N => index,
             None => return Err(Error::at(arg.pos, count())),
-            Some(name) => match params.iter().position(|p| *p == Some(name.as_str())) {
+            Some(name) => match params.iter().position(|(p, _)| *p == Some(name.as_str())) {
                 Some(target) => target,
                 None => return Err(Error::at(arg.pos, format!("Unknown argument {} in {}", name, owner))),
             },
         };
         if slots[target].is_some() {
-            let message = match params[target] {
+            let message = match params[target].0 {
                 Some(name) => format!("Argument {} is given more than once in {}", name, owner),
                 None => format!("Argument {} is given more than once in {}", target + 1, owner),
             };
@@ -308,8 +322,14 @@ pub fn arguments<'a, const N: usize>(
         }
         slots[target] = Some(&arg.value);
     }
-    if (0..N).any(|at| slots[at].is_none() && params[at].is_none()) {
+    let missing = || params.iter().zip(&slots).filter(|(_, slot)| slot.is_none());
+    if missing().any(|((name, _), _)| name.is_none()) {
         return Err(Error::at(pos, count()));
+    }
+    for ((name, optional), _) in missing() {
+        if let (Some(name), false) = (name, optional) {
+            return Err(Error::at(pos, format!("Missing argument {} in {}", name, owner)));
+        }
     }
     Ok(slots)
 }
@@ -353,7 +373,7 @@ fn does_not_fit(value: &Value, text: &str, what: &str) -> Error {
     Error::at(value.pos, format!("The number {} does not fit {}", text, what))
 }
 
-/// Why a type has no default that can be used where an argument is left out.
+/// Why a type has no default that can be used where an argument or a field is left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoDefault {
     /// The enum, by its name, has no default at all, since its first constructor leads back to it.
@@ -374,16 +394,16 @@ pub fn spend(budget: &mut usize) -> Result<(), NoDefault> {
     Ok(())
 }
 
-/// The error for an argument that is left out, at the constructor, where its type has no default that can be used. The
-/// messages are `check`'s, with the codec's limit, and `param` is the name of the parameter.
-pub fn no_default(why: NoDefault, param: &str, limit: usize, pos: Pos) -> Error {
+/// The error for a part that is left out, at the constructor, where its type has no default that can be used. `part` is
+/// what a message calls it, such as `argument width` or `field port`, and `limit` is that of the codec.
+pub fn no_default(why: NoDefault, part: &str, limit: usize, pos: Pos) -> Error {
     let message = match why {
         NoDefault::None(ty) => format!("Type {} has no default value", ty),
         NoDefault::TooLarge => format!(
-            "The default value of argument {} has more than {} nodes, which is too large; give argument {}",
-            param, limit, param
+            "The default value of {} has more than {} nodes, which is too large; give {}",
+            part, limit, part
         ),
-        NoDefault::Refused(why) => format!("The default value of argument {} is refused: {}", param, why),
+        NoDefault::Refused(why) => format!("The default value of {} is refused: {}", part, why),
     };
     Error::at(pos, message)
 }
@@ -686,9 +706,44 @@ mod tests {
     }
 
     #[test]
+    fn an_optional_field_that_is_left_out_is_none() {
+        // Server { host: String, port?: Nat, zone: String, tags?: [String] }.
+        let declared = [("host", false), ("port", true), ("zone", false), ("tags", true)];
+        let bind = |text: &str| {
+            let value = one(text);
+            optional_fields(members(&value), declared, "Server", value.pos)
+                .map(|slots| slots.map(|slot| slot.map(written)))
+                .map_err(|e| e.to_string())
+        };
+        let given = |text: &str| Some(text.to_string());
+        assert_eq!(
+            bind(r#"Server { zone: "z", port: 80, host: "h" }"#),
+            Ok([given(r#""h""#), given("80"), given(r#""z""#), None])
+        );
+        assert_eq!(
+            bind(r#"Server { port: 80, host: "h" }"#),
+            Err("Missing field zone in Server (line 1, col 1)".into())
+        );
+        assert_eq!(
+            bind(r#"Server { host: "h", name: "n" }"#),
+            Err("Unknown field name in Server (line 1, col 21)".into())
+        );
+        assert_eq!(
+            bind("Server { port: 80, port: 81 }"),
+            Err("Duplicate field port (line 1, col 20)".into())
+        );
+    }
+
+    #[test]
     fn the_arguments_bind_in_order_then_by_name() {
-        // Image(String, String, hOffset: Nat, vOffset: Nat, alignment: String), as in the typed examples.
-        let params = [None, None, Some("hOffset"), Some("vOffset"), Some("alignment")];
+        // Image(String, String, hOffset: Nat, vOffset?: Nat, alignment?: String).
+        let params = [
+            (None, false),
+            (None, false),
+            (Some("hOffset"), false),
+            (Some("vOffset"), true),
+            (Some("alignment"), true),
+        ];
         let bind = |text: &str| {
             let value = one(text);
             arguments(args(&value), params, "Image", value.pos)
@@ -713,6 +768,11 @@ mod tests {
             Err("Unknown argument colour in Image (line 1, col 17)".into())
         );
         assert_eq!(
+            bind(r#"Image("a", "b", vOffset: 2)"#),
+            Err("Missing argument hOffset in Image (line 1, col 1)".into())
+        );
+        // An unnamed parameter that is left out is a count error, though hOffset is missing too.
+        assert_eq!(
             bind(r#"Image("a")"#),
             Err("Constructor Image takes 5 value(s) but has 1 (line 1, col 1)".into())
         );
@@ -721,7 +781,7 @@ mod tests {
             Err("Constructor Image takes 5 value(s) but has 6 (line 1, col 28)".into())
         );
         let pair = one("Pair(1, 1)");
-        let error = arguments(args(&pair), [None], "Pair", pair.pos).unwrap_err();
+        let error = arguments(args(&pair), [(None, false)], "Pair", pair.pos).unwrap_err();
         assert_eq!(error.message(), "Constructor Pair takes 1 value(s) but has 2");
     }
 
@@ -812,16 +872,16 @@ mod tests {
         assert_eq!(spend(&mut budget), Err(NoDefault::TooLarge));
         let pos = Pos { line: 1, col: 4 };
         assert_eq!(
-            no_default(NoDefault::None("Chain".into()), "chain", 10, pos).to_string(),
+            no_default(NoDefault::None("Chain".into()), "argument chain", 10, pos).to_string(),
             "Type Chain has no default value (line 1, col 4)"
         );
         assert_eq!(
-            no_default(NoDefault::TooLarge, "chain", 10, pos).message(),
+            no_default(NoDefault::TooLarge, "argument chain", 10, pos).message(),
             "The default value of argument chain has more than 10 nodes, which is too large; give argument chain"
         );
         assert_eq!(
-            no_default(NoDefault::Refused("\"\" is not a UUID".into()), "id", 10, pos).message(),
-            "The default value of argument id is refused: \"\" is not a UUID"
+            no_default(NoDefault::Refused("\"\" is not a UUID".into()), "field id", 10, pos).message(),
+            "The default value of field id is refused: \"\" is not a UUID"
         );
     }
 

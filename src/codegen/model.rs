@@ -205,6 +205,9 @@ pub enum Body {
 pub struct Parameter {
     pub name: Option<String>,
     pub at: At,
+    /// Whether a value can leave the parameter out, which then has the default of its type. One without a name is
+    /// never optional.
+    pub optional: bool,
     pub ty: TypeRef,
     /// Whether the parameter holds its type by value on a cycle of types that are held by value, which a target such
     /// as Rust has to break with a pointer. Every such parameter and field is boxed, and no other.
@@ -218,6 +221,8 @@ pub struct Field {
     /// Where the field is declared. A field of a record type without a name is where the record was first met, and
     /// one of a record that only an inferred type has is where its const is.
     pub at: At,
+    /// As for `Parameter::optional`. No field of a record type without a name is optional.
+    pub optional: bool,
     pub ty: TypeRef,
     /// As for `Parameter::boxed`.
     pub boxed: bool,
@@ -405,6 +410,7 @@ impl Builder {
                             .map(|parameter| Parameter {
                                 name: parameter.name.clone(),
                                 at: self.at(parameter.pos),
+                                optional: parameter.optional,
                                 ty: self.declared(&parameter.ty, &params, project, self.at(parameter.pos)),
                                 boxed: false,
                             })
@@ -416,6 +422,7 @@ impl Builder {
                             .map(|field| Field {
                                 name: field.name.clone(),
                                 at: self.at(field.pos),
+                                optional: field.optional,
                                 ty: self.declared(&field.ty, &params, project, self.at(field.pos)),
                                 boxed: false,
                             })
@@ -584,6 +591,7 @@ impl Builder {
                         .map(|((name, ty), at)| Field {
                             name: name.clone(),
                             at: *at,
+                            optional: false,
                             ty: ty.clone(),
                             boxed: false,
                         })
@@ -929,12 +937,14 @@ mod tests {
                 Parameter {
                     name: Some("x".into()),
                     at: in_shapes("x: Float, y"),
+                    optional: false,
                     ty: TypeRef::Float,
                     boxed: false,
                 },
                 Parameter {
                     name: Some("y".into()),
                     at: in_shapes("y: Float)"),
+                    optional: false,
                     ty: TypeRef::Float,
                     boxed: false,
                 },
@@ -989,12 +999,14 @@ mod tests {
                     Field {
                         name: "dx".into(),
                         at: in_shapes("dx: Int"),
+                        optional: false,
                         ty: TypeRef::Int,
                         boxed: false,
                     },
                     Field {
                         name: "dy".into(),
                         at: in_shapes("dy: Int"),
+                        optional: false,
                         ty: TypeRef::Int,
                         boxed: false,
                     },

@@ -162,9 +162,14 @@ impl Writer<'_> {
                 let body = match &constructor.body {
                     Body::None => format!("{}::Body::Unit", SCHEMA),
                     Body::Record(fields) => {
-                        let fields = fields
-                            .iter()
-                            .map(|f| format!("({}, {})", literal(&f.name), self.schema_type(&f.ty, &none)));
+                        let fields = fields.iter().map(|f| {
+                            format!(
+                                "({}, {}, {})",
+                                literal(&f.name),
+                                f.optional,
+                                self.schema_type(&f.ty, &none)
+                            )
+                        });
                         format!("{}::Body::Record({})", SCHEMA, slice(fields))
                     }
                     Body::Tuple(parameters) => {
@@ -173,7 +178,7 @@ impl Writer<'_> {
                                 || "::std::option::Option::None".to_string(),
                                 |n| format!("::std::option::Option::Some({})", literal(n)),
                             );
-                            format!("({}, {})", name, self.schema_type(&p.ty, &none))
+                            format!("({}, {}, {})", name, p.optional, self.schema_type(&p.ty, &none))
                         });
                         format!("{}::Body::Tuple({})", SCHEMA, slice(parameters))
                     }

@@ -720,22 +720,37 @@ impl<'w> Writer<'w> {
                 Body::Record(fields) => {
                     let names: Vec<String> = fields.iter().map(|f| quoted(&f.name)).collect();
                     let slots: Vec<String> = (0..fields.len()).map(|i| format!("f{}", i)).collect();
+                    let optional = fields.iter().any(|f| f.optional);
+                    let (function, declared) = if optional {
+                        let declared = names.iter().zip(fields);
+                        let declared = declared.map(|(name, f)| format!("({}, {})", name, f.optional));
+                        ("optional_fields", declared.collect())
+                    } else {
+                        ("fields", names.clone())
+                    };
                     lines.push(format!(
                         "                    let members = self.record_body(value, body, {})?;",
                         local
                     ));
                     lines.push(format!(
-                        "                    let [{}] = {}::fields(members, [{}], {}, value.pos)?;",
+                        "                    let [{}] = {}::{}(members, [{}], {}, value.pos)?;",
                         slots.join(", "),
                         RT,
-                        names.join(", "),
+                        function,
+                        declared.join(", "),
                         local
                     ));
                     slots
                         .iter()
                         .zip(&names)
                         .zip(&plan.types)
-                        .map(|((slot, name), ty)| format!("self.field::<{}>({}, depth, {})?", ty, slot, name))
+                        .map(|((slot, name), ty)| {
+                            if optional {
+                                format!("self.optional_field::<{}>({}, depth, value, {})?", ty, slot, name)
+                            } else {
+                                format!("self.field::<{}>({}, depth, {})?", ty, slot, name)
+                            }
+                        })
                         .collect()
                 }
                 Body::Tuple(parameters) => {
@@ -744,6 +759,11 @@ impl<'w> Writer<'w> {
                         None => format!("{}::None", OPTION),
                     };
                     let params: Vec<String> = parameters.iter().map(|p| named(&p.name)).collect();
+                    let declared: Vec<String> = parameters
+                        .iter()
+                        .zip(&params)
+                        .map(|(p, name)| format!("({}, {})", name, p.optional))
+                        .collect();
                     let slots: Vec<String> = (0..parameters.len()).map(|i| format!("a{}", i)).collect();
                     lines.push(format!(
                         "                    let args = self.tuple_body(value, body, {})?;",
@@ -753,7 +773,7 @@ impl<'w> Writer<'w> {
                         "                    let [{}] = {}::arguments(args, [{}], {}, value.pos)?;",
                         slots.join(", "),
                         RT,
-                        params.join(", "),
+                        declared.join(", "),
                         local
                     ));
                     slots
