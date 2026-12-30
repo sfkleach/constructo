@@ -131,6 +131,23 @@ impl Types {
         Some(instantiate_fields(fields, &decl.params, &Types::enum_args(decl, ty)))
     }
 
+    /// The fields of a constructor that may be left out, with their types, given the type of a value of it. There are
+    /// none for a constructor that is not declared, or that does not have a record body.
+    pub fn optional_fields(&self, name: &str, ty: Option<&Ty>) -> Vec<(String, Ty)> {
+        let Some((decl, variant)) = self.ctor(name) else {
+            return Vec::new();
+        };
+        let VariantBody::Record(fields) = &variant.body else {
+            return Vec::new();
+        };
+        let args = Types::enum_args(decl, ty);
+        fields
+            .iter()
+            .filter(|f| f.optional)
+            .map(|f| (f.name.clone(), instantiate(&f.ty, &decl.params, &args)))
+            .collect()
+    }
+
     /// The type of the elements of a constructor with an array body, given the type of a value of it.
     pub fn ctor_element(&self, name: &str, ty: Option<&Ty>) -> Option<Ty> {
         let (decl, variant) = self.ctor(name)?;
@@ -177,9 +194,9 @@ impl Types {
         }
     }
 
-    /// The default value of a type, which is what an omitted argument is: the zero of a number, the empty string and
-    /// the empty array, the record of the defaults of its fields, and the first constructor of an enum with the
-    /// defaults of its fields. The check of the value has found that it can be worked out within the limit.
+    /// The default value of a type, which is what an omitted argument or field is: the zero of a number, the empty
+    /// string and the empty array, the record of the defaults of its fields, and the first constructor of an enum with
+    /// the defaults of its fields. The check of the value has found that it can be worked out within the limit.
     pub fn default_value(&self, ty: &Ty, pos: Pos) -> Result<Value, String> {
         let mut budget = self.default_limit;
         self.default_in(ty, pos, &mut budget, 0)
@@ -189,7 +206,7 @@ impl Types {
         // The check of the value counted the nodes against the same limit, so these are defensive checks that keep the
         // recursion bounded whatever the declarations are.
         if *budget == 0 || depth > MAX_DEPTH {
-            return Err("The default value of the omitted argument is too large to work out".to_string());
+            return Err("The default value of what is left out is too large to work out".to_string());
         }
         *budget -= 1;
         let value = |kind| Ok(Value { pos, kind });
@@ -255,7 +272,7 @@ impl Types {
                     body,
                 })
             }
-            _ => Err("Cannot work out the default value of the omitted argument: its type is not known".to_string()),
+            _ => Err("Cannot work out the default value of what is left out: its type is not known".to_string()),
         }
     }
 }

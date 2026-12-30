@@ -6,7 +6,7 @@
 //!
 //! The errors are reported at the innermost term that fails. Checking a top-level value stops at its first error.
 
-use crate::ast::{ConstDecl, EnumDecl, TaggedBody, Type, Value, ValueKind, Variant, VariantBody};
+use crate::ast::{ConstDecl, EnumDecl, Field, TaggedBody, Type, Value, ValueKind, Variant, VariantBody};
 use crate::diagnostics::Pos;
 use crate::limits::{DEFAULT_VALUE_LIMIT, MAX_TYPE_DEPTH};
 use std::collections::hash_map::DefaultHasher;
@@ -390,14 +390,23 @@ fn numeric(rank: u8) -> Ty {
     }
 }
 
+/// An argument or a field of a constructor that was left out of a value.
+struct Omitted {
+    /// The position of the constructor.
+    pos: Pos,
+    /// What a message calls the part: `argument` or `field`.
+    noun: &'static str,
+    name: String,
+    ty: Ty,
+}
+
 struct Checker<'a, 'e> {
     env: &'e Env<'a>,
     widening: bool,
     slots: Vec<Slot>,
-    /// The arguments that were left out, each with the position of the constructor, the name of the parameter and its
-    /// type. They are checked once the whole value has been, because the other arguments may fix the type of an omitted
-    /// one, wherever in the value they are.
-    omitted: Vec<(Pos, String, Ty)>,
+    /// The arguments and fields that were left out. They are checked once the whole value has been, because the other
+    /// parts may fix the type of an omitted one, wherever in the value they are.
+    omitted: Vec<Omitted>,
     /// The type that each value was checked against, by the address of the value, if they are being kept. A type is
     /// recorded as it was given, which may be a variable that is bound later, so it is resolved when it is looked up.
     notes: Option<HashMap<*const Value, Ty>>,
@@ -673,7 +682,7 @@ impl Checker<'_, '_> {
                     }
                     _ => return self.mismatch(pos, &expected, "a record"),
                 };
-                self.check_members(pos, "record", members, &fields)
+                self.check_members(pos, "record", members, &fields, &[])
             }
             // A name that starts with a capital letter is a constructor, and any other name is a const, so the form
             // of a name says which it is without a lookup (decision 35). A const takes no body, and the parser has
@@ -847,8 +856,8 @@ impl Checker<'_, '_> {
             (VariantBody::Unit, None) => Ok(()),
             (VariantBody::Unit, Some(_)) => error(pos, format!("Constructor {} takes no fields", name)),
             (VariantBody::Record(fields), Some(TaggedBody::Record(members))) => {
-                let fields = instantiate_fields(fields, &decl.params, &args);
-                self.check_members(pos, name, members, &fields)
+                let types = instantiate_fields(fields, &decl.params, &args);
+                self.check_members(pos, name, members, &types, fields)
             }
             (VariantBody::Record(_), _) => error(pos, format!("Constructor {} takes a record", name)),
             (VariantBody::Tuple(parameters), Some(TaggedBody::Tuple(arguments))) => {
@@ -866,7 +875,12 @@ impl Checker<'_, '_> {
                         .name
                         .as_deref()
                         .expect("an omitted parameter is named");
-                    self.omitted.push((pos, parameter.to_string(), ty));
+                    self.omitted.push(Omitted {
+                        pos,
+                        noun: "argument",
+                        name: parameter.to_string(),
+                        ty,
+                    });
                 }
                 Ok(())
             }
@@ -879,13 +893,16 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Checks that the members of a record value are exactly the fields, in any order, and then checks each member.
+    /// Checks that the members of a record value are the fields, in any order, and then checks each member. Every field
+    /// must have a member, except one that is optional. `declared` has the fields of a constructor as they are
+    /// declared, in the order of `fields`, and is empty for a bare record, which has no optional fields.
     fn check_members(
         &mut self,
         pos: Pos,
         what: &str,
         members: &[crate::ast::Member],
         fields: &[(String, Ty)],
+        declared: &[Field],
     ) -> Result<()> {
         for (index, member) in members.iter().enumerate() {
             if members[..index].iter().any(|m| m.name == member.name) {
@@ -895,10 +912,19 @@ impl Checker<'_, '_> {
                 return error(member.pos, format!("Unknown field {} in {}", member.name, what));
             }
         }
-        for (name, _) in fields {
-            if members.iter().all(|m| m.name != *name) {
+        for (index, (name, ty)) in fields.iter().enumerate() {
+            if members.iter().any(|m| m.name == *name) {
+                continue;
+            }
+            if !declared.get(index).is_some_and(|f| f.optional) {
                 return error(pos, format!("Missing field {} in {}", name, what));
             }
+            self.omitted.push(Omitted {
+                pos,
+                noun: "field",
+                name: name.clone(),
+                ty: ty.clone(),
+            });
         }
         for member in members {
             let ty = &fields
@@ -911,46 +937,50 @@ impl Checker<'_, '_> {
         Ok(())
     }
 
-    /// Checks the omitted arguments that have been noted, in the order in which they were met.
+    /// Checks the omitted arguments and fields that have been noted, in the order in which they were met.
     fn check_omitted(&mut self) -> Result<()> {
-        for (pos, parameter, ty) in std::mem::take(&mut self.omitted) {
-            self.check_default(pos, &parameter, &ty)?;
+        for omitted in std::mem::take(&mut self.omitted) {
+            self.check_default(&omitted)?;
         }
         Ok(())
     }
 
-    /// Checks that an omitted argument of the given type has a default value that can be used. The default is the
+    /// Checks that the type of an omitted argument or field has a default value that can be used. The default is the
     /// zero of a primitive type, the empty array, the record of the defaults of the fields, and the first constructor
     /// of an enum with the defaults of its fields. Nothing is built: the nodes are only counted against the limit.
-    fn check_default(&self, pos: Pos, parameter: &str, ty: &Ty) -> Result<()> {
+    fn check_default(&self, omitted: &Omitted) -> Result<()> {
+        let Omitted { pos, noun, name, ty } = omitted;
+        let pos = *pos;
         let limit = self.env.default_limit;
         let mut remaining = limit;
         match self.default_nodes(ty, &mut remaining) {
             Ok(()) => Ok(()),
             Err(NoDefault::Unknown) => {
                 let message = format!(
-                    "Cannot work out the default value of argument {}: its type is not known",
-                    parameter
+                    "Cannot work out the default value of {} {}: its type is not known",
+                    noun, name
                 );
                 error(pos, message)
             }
             Err(NoDefault::Recursive(found)) => error(pos, format!("Type {} has no default value", self.show(&found))),
             Err(NoDefault::TooLarge) => {
                 let message = format!(
-                    "The default value of {} has more than {} nodes, which is too large; give argument {} or raise \
+                    "The default value of {} has more than {} nodes, which is too large; give {} {} or raise \
                      --default-limit",
                     self.show(ty),
                     limit,
-                    parameter
+                    noun,
+                    name
                 );
                 error(pos, message)
             }
             Err(NoDefault::TooDeep) => {
                 let message = format!(
-                    "The default value of {} is nested more than {} levels deep, which is too large; give argument {}",
+                    "The default value of {} is nested more than {} levels deep, which is too large; give {} {}",
                     self.show(ty),
                     MAX_TYPE_DEPTH,
-                    parameter
+                    noun,
+                    name
                 );
                 error(pos, message)
             }
@@ -1282,6 +1312,37 @@ mod tests {
         ] {
             assert_eq!(errors(types, value, true), vec![expected.to_string()], "{}", value);
         }
+    }
+
+    #[test]
+    fn only_an_optional_field_may_be_left_out() {
+        let types = "enum Date2 = Date2(Date); enum Big = Big { a: { x: Nat, y: Nat }, b: Nat }; \
+                     enum S = S { host: String, port?: Nat, tags?: [String] }; \
+                     enum H = H { at: { x: Nat, y: Nat }, d?: Date2, b?: Big };";
+        let values = "S { host: \"a\" }; S { tags: [], host: \"a\" }; S { host: \"a\", port: 1, tags: [\"b\"] }";
+        assert_eq!(errors(types, values, true), Vec::<String>::new());
+        for (value, expected) in [
+            ("S {}", "1:1 Missing field host in S"),
+            ("S { port: 1 }", "1:1 Missing field host in S"),
+            ("S { host: \"a\", port: \"b\" }", "1:22 Expected Nat but found String"),
+            ("S { host: \"a\", ports: 1 }", "1:16 Unknown field ports in S"),
+            // A bare record has no optional fields, even inside a constructor.
+            ("H { at: { x: 1 } }", "1:9 Missing field y in record"),
+            ("H { at: { x: 1, y: 2 } }", "1:1 Type Date has no default value"),
+        ] {
+            assert_eq!(errors(types, value, true), vec![expected.to_string()], "{}", value);
+        }
+    }
+
+    #[test]
+    fn a_default_of_a_field_that_is_too_large_names_the_field() {
+        let file = parse("enum Big = Big(a: Nat, b: Nat); enum H = H { b?: Big };").unwrap();
+        let env = Env::new(&file.enums, &file.consts).with_default_limit(2);
+        let e = check_value(&env, true, &parse_values("H {}").unwrap()[0]).unwrap_err();
+        assert_eq!(
+            e.message,
+            "The default value of Big has more than 2 nodes, which is too large; give field b or raise --default-limit"
+        );
     }
 
     #[test]

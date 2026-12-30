@@ -348,6 +348,9 @@ impl Value {
     /// The value of the member called `name` of a record, as for `field`, or an error at this value that says why
     /// there is none, in the words of `check`: `Missing field layout in Preferences`, or for a value that is not a
     /// record, `Expected a record but found Nat`. A duplicate member is not an error here: the first is found.
+    ///
+    /// A value does not know its types, so the error is the same for a field that its constructor declares as optional
+    /// and that was left out. Use `field` for such a field, and take `None` to be the default of its type.
     pub fn require_field(&self, name: &str) -> Result<&Value, codec::Error> {
         let Some(members) = self.members() else {
             return Err(codec::expected("a record", self));

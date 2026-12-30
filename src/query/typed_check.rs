@@ -497,10 +497,10 @@ impl Checker<'_> {
                     }
                     return Ok(());
                 }
-                let missing = declared
-                    .iter()
-                    .flatten()
-                    .find(|(n, _)| fields.iter().all(|f| f.name != *n));
+                let optional = types.optional_fields(name, None);
+                let missing = declared.iter().flatten().find(|(n, _)| {
+                    fields.iter().all(|f| f.name != *n) && optional.iter().all(|(left_out, _)| left_out != n)
+                });
                 match missing {
                     Some((field, _)) => fail(pos, format!("Missing field {} in {}", field, shown(name))),
                     None => Ok(()),
@@ -1052,7 +1052,8 @@ impl Checker<'_> {
                             named
                                 && match base {
                                     Some(base) => self.inherited_fit(base, Some(name), &names_of(fields), &declared),
-                                    None => fields.len() == declared.len(),
+                                    // The check of the constructor has refused one that lacks a field that it needs.
+                                    None => true,
                                 }
                         }
                         None => false,
