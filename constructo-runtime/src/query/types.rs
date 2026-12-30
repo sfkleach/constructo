@@ -226,7 +226,8 @@ impl Types {
     fn default_in(&self, ty: &Ty, pos: Pos, budget: &mut usize, depth: u32) -> Result<Value, Unbuilt> {
         // The check of the value counted the nodes against the same limit, so these are defensive checks that keep the
         // recursion bounded whatever the declarations are.
-        if depth > MAX_DEPTH {
+        // The outermost value is at depth 0, and is a level itself, as the parser counts them.
+        if depth >= MAX_DEPTH {
             return Err(Unbuilt::TooDeep);
         }
         if *budget == 0 {
