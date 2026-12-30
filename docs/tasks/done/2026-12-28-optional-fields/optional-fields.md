@@ -32,8 +32,8 @@ enum Image = Image(String, width?: Nat, alt: String);
 - **Anything unmarked must be supplied,** so leaving out `alt` is an error. This is what breaks: a named parameter of a
   tuple can always be left out now.
 - **Optional and mandatory ones can be in any order.** Unnamed parameters still come before named ones.
-- **What is left out takes the default of its type,** as in
-  [decision 18](../../decisions/0018-an-omitted-named-argument-takes-the-default-of-its-type.md). There are no declared
+- **What is left out takes the default of its type,** as in [decision
+  18](../../../decisions/0018-an-omitted-named-argument-takes-the-default-of-its-type.md). There are no declared
   defaults.
 - **The defaults of the types do not change.** Whether a part is mandatory only decides whether a use of the constructor
   has to supply it. A default value is made by supplying every part, mandatory or optional, with its own default, so
@@ -112,10 +112,10 @@ which both rules work. The types files, values files and lessons in this reposit
   in records and another for mandatory in tuples. That breaks nothing, but needs two markers, and a declaration could
   not be read without knowing which kind it is.
 - **Named parameters can still be given by position, to avoid stutter.** `Something(Foo(...))` is better than
-  `Something(foo: Foo(...))`, where the name repeats what the constructor already says.
-  [Decision 17](../../decisions/0017-tuple-constructors-may-have-named-parameters.md) has the rule but not this reason,
-  so the decision record for this task should give it. It is also what tells a tuple from a record: a record is for
-  values in which every part should carry its label.
+  `Something(foo: Foo(...))`, where the name repeats what the constructor already says. [Decision
+  17](../../../decisions/0017-tuple-constructors-may-have-named-parameters.md) has the rule but not this reason, so the
+  decision record for this task should give it. It is also what tells a tuple from a record: a record is for values in
+  which every part should carry its label.
 - **A marker on each part, and not a `|` between a mandatory half and an optional half.** Since arguments can be given
   by position, their order matters, and moving a parameter across a `|` can change what a file means. If `lo` becomes
   optional in `Range(lo: Nat, hi: Nat)`, the declaration would be `Range(hi: Nat | lo: Nat)`, and an existing

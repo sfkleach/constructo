@@ -53,10 +53,10 @@ not known, so whatever is done with the value is checked less than it could be. 
   apply. That is the aim, but it needs tests that legal queries still pass, and a changelog entry.
 - **It stays fast.** A constructor nested in others must not be matched again at each level, since that could double the
   work each time.
-- **An omitted argument needs nothing here,** once
-  [optional fields](../../2026-12-28-optional-fields/optional-fields.md) are done, so do that task first. An optional
-  part will have a default that does not depend on a type parameter, and leaving out a mandatory one, as in
-  `Tagged("a")` for `enum Tagged<T> = Tagged(name: String, value: T);`, will be an error whatever `T` is.
+- **An omitted argument needs nothing here,** now that
+  [optional fields](../../done/2026-12-28-optional-fields/optional-fields.md) are done. An optional part has a default
+  that does not depend on a type parameter, and leaving out a mandatory one, as in `Tagged("a")` for
+  `enum Tagged<T> = Tagged(name: String, value: T);`, is an error whatever `T` is.
 
 ## To decide
 
