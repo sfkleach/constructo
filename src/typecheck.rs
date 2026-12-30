@@ -1080,7 +1080,7 @@ impl Checker<'_, '_> {
     fn default_nodes(&self, ty: &Ty, extent: &mut Extent) -> std::result::Result<(), NoDefault> {
         enum Step {
             Visit(Ty),
-            /// The end of the expansion of an enum, which takes the type off the path.
+            /// The end of the expansion of an enum, which takes the type off the path, or of a record.
             Leave(u128),
         }
         // The hashes of the types that are being expanded, to catch a type that contains itself. The type arguments
@@ -1122,6 +1122,16 @@ impl Checker<'_, '_> {
                 // Nor is any pattern a better default than any other.
                 Ty::Temporal(_) | Ty::Regex => return Err(NoDefault::None(ty.clone())),
                 Ty::Record(fields) => {
+                    // A record that is shared by the arguments of nested types is met once for each path to it, which
+                    // can be exponentially many. Only the paths of enums are kept, since a record cannot contain
+                    // itself except through one.
+                    if let Extent::Any(sound) = extent {
+                        let key = self.type_hash(&ty, &mut memo);
+                        if sound.contains(&key) {
+                            continue;
+                        }
+                        stack.push(Step::Leave(key));
+                    }
                     stack.extend(fields.iter().rev().map(|(_, field)| Step::Visit(field.clone())));
                 }
                 Ty::Enum(name, args) => {
@@ -1546,6 +1556,23 @@ mod tests {
         assert!(declared(&format!("{}enum Holder = Holder(x?: E200);", types)).is_empty());
         let dated = types.replace("enum E0 = E0;", "enum E0 = E0(Date);");
         let found = declared(&format!("{}enum Holder = Holder(x?: E200);", dated));
+        assert_eq!(found.len(), 1);
+        assert!(found[0].ends_with("as type Date has no default value"), "{:?}", found);
+    }
+
+    #[test]
+    fn a_default_with_shared_records_is_looked_into_once() {
+        // The record at each level is met twice by the one outside it, so there are 2^150 paths through 150 records.
+        let mut types = String::from("enum E0<T> = E0(T); ");
+        for n in 1..=150 {
+            types.push_str(&format!(
+                "enum E{n}<T> = E{n}(E{p}<{{ a: T, b: T }}>); ",
+                n = n,
+                p = n - 1
+            ));
+        }
+        assert!(declared(&format!("{}enum Holder = Holder(x?: E150<Nat>);", types)).is_empty());
+        let found = declared(&format!("{}enum Holder = Holder(x?: E150<Date>);", types));
         assert_eq!(found.len(), 1);
         assert!(found[0].ends_with("as type Date has no default value"), "{:?}", found);
     }
