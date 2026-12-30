@@ -728,18 +728,18 @@ fn a_default_is_the_first_constructor_with_its_defaults_or_an_error_if_there_is_
         &[
             "impl self::DefaultValue<self::Point> for self::Codec {",
             concat!(
-                "    fn default_value(&self, budget: &mut usize) -> ::std::result::Result<self::Point, ",
+                "    fn default_value(&self, depth: u32, budget: &mut usize) -> ::std::result::Result<self::Point, ",
                 "::constructo_runtime::codec::NoDefault> {"
             ),
-            "        ::constructo_runtime::codec::spend(budget)?;",
+            "        let depth = self.enter_default(depth, budget)?;",
             concat!(
                 "        ::std::result::Result::Ok(self::Point { x: ",
-                "self.default_of::<::std::primitive::f64>(budget)?, y: ",
-                "self.default_of::<::std::primitive::f64>(budget)? })"
+                "self.default_of::<::std::primitive::f64>(depth, budget)?, y: ",
+                "self.default_of::<::std::primitive::f64>(depth, budget)? })"
             ),
             "impl self::DefaultValue<self::Chain> for self::Codec {",
             concat!(
-                "    fn default_value(&self, _budget: &mut usize) -> ::std::result::Result<self::Chain, ",
+                "    fn default_value(&self, _depth: u32, _budget: &mut usize) -> ::std::result::Result<self::Chain, ",
                 "::constructo_runtime::codec::NoDefault> {"
             ),
             concat!(
@@ -974,7 +974,8 @@ fn an_adopted_constructor_that_is_the_one_of_its_enum_is_the_type_of_the_enum() 
             "impl self::WriteValue<crate::Uuid> for self::Codec {",
             "impl self::DefaultValue<crate::Uuid> for self::Codec {",
             concat!(
-                "        ::std::result::Result::Ok(crate::from(self.default_of::<::std::string::String>(budget)?)",
+                "        ::std::result::Result::Ok(crate::from(",
+                "self.default_of::<::std::string::String>(depth, budget)?)",
                 ".map_err(::constructo_runtime::codec::NoDefault::Refused)?)"
             ),
         ],
@@ -1003,7 +1004,7 @@ fn an_enum_adopted_whole_is_read_into_the_generated_enum_and_converted() {
             "        let generated = crate::to(value).map_err(::constructo_runtime::codec::Error::new)?;",
             "        <Self as self::WriteValue<self::Colour>>::write_value(self, &generated, depth)",
             "impl self::DefaultValue<crate::Colour> for self::Codec {",
-            "        let generated = <Self as self::DefaultValue<self::Colour>>::default_value(self, budget)?;",
+            "        let generated = <Self as self::DefaultValue<self::Colour>>::default_value(self, depth, budget)?;",
             "        crate::from(generated).map_err(::constructo_runtime::codec::NoDefault::Refused)",
         ],
     );

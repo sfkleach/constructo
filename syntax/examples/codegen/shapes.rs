@@ -152,8 +152,13 @@ pub trait WriteValue<T> {
 /// The default of the type `T`, for an argument or a field that is left out: the rules of Constructo, and not Rust's
 /// `Default`.
 pub trait DefaultValue<T> {
-    /// The default, whose nodes are counted against what is left of the codec's limit in `budget`.
-    fn default_value(&self, budget: &mut usize) -> ::std::result::Result<T, ::constructo_runtime::codec::NoDefault>;
+    /// The default, which is `depth` levels down in what is being read, and whose nodes are counted against what is
+    /// left of the codec's limit in `budget`.
+    fn default_value(
+        &self,
+        depth: u32,
+        budget: &mut usize,
+    ) -> ::std::result::Result<T, ::constructo_runtime::codec::NoDefault>;
 }
 
 /// The codec of the project `com.example.shapes`: it reads and writes the values of the types of the run, with the names and consts of the run
@@ -526,7 +531,7 @@ impl self::Codec {
     {
         match slot {
             ::std::option::Option::Some(value) => self.field(value, depth, name),
-            ::std::option::Option::None => self.left_out("field", constructor, name),
+            ::std::option::Option::None => self.left_out("field", depth, constructor, name),
         }
     }
 
@@ -551,16 +556,17 @@ impl self::Codec {
             }
             // Only a parameter with a name can be left out.
             (::std::option::Option::None, name) => {
-                self.left_out("argument", constructor, name.unwrap_or_default())
+                self.left_out("argument", depth, constructor, name.unwrap_or_default())
             }
         }
     }
 
     /// The default of the type of a part that was left out, which is an error at the constructor if there is none.
-    /// `kind` is what a message calls the part.
+    /// `kind` is what a message calls the part, and `depth` is that of a value that would be given for it.
     fn left_out<T>(
         &self,
         kind: &str,
+        depth: u32,
         constructor: &::constructo_runtime::ast::Value,
         name: &str,
     ) -> ::std::result::Result<T, ::constructo_runtime::codec::Error>
@@ -568,7 +574,7 @@ impl self::Codec {
         Self: self::DefaultValue<T>,
     {
         let mut budget = self.default_limit;
-        <Self as self::DefaultValue<T>>::default_value(self, &mut budget).map_err(|why| {
+        <Self as self::DefaultValue<T>>::default_value(self, depth, &mut budget).map_err(|why| {
             let part = ::std::format!("{} {}", kind, name);
             ::constructo_runtime::codec::no_default(why, &part, self.default_limit, constructor.pos)
                 .step(::constructo_runtime::codec::Step::Field(::std::string::String::from(name)))
@@ -603,12 +609,25 @@ impl self::Codec {
             .collect()
     }
 
+    /// Notes that a default at `depth` has been met, and gives the depth of what is inside it.
+    fn enter_default(
+        &self,
+        depth: u32,
+        budget: &mut usize,
+    ) -> ::std::result::Result<u32, ::constructo_runtime::codec::NoDefault> {
+        ::constructo_runtime::codec::enter_default(depth, self.max_depth, budget)
+    }
+
     /// The default of a part of a default.
-    fn default_of<T>(&self, budget: &mut usize) -> ::std::result::Result<T, ::constructo_runtime::codec::NoDefault>
+    fn default_of<T>(
+        &self,
+        depth: u32,
+        budget: &mut usize,
+    ) -> ::std::result::Result<T, ::constructo_runtime::codec::NoDefault>
     where
         Self: self::DefaultValue<T>,
     {
-        <Self as self::DefaultValue<T>>::default_value(self, budget)
+        <Self as self::DefaultValue<T>>::default_value(self, depth, budget)
     }
 
     /// The name of a constructor as it is written: its full name, or the form that the project writes.
@@ -691,9 +710,10 @@ impl self::WriteValue<::std::primitive::u64> for self::Codec {
 impl self::DefaultValue<::std::primitive::u64> for self::Codec {
     fn default_value(
         &self,
+        depth: u32,
         budget: &mut usize,
     ) -> ::std::result::Result<::std::primitive::u64, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
+        self.enter_default(depth, budget)?;
         ::std::result::Result::Ok(0)
     }
 }
@@ -722,9 +742,10 @@ impl self::WriteValue<::std::primitive::i64> for self::Codec {
 impl self::DefaultValue<::std::primitive::i64> for self::Codec {
     fn default_value(
         &self,
+        depth: u32,
         budget: &mut usize,
     ) -> ::std::result::Result<::std::primitive::i64, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
+        self.enter_default(depth, budget)?;
         ::std::result::Result::Ok(0)
     }
 }
@@ -753,9 +774,10 @@ impl self::WriteValue<::std::primitive::f64> for self::Codec {
 impl self::DefaultValue<::std::primitive::f64> for self::Codec {
     fn default_value(
         &self,
+        depth: u32,
         budget: &mut usize,
     ) -> ::std::result::Result<::std::primitive::f64, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
+        self.enter_default(depth, budget)?;
         ::std::result::Result::Ok(0.0)
     }
 }
@@ -784,9 +806,10 @@ impl self::WriteValue<::std::string::String> for self::Codec {
 impl self::DefaultValue<::std::string::String> for self::Codec {
     fn default_value(
         &self,
+        depth: u32,
         budget: &mut usize,
     ) -> ::std::result::Result<::std::string::String, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
+        self.enter_default(depth, budget)?;
         ::std::result::Result::Ok(::std::string::String::new())
     }
 }
@@ -817,6 +840,7 @@ impl self::WriteValue<::constructo_runtime::temporal::Date> for self::Codec {
 impl self::DefaultValue<::constructo_runtime::temporal::Date> for self::Codec {
     fn default_value(
         &self,
+        _depth: u32,
         _budget: &mut usize,
     ) -> ::std::result::Result<::constructo_runtime::temporal::Date, ::constructo_runtime::codec::NoDefault> {
         ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("Date")))
@@ -847,9 +871,10 @@ impl self::WriteValue<::constructo_runtime::temporal::TimeOfDay> for self::Codec
 impl self::DefaultValue<::constructo_runtime::temporal::TimeOfDay> for self::Codec {
     fn default_value(
         &self,
+        depth: u32,
         budget: &mut usize,
     ) -> ::std::result::Result<::constructo_runtime::temporal::TimeOfDay, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
+        self.enter_default(depth, budget)?;
         ::std::result::Result::Ok(::constructo_runtime::temporal::TimeOfDay::MIDNIGHT)
     }
 }
@@ -880,6 +905,7 @@ impl self::WriteValue<::constructo_runtime::temporal::DateTime> for self::Codec 
 impl self::DefaultValue<::constructo_runtime::temporal::DateTime> for self::Codec {
     fn default_value(
         &self,
+        _depth: u32,
         _budget: &mut usize,
     ) -> ::std::result::Result<::constructo_runtime::temporal::DateTime, ::constructo_runtime::codec::NoDefault> {
         ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("DateTime")))
@@ -912,6 +938,7 @@ impl self::WriteValue<::constructo_runtime::temporal::OffsetDateTime> for self::
 impl self::DefaultValue<::constructo_runtime::temporal::OffsetDateTime> for self::Codec {
     fn default_value(
         &self,
+        _depth: u32,
         _budget: &mut usize,
     ) -> ::std::result::Result<::constructo_runtime::temporal::OffsetDateTime, ::constructo_runtime::codec::NoDefault> {
         ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("OffsetDateTime")))
@@ -945,6 +972,7 @@ impl self::WriteValue<::constructo_runtime::regex::Regex> for self::Codec {
 impl self::DefaultValue<::constructo_runtime::regex::Regex> for self::Codec {
     fn default_value(
         &self,
+        _depth: u32,
         _budget: &mut usize,
     ) -> ::std::result::Result<::constructo_runtime::regex::Regex, ::constructo_runtime::codec::NoDefault> {
         ::std::result::Result::Err(::constructo_runtime::codec::NoDefault::None(::std::string::String::from("Regex")))
@@ -986,9 +1014,10 @@ where
 impl<T> self::DefaultValue<::std::vec::Vec<T>> for self::Codec {
     fn default_value(
         &self,
+        depth: u32,
         budget: &mut usize,
     ) -> ::std::result::Result<::std::vec::Vec<T>, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
+        self.enter_default(depth, budget)?;
         ::std::result::Result::Ok(::std::vec::Vec::new())
     }
 }
@@ -1027,9 +1056,10 @@ where
 {
     fn default_value(
         &self,
+        depth: u32,
         budget: &mut usize,
     ) -> ::std::result::Result<::std::boxed::Box<T>, ::constructo_runtime::codec::NoDefault> {
-        <Self as self::DefaultValue<T>>::default_value(self, budget).map(::std::boxed::Box::new)
+        <Self as self::DefaultValue<T>>::default_value(self, depth, budget).map(::std::boxed::Box::new)
     }
 }
 
@@ -1111,8 +1141,8 @@ impl self::WriteValue<::std::primitive::bool> for self::Codec {
 }
 
 impl self::DefaultValue<::std::primitive::bool> for self::Codec {
-    fn default_value(&self, budget: &mut usize) -> ::std::result::Result<::std::primitive::bool, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
+    fn default_value(&self, depth: u32, budget: &mut usize) -> ::std::result::Result<::std::primitive::bool, ::constructo_runtime::codec::NoDefault> {
+        self.enter_default(depth, budget)?;
         ::std::result::Result::Ok(false)
     }
 }
@@ -1148,8 +1178,8 @@ impl<T> self::WriteValue<::std::option::Option<T>> for self::Codec where self::C
 }
 
 impl<T> self::DefaultValue<::std::option::Option<T>> for self::Codec where self::Codec: self::DefaultValue<T> {
-    fn default_value(&self, budget: &mut usize) -> ::std::result::Result<::std::option::Option<T>, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
+    fn default_value(&self, depth: u32, budget: &mut usize) -> ::std::result::Result<::std::option::Option<T>, ::constructo_runtime::codec::NoDefault> {
+        self.enter_default(depth, budget)?;
         ::std::result::Result::Ok(::std::option::Option::None)
     }
 }
@@ -1196,9 +1226,9 @@ impl self::WriteValue<self::Shape> for self::Codec {
 }
 
 impl self::DefaultValue<self::Shape> for self::Codec {
-    fn default_value(&self, budget: &mut usize) -> ::std::result::Result<self::Shape, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
-        ::std::result::Result::Ok(self::Shape::Circle(self::Circle { radius: self.default_of::<::std::primitive::f64>(budget)? }))
+    fn default_value(&self, depth: u32, budget: &mut usize) -> ::std::result::Result<self::Shape, ::constructo_runtime::codec::NoDefault> {
+        let depth = self.enter_default(depth, budget)?;
+        ::std::result::Result::Ok(self::Shape::Circle(self::Circle { radius: self.default_of::<::std::primitive::f64>(depth, budget)? }))
     }
 }
 
@@ -1228,9 +1258,9 @@ impl self::WriteValue<self::Point> for self::Codec {
 }
 
 impl self::DefaultValue<self::Point> for self::Codec {
-    fn default_value(&self, budget: &mut usize) -> ::std::result::Result<self::Point, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
-        ::std::result::Result::Ok(self::Point { x: self.default_of::<::std::primitive::f64>(budget)?, y: self.default_of::<::std::primitive::f64>(budget)? })
+    fn default_value(&self, depth: u32, budget: &mut usize) -> ::std::result::Result<self::Point, ::constructo_runtime::codec::NoDefault> {
+        let depth = self.enter_default(depth, budget)?;
+        ::std::result::Result::Ok(self::Point { x: self.default_of::<::std::primitive::f64>(depth, budget)?, y: self.default_of::<::std::primitive::f64>(depth, budget)? })
     }
 }
 
@@ -1269,8 +1299,8 @@ impl self::WriteValue<self::Colour> for self::Codec {
 }
 
 impl self::DefaultValue<self::Colour> for self::Codec {
-    fn default_value(&self, budget: &mut usize) -> ::std::result::Result<self::Colour, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
+    fn default_value(&self, depth: u32, budget: &mut usize) -> ::std::result::Result<self::Colour, ::constructo_runtime::codec::NoDefault> {
+        self.enter_default(depth, budget)?;
         ::std::result::Result::Ok(self::Colour::Red)
     }
 }
@@ -1301,9 +1331,9 @@ impl<T> self::WriteValue<self::Styled<T>> for self::Codec where self::Codec: sel
 }
 
 impl<T> self::DefaultValue<self::Styled<T>> for self::Codec where self::Codec: self::DefaultValue<T> {
-    fn default_value(&self, budget: &mut usize) -> ::std::result::Result<self::Styled<T>, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
-        ::std::result::Result::Ok(self::Styled { item: self.default_of::<T>(budget)?, colour: self.default_of::<::std::option::Option<self::Colour>>(budget)?, offset: self.default_of::<self::dx_dy>(budget)? })
+    fn default_value(&self, depth: u32, budget: &mut usize) -> ::std::result::Result<self::Styled<T>, ::constructo_runtime::codec::NoDefault> {
+        let depth = self.enter_default(depth, budget)?;
+        ::std::result::Result::Ok(self::Styled { item: self.default_of::<T>(depth, budget)?, colour: self.default_of::<::std::option::Option<self::Colour>>(depth, budget)?, offset: self.default_of::<self::dx_dy>(depth, budget)? })
     }
 }
 
@@ -1333,9 +1363,9 @@ impl self::WriteValue<self::Drawing> for self::Codec {
 }
 
 impl self::DefaultValue<self::Drawing> for self::Codec {
-    fn default_value(&self, budget: &mut usize) -> ::std::result::Result<self::Drawing, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
-        ::std::result::Result::Ok(self::Drawing { id: self.default_of::<self::com_example_ids::Uuid>(budget)?, title: self.default_of::<::std::string::String>(budget)?, shapes: self.default_of::<::std::vec::Vec<self::Styled<self::Shape>>>(budget)?, layer: self.default_of::<::std::primitive::u64>(budget)? })
+    fn default_value(&self, depth: u32, budget: &mut usize) -> ::std::result::Result<self::Drawing, ::constructo_runtime::codec::NoDefault> {
+        let depth = self.enter_default(depth, budget)?;
+        ::std::result::Result::Ok(self::Drawing { id: self.default_of::<self::com_example_ids::Uuid>(depth, budget)?, title: self.default_of::<::std::string::String>(depth, budget)?, shapes: self.default_of::<::std::vec::Vec<self::Styled<self::Shape>>>(depth, budget)?, layer: self.default_of::<::std::primitive::u64>(depth, budget)? })
     }
 }
 
@@ -1360,9 +1390,9 @@ impl self::WriteValue<self::dx_dy> for self::Codec {
 }
 
 impl self::DefaultValue<self::dx_dy> for self::Codec {
-    fn default_value(&self, budget: &mut usize) -> ::std::result::Result<self::dx_dy, ::constructo_runtime::codec::NoDefault> {
-        ::constructo_runtime::codec::spend(budget)?;
-        ::std::result::Result::Ok(self::dx_dy { dx: self.default_of::<::std::primitive::i64>(budget)?, dy: self.default_of::<::std::primitive::i64>(budget)? })
+    fn default_value(&self, depth: u32, budget: &mut usize) -> ::std::result::Result<self::dx_dy, ::constructo_runtime::codec::NoDefault> {
+        let depth = self.enter_default(depth, budget)?;
+        ::std::result::Result::Ok(self::dx_dy { dx: self.default_of::<::std::primitive::i64>(depth, budget)?, dy: self.default_of::<::std::primitive::i64>(depth, budget)? })
     }
 }
 
@@ -1406,9 +1436,9 @@ pub mod com_example_ids {
     }
 
     impl super::DefaultValue<self::Uuid> for super::Codec {
-        fn default_value(&self, budget: &mut usize) -> ::std::result::Result<self::Uuid, ::constructo_runtime::codec::NoDefault> {
-            ::constructo_runtime::codec::spend(budget)?;
-            ::std::result::Result::Ok(self::Uuid(self.default_of::<::std::string::String>(budget)?))
+        fn default_value(&self, depth: u32, budget: &mut usize) -> ::std::result::Result<self::Uuid, ::constructo_runtime::codec::NoDefault> {
+            let depth = self.enter_default(depth, budget)?;
+            ::std::result::Result::Ok(self::Uuid(self.default_of::<::std::string::String>(depth, budget)?))
         }
     }
 }

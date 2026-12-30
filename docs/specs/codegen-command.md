@@ -342,10 +342,11 @@ the defaults of its own parts. It is the codec's `DefaultValue`, and not Rust's 
 
 **A default that cannot be given is an error where the part is left out,** with the path of the part and the position of
 the constructor. An optional part whose type has no default is refused when the code is generated, as `check` refuses
-it, so there are two such errors, which say `field` for a field:
+it, so there are three such errors, which say `field` for a field:
 
 - a default with more nodes than the setting `default_limit`: `The default value of argument items has more than 10000
   nodes, which is too large; give argument items`;
+- a default that goes deeper than the setting `max_depth`, counted from where the part would be: `Nesting is too deep`;
 - a default of an adopted type that its function refuses: `The default value of argument id is refused: "" is not a
   UUID`.
 

@@ -201,15 +201,17 @@ pub fn write_text(values: &[Value]) -> String {
     values.iter().map(|value| render(value, false)).collect()
 }
 
+/// The message for a value or a default that is nested more deeply than a codec allows.
+const TOO_DEEP: &str = "Nesting is too deep";
+
 /// The depth of a value inside one at `depth`, which is an error if it is more than `max`. Each value is a level, a
 /// scalar included, as the parser counts them, so a value that is read is never deeper than one that the parser reads,
 /// and one that is written can be read back.
 pub fn enter(depth: u32, max: u32, pos: Option<Pos>) -> Result<u32, Error> {
     if depth >= max {
-        let message = "Nesting is too deep";
         return Err(match pos {
-            Some(pos) => Error::at(pos, message),
-            None => Error::new(message),
+            Some(pos) => Error::at(pos, TOO_DEEP),
+            None => Error::new(TOO_DEEP),
         });
     }
     Ok(depth + 1)
@@ -380,18 +382,24 @@ pub enum NoDefault {
     None(String),
     /// The default has more nodes than the limit of the codec.
     TooLarge,
+    /// The default goes deeper than the nesting that the codec allows.
+    TooDeep,
     /// The default of an adopted type was built from the defaults of its arguments, and the function of the adoption
     /// refused them, for the reason given.
     Refused(String),
 }
 
-/// Counts a node of a default against what is left of the limit.
-pub fn spend(budget: &mut usize) -> Result<(), NoDefault> {
+/// Counts a node of a default against what is left of the limit, and gives the depth of what is inside it. The node is
+/// at `depth`, which is an error if it is as deep as `max`, as it is for `enter`.
+pub fn enter_default(depth: u32, max: u32, budget: &mut usize) -> Result<u32, NoDefault> {
+    if depth >= max {
+        return Err(NoDefault::TooDeep);
+    }
     if *budget == 0 {
         return Err(NoDefault::TooLarge);
     }
     *budget -= 1;
-    Ok(())
+    Ok(depth + 1)
 }
 
 /// The error for a part that is left out, at the constructor, where its type has no default that can be used. `part` is
@@ -403,6 +411,7 @@ pub fn no_default(why: NoDefault, part: &str, limit: usize, pos: Pos) -> Error {
             "The default value of {} has more than {} nodes, which is too large; give {}",
             part, limit, part
         ),
+        NoDefault::TooDeep => TOO_DEEP.to_string(),
         NoDefault::Refused(why) => format!("The default value of {} is refused: {}", part, why),
     };
     Error::at(pos, message)
@@ -867,9 +876,10 @@ mod tests {
     #[test]
     fn a_default_spends_the_budget_and_says_why_it_cannot_be_used() {
         let mut budget = 2;
-        assert_eq!(spend(&mut budget), Ok(()));
-        assert_eq!(spend(&mut budget), Ok(()));
-        assert_eq!(spend(&mut budget), Err(NoDefault::TooLarge));
+        assert_eq!(enter_default(0, 2, &mut budget), Ok(1));
+        assert_eq!(enter_default(1, 2, &mut budget), Ok(2));
+        assert_eq!(enter_default(2, 2, &mut budget), Err(NoDefault::TooDeep));
+        assert_eq!(enter_default(1, 2, &mut budget), Err(NoDefault::TooLarge));
         let pos = Pos { line: 1, col: 4 };
         assert_eq!(
             no_default(NoDefault::None("Chain".into()), "argument chain", 10, pos).to_string(),
@@ -878,6 +888,10 @@ mod tests {
         assert_eq!(
             no_default(NoDefault::TooLarge, "argument chain", 10, pos).message(),
             "The default value of argument chain has more than 10 nodes, which is too large; give argument chain"
+        );
+        assert_eq!(
+            no_default(NoDefault::TooDeep, "argument chain", 10, pos).message(),
+            "Nesting is too deep"
         );
         assert_eq!(
             no_default(NoDefault::Refused("\"\" is not a UUID".into()), "field id", 10, pos).message(),

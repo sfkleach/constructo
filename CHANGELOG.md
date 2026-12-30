@@ -16,8 +16,9 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   to its default, and to supply the types. It said that the record has no such field.
 - Code that `codegen` generated has to be generated again. In the API of `constructo-runtime`, `codec::arguments` takes
   whether each parameter is optional with its name, `codec::no_default` takes the whole name of the part, such as
-  `argument width`, and `validate::Body::Record` and `validate::Body::Tuple` say whether each part is optional. `Field`
-  and `Parameter` of the syntax tree have the new field `optional`, and `Tok` the new variant `QuestionColon`.
+  `argument width`, `codec::enter_default` replaces `codec::spend`, `codec::NoDefault` has the new variant `TooDeep`,
+  and `validate::Body::Record` and `validate::Body::Tuple` say whether each part is optional. `Field` and `Parameter` of
+  the syntax tree have the new field `optional`, and `Tok` the new variant `QuestionColon`.
 - In the API of the crate `constructo`, `codegen::model::Field` and `codegen::model::Parameter` have the new field
   `optional`.
 
@@ -29,6 +30,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 
 ### Fixed
 
+- Generated code did not count the default of a part that was left out towards `max_depth`, so it could read a value
+  that it then refused to write. The default is now `Nesting is too deep` where the value would be if it were given.
 - A typed `query` hardly checked the constructors that it built values with, so `Box { w: 3.0 }` was written for
   `enum Box = Box { w: Float, h: Float };`, although `check` refuses it. A constructor that is used in the wrong form,
   without a field or argument that it requires, with too many arguments or one given twice, or with a part of the wrong
