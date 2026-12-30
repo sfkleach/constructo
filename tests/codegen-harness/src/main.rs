@@ -588,6 +588,42 @@ impl Harness {
                 }),
             || format!("{:?} and {:?}", roomy, tight),
         );
+        // What is left out is as deep as it would be if it were given, so at any depth a text is read if and only if
+        // the value that it stands for can be written.
+        let mut job = schema::codec();
+        let mut server = checked::codec();
+        let job_text = r#"Job("build")"#;
+        let server_text = r#"Server { host: "a", window: Span(1, 2) }"#;
+        let whole_job = job.read::<Job>(job_text).expect("the job is read");
+        let whole_server = server.read::<checked::Server>(server_text).expect("the server is read");
+        for depth in 1..=5 {
+            job.set_max_depth(depth);
+            server.set_max_depth(depth);
+            let read = job.read::<Job>(job_text);
+            self.expect(
+                &format!("the default of an argument counts towards a depth of {}", depth),
+                read.is_ok() == job.write(&whole_job).is_ok()
+                    && (read.is_ok() || read.as_ref().is_err_and(|e| e.message() == "Nesting is too deep")),
+                || format!("{:?}", read),
+            );
+            let read = server.read::<checked::Server>(server_text);
+            self.expect(
+                &format!("the default of a field counts towards a depth of {}", depth),
+                read.is_ok() == server.write(&whole_server).is_ok()
+                    && (read.is_ok() || read.as_ref().is_err_and(|e| e.message() == "Nesting is too deep")),
+                || format!("{:?}", read),
+            );
+        }
+        // A `Job` is two levels deep as it is written here, and its limits, a record of numbers, would be three.
+        job.set_max_depth(2);
+        let shallow = job.read::<Job>(job_text);
+        self.expect(
+            "a default that is too deep is refused where it is left out",
+            shallow
+                .as_ref()
+                .is_err_and(|e| e.message() == "Nesting is too deep" && e.path() == "limits"),
+            || format!("{:?}", shallow),
+        );
         let mut codec = schema::codec();
         codec.set_widening(false);
         let narrow = codec.read::<Shape>("Circle { radius: 3 }");

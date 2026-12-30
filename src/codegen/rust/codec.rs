@@ -381,10 +381,10 @@ impl<'w> Writer<'w> {
         lines.push(String::new());
         lines.push(format!("impl self::DefaultValue<{}> for self::Codec {{", ty));
         lines.push(format!(
-            "    fn default_value(&self, budget: &mut usize) -> {}<{}, {}> {{",
+            "    fn default_value(&self, depth: u32, budget: &mut usize) -> {}<{}, {}> {{",
             RESULT, ty, NO_DEFAULT
         ));
-        lines.push(format!("        {}::spend(budget)?;", RT));
+        lines.push(enter_default(false));
         lines.push(format!(
             "        match {}::default_value() {{",
             literal.replacen('<', "::<", 1)
@@ -549,11 +549,11 @@ impl<'w> Writer<'w> {
         lines.push(String::new());
         lines.push(target.header("DefaultValue", &["DefaultValue"]));
         lines.push(format!(
-            "    fn default_value(&self, budget: &mut usize) -> {}<{}, {}> {{",
+            "    fn default_value(&self, depth: u32, budget: &mut usize) -> {}<{}, {}> {{",
             RESULT, target.ty, NO_DEFAULT
         ));
         lines.push(format!(
-            "        let generated = <Self as {}::DefaultValue<{}>>::default_value(self, budget)?;",
+            "        let generated = <Self as {}::DefaultValue<{}>>::default_value(self, depth, budget)?;",
             target.up, generated.ty
         ));
         lines.push(format!("        {}(generated).map_err({}::Refused)", from, NO_DEFAULT));
@@ -918,10 +918,10 @@ impl<'w> Writer<'w> {
     fn default_impl(&self, target: &Target, first: Option<&Plan>, lines: &mut Vec<String>) {
         lines.push(String::new());
         lines.push(target.header("DefaultValue", &["DefaultValue"]));
-        let budget = if first.is_some() { "budget" } else { "_budget" };
+        let unused = if first.is_some() { "" } else { "_" };
         lines.push(format!(
-            "    fn default_value(&self, {}: &mut usize) -> {}<{}, {}> {{",
-            budget, RESULT, target.ty, NO_DEFAULT
+            "    fn default_value(&self, {}depth: u32, {}budget: &mut usize) -> {}<{}, {}> {{",
+            unused, unused, RESULT, target.ty, NO_DEFAULT
         ));
         match first {
             None => lines.push(format!(
@@ -931,13 +931,15 @@ impl<'w> Writer<'w> {
                 quoted(&target.shown)
             )),
             Some(plan) => {
-                lines.push(format!("        {}::spend(budget)?;", RT));
+                // The default of an array is the empty one, which has no parts.
+                let has_parts = !matches!(plan.body, Body::Array(_)) && !plan.types.is_empty();
+                lines.push(enter_default(has_parts));
                 let parts: Vec<String> = match plan.body {
                     Body::Array(_) => vec!["::std::vec::Vec::new()".to_string()],
                     _ => plan
                         .types
                         .iter()
-                        .map(|ty| format!("self.default_of::<{}>(budget)?", ty))
+                        .map(|ty| format!("self.default_of::<{}>(depth, budget)?", ty))
                         .collect(),
                 };
                 // The default of an adopted type is made by its function from the defaults of its arguments.
@@ -1055,13 +1057,13 @@ impl<'w> Writer<'w> {
         lines.push(String::new());
         lines.push(target.header("DefaultValue", &["DefaultValue"]));
         lines.push(format!(
-            "    fn default_value(&self, budget: &mut usize) -> {}<{}, {}> {{",
+            "    fn default_value(&self, depth: u32, budget: &mut usize) -> {}<{}, {}> {{",
             RESULT, target.ty, NO_DEFAULT
         ));
-        lines.push(format!("        {}::spend(budget)?;", RT));
+        lines.push(enter_default(!record.fields.is_empty()));
         let parts: Vec<String> = types
             .iter()
-            .map(|ty| format!("self.default_of::<{}>(budget)?", ty))
+            .map(|ty| format!("self.default_of::<{}>(depth, budget)?", ty))
             .collect();
         lines.push(format!("        {}::Ok({})", RESULT, form.with(&parts)));
         lines.push("    }".to_string());
@@ -1076,6 +1078,12 @@ fn arguments(parts: &[String]) -> String {
         [part] => part.clone(),
         _ => format!("({})", parts.join(", ")),
     }
+}
+
+/// The statement that notes that a default has been met, which keeps the depth of its parts if it has any.
+fn enter_default(has_parts: bool) -> String {
+    let kept = if has_parts { "let depth = " } else { "" };
+    format!("        {}self.enter_default(depth, budget)?;", kept)
 }
 
 /// Whether a body has parts, which are read and written a level down.
