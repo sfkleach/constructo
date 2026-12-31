@@ -37,6 +37,10 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   was a `Nat` and is now an error, as is `Some(v.n) == Some(v.f)`, which compared the text.
 - A typed `query` that needs a type that is too large to work out, to tell whether the parts of a value agree, stops
   with an error that starts with `Cannot tell whether`. Give `--type`, or raise `--infer-limit`.
+- A number that is written inside a value no longer adapts to what the whole is compared with, so where `f` is a
+  `Float`, `Some(v.f) == Some(1)` and `{ a: v.f } == { a: 1 }` are errors, also when `f` holds a whole number. They were
+  errors only when it did not. Write `Some(1.0)`. The reasons are in
+  [decision 73](docs/decisions/0073-a-literal-widens-only-where-its-place-asks-for-it.md).
 - In the API of `constructo-runtime`, `query::eval::Typing` has the new field `must_tell`.
 
 ### Added

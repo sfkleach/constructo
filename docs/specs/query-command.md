@@ -190,9 +190,16 @@ is Rust's, but stands only on the right of `in` or, in parentheses, before `.con
 
 ### Numbers
 
-- The operands of arithmetic and of a comparison must be numbers of one kind. A
-  literal adapts to the kind it meets, so `m.count + 1` and `m.y > 0.0` work,
-  but values do not: a `Nat` compared with a `Float` needs `as Float`.
+- The operands of arithmetic and of a comparison must be numbers of one kind,
+  since each operator has a version for `Nat`, `Int` and `Float`. A literal
+  adapts to the kind it meets, so `m.count + 1` and `m.y > 0.0` work, but values
+  do not: a `Nat` compared with a `Float` needs `as Float`.
+- A literal inside a value adapts only if its place there asks for a wider kind,
+  as a field that is declared as a `Float` does, or a `Float` beside it in an
+  array. `Some(...)` asks for nothing, so `Some(1)` is an `Option<Nat>`, and
+  comparing it with an `Option<Float>` is an error: write `Some(1.0)`. In the same
+  way `[1, 2]` is a `[Nat]`, so with a `Float` `f`, `f in [1, 2]` is an error. The
+  reasons are in [decision 73][literals].
 - `as` to the same kind does nothing. A narrowing cast that would change the
   number, such as `-1 as Nat` or `1.5 as Int`, is an error; one that would not,
   such as `5.0 as Nat`, is allowed. `as Float` rounds to the nearest `f64`, and
@@ -355,6 +362,7 @@ through a group, else in full, as `convert --from=json-typed` writes a name.
 Two options suit the output to tools such as `grep`, `sed` and `xargs`. They are independent of each other, so that
 `-0` alone keeps the written form of the values. The design is [decision 71][raw].
 
+[literals]: ../decisions/0073-a-literal-widens-only-where-its-place-asks-for-it.md
 [raw]: ../decisions/0071-query-has-independent-options-for-raw-output-and-nul-endings.md
 
 - **`-r`, `--raw-output`** writes no `;` after a result. A result that is itself a string, a date, a time or a regex is

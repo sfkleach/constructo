@@ -14,7 +14,7 @@ use super::parser::QUERY_NAME;
 use super::syntax::*;
 use super::temporal;
 use super::types::{agree, compatible, is_open, known, number_type, open, type_name, unites, written};
-use super::types::{written_type, TypeArguments, Types};
+use super::types::{written_type, Agreement, TypeArguments, Types};
 use crate::ast::{Argument, EnumDecl, Type, Value, ValueKind, Variant, VariantBody};
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::typecheck::{bind_arguments, TemporalType, Ty};
@@ -339,7 +339,7 @@ impl<'t> Checker<'t> {
             })),
             ExprKind::Ctor { name, body } => {
                 let arguments = self.built(name, body.as_ref(), pos)?;
-                val(arguments.map(TypeArguments::finish))
+                val(arguments.map(|arguments| enclosing(arguments.finish())))
             }
             ExprKind::Record { fields, base } => {
                 let mut types = Vec::new();
@@ -351,7 +351,7 @@ impl<'t> Checker<'t> {
                     wanted("..", "a record", base, &ty, |f| f == Fixed::Record)?;
                     return val(None);
                 }
-                val((types.len() == fields.len()).then(|| Ty::Record(std::rc::Rc::new(types))))
+                val((types.len() == fields.len()).then(|| enclosing(Ty::Record(std::rc::Rc::new(types)))))
             }
             ExprKind::Array(items) => {
                 let mut found = Vec::new();
@@ -363,9 +363,9 @@ impl<'t> Checker<'t> {
                 let element = if items.is_empty() {
                     Some(open())
                 } else {
-                    branch_type(&found)
+                    element_type(&found)
                 };
-                val(element.map(|t| Ty::Array(std::rc::Rc::new(t))))
+                val(element.map(|t| enclosing(Ty::Array(std::rc::Rc::new(t)))))
             }
             ExprKind::Field(of, name) => match self.value(of)? {
                 Some(ty) => val(match self.own_variant(of) {
@@ -673,10 +673,16 @@ impl<'t> Checker<'t> {
                 let mut found = Vec::new();
                 for item in items {
                     let ty = self.value(item)?;
-                    equated(&format!("{} is given", symbol), item.pos, (x, &of), (item, &ty))?;
+                    together(&format!("{} is given", symbol), item.pos, (x, &of), (item, &ty))?;
                     found.push((item, ty));
                 }
                 agreeing("The elements of an array are", &found)?;
+                // The elements have one type, which their numbers have been widened to, and no element is compared as
+                // it is written: `[1, 2]` is a `[Nat]`, whatever is looked for in it.
+                if let (Some(element), Some(first)) = (element_type(&found), items.first()) {
+                    let element = Some(plain(&element));
+                    equated(&format!("{} is given", symbol), first.pos, (x, &of), (set, &element))?;
+                }
             }
             _ => {
                 // Only an array, or a constructor with an array for its body, is on the right of an `in`.
@@ -1476,6 +1482,20 @@ fn plain(ty: &Ty) -> Ty {
     written(ty).map_or_else(|| ty.clone(), number_type)
 }
 
+/// The type of a value that has just been built from its parts. A written number that is one of them has the kind that
+/// it is written as from then on, unless another part or the declaration made it wider: `Some(1)` is an `Option<Nat>`
+/// wherever it is used, since nothing in it asks for another kind. What is inside the parts was settled when they were
+/// built.
+fn enclosing(ty: Ty) -> Ty {
+    use std::rc::Rc;
+    match ty {
+        Ty::Array(element) => Ty::Array(Rc::new(plain(&element))),
+        Ty::Record(fields) => Ty::Record(Rc::new(fields.iter().map(|(n, t)| (n.clone(), plain(t))).collect())),
+        Ty::Enum(name, args) => Ty::Enum(name, Rc::new(args.iter().map(plain).collect())),
+        ty => ty,
+    }
+}
+
 /// Whether the written numbers inside two types can each be of the kind that the other type has in its place.
 fn literals_fit(a: &Ty, b: &Ty) -> bool {
     let number = |ty: &Ty| match ty {
@@ -1777,7 +1797,7 @@ fn a_nat(what: &str, expr: &Expr, ty: &Option<Ty>) -> R<()> {
     wanted(what, "a Nat", expr, ty, |f| matches!(f, Fixed::Num(NumKind::Nat, _)))
 }
 
-/// The type that the branches of an `if` or a `match`, or the elements of an array, have together, if every one of them
+/// The type that the branches of an `if` or a `match` have together, if every one of them
 /// has a type or is a written number, and the types merge. Otherwise there is no type, as when one widens to another.
 fn branch_type(branches: &[(&Expr, Option<Ty>)]) -> Option<Ty> {
     let mut types = branches
@@ -1785,6 +1805,18 @@ fn branch_type(branches: &[(&Expr, Option<Ty>)]) -> Option<Ty> {
         .map(|(expr, ty)| ty.clone().or_else(|| literal_number(expr).map(written_type)));
     let first = types.next()??;
     types.try_fold(first, |all, ty| merge(&all, &ty?))
+}
+
+/// The type of the elements of an array that the query writes, if every one of them has a type or is a written number.
+/// Numbers of different kinds inside them widen, so that it is the type that the array has as the query runs.
+fn element_type(elements: &[(&Expr, Option<Ty>)]) -> Option<Ty> {
+    let mut common = Agreement::default();
+    for (expr, ty) in elements {
+        let ty = ty.clone().or_else(|| literal_number(expr).map(written_type))?;
+        // The elements have been found to agree.
+        common.add(&ty).ok()?;
+    }
+    Some(common.finish())
 }
 
 /// Refuses a value that `<` and `in` do not compare: they compare numbers, strings, and dates and times.
@@ -1959,17 +1991,31 @@ mod tests {
         }
         for (query, of) in [
             ("#values.map(|x| [x] == [1])", Ty::Nat),
-            ("#values.map(|x| [1] == [x])", Ty::Float),
+            ("#values.map(|x| [1.0] == [x])", Ty::Float),
             ("#values.map(|x| [[1], [x]])", Ty::Float),
             ("#values.map(|x| [1, x, -2])", Ty::Int),
             ("#values.map(|x| [[1], [2.5], [-1]].contains([x]))", Ty::Float),
-            ("#values.map(|x| [1].iter().any(|n| n + x > 0.5))", Ty::Float),
+            ("#values.map(|x| [1, x].iter().any(|n| n + x > 0.5))", Ty::Float),
+            ("#values.map(|x| x == 1)", Ty::Float),
+            ("#values.map(|x| 1 in [x])", Ty::Float),
             ("#values.map(|x| [x].iter().any(|n| n == [0, 1][1]))", Ty::Nat),
             ("#values.map(|x| (0..[3][0]).iter().map(|n| n + x).collect())", Ty::Nat),
             ("#values.map(|x| { a: 1 }.update(|r| r.a += 1))", Ty::Nat),
             ("#values.map(|x| -[1][0] == x)", Ty::Int),
         ] {
             check(query, of).unwrap_or_else(|e| panic!("{query}: {e}"));
+        }
+        // A number in a value that is built has the kind that it is written as, since nothing there asks for another.
+        for query in [
+            "#values.map(|x| [1] == [x])",
+            "#values.map(|x| { a: 1 } == { a: x })",
+            "#values.map(|x| x in [1, 2])",
+            "#values.map(|x| [1].contains(x))",
+            "#values.map(|x| [1][0] + x)",
+            "#values.map(|x| [1].iter().any(|n| n + x > 0.5))",
+            "#values.map(|x| match [1] with [n] => n == x, _ => false endmatch)",
+        ] {
+            assert!(check(query, Ty::Float).is_err(), "{query}");
         }
     }
 
@@ -2077,13 +2123,20 @@ mod tests {
             "#values.map(|e| e.r == e.s)",
             "#values.map(|e| e.o == e.p)",
             "#values.map(|e| e.fs == [e.n])",
+            "#values.map(|e| e.fs == [1])",
+            "#values.map(|e| e.s == { a: 1 })",
+            "#values.map(|e| Box(1) == e.p)",
         ] {
             assert!(check(query).is_err(), "{query}");
         }
         for query in [
             "#values.map(|e| e.ns == e.ns)",
-            "#values.map(|e| e.fs == [1])",
-            "#values.map(|e| e.s == { a: 1 })",
+            "#values.map(|e| e.fs == [1.0])",
+            "#values.map(|e| e.s == { a: 1.0 })",
+            "#values.map(|e| Box(1) == e.o)",
+            // A place that is declared to hold a wider number asks for it.
+            "#values.map(|e| e.update(|e| e.p = Box(1)))",
+            "#values.map(|e| e.update(|e| e.fs = [1]))",
             "#values.map(|e| [e.fs, [1]].contains([2.5]))",
             "#values.map(|e| if true then e.ns else e.fs endif)",
         ] {

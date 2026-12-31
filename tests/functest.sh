@@ -2646,9 +2646,12 @@ expect_query_error "typed: a list from the data must agree with a new head" 1 ""
 expect_query_error "typed: the elements of an array must have one type" 1 "" \
     "ERROR: An array's elements must have a common type, but this is a value of Option<String> and another is" \
     -e '#values.map(|v| [Some(v.n), Some(v.s)])' "${generic[@]}"
-expect_query_error "typed: update keeps the type of a value that the query made" 1 "" \
+expect_query_error "typed: update keeps the type of a value that the query made" 2 "" \
     "ERROR: The new value is a Float, which does not fit where it goes, which is of type Nat" \
     -e '#values.map(|v| Pair(1, 2).update(|p| p.other = 2.5))' "${generic[@]}"
+expect_query_error "typed: a literal inside a value does not widen to what the value meets" 2 "" \
+    "ERROR: == is given values that hold a Float and a Nat in the same place, which have no common type" \
+    -e '#values.map(|v| Some(v.f) == Some(1))' --type=V "${generic[@]}"
 expect_query "typed: the numbers of a generic constructor widen together" "3.0;" \
     -e '#values.map(|v| Pair(v.n, v.f).0 + 2.0)' "${generic[@]}"
 expect_query "typed: what nothing fixes agrees with anything" "Pair(None, Some(1));" \

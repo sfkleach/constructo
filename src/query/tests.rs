@@ -1568,7 +1568,15 @@ fn typed_the_type_of_a_generic_constructor_is_known_to_what_is_done_with_it() {
             "Some(v.n) == Some(v.f)",
             "values that hold a Nat and a Float in the same place",
         ),
-        ("Some(v.n) == Some(2.5)", "== is given Option<Nat> and Option<Float>"),
+        (
+            "Some(v.n) == Some(2.5)",
+            "values that hold a Nat and a Float in the same place",
+        ),
+        (
+            "Some(v.f) == Some(1)",
+            "values that hold a Float and a Nat in the same place",
+        ),
+        ("Pair(1, 2).0 + v.f", "+ is given a Nat and a Float"),
         ("Pair(v.n, 2.5).0 + v.n", "+ is given a Float and a Nat"),
         ("Pair(v.n, 2).0.len()", "has no method len"),
         (
