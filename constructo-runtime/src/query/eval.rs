@@ -9,7 +9,7 @@ use super::number::{self, kind_of};
 use super::parser::QUERY_NAME;
 use super::syntax::*;
 use super::temporal;
-use super::types::{doubtful, known, number_type, open, settled, unknown, Agreement, TypeArguments, Types};
+use super::types::{known, number_type, open, settled, unknown, unmarked, untouched, Agreement, TypeArguments, Types};
 use crate::ast::{Argument, Member, TaggedBody, Type, Value, ValueKind, VariantBody};
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::typing::TemporalType;
@@ -2055,7 +2055,7 @@ fn update(closure: &Closure, env: &Env, of: Item) -> R<Item> {
     result.src = changed.origin.src;
     result.file = changed.origin.file;
     result.parts = changed.origin.parts;
-    result.ty = changed.ty;
+    result.ty = changed.ty.as_ref().map(unmarked);
     result.lit = false;
     Ok(result)
 }
@@ -2065,11 +2065,8 @@ struct Changed {
     /// Where the value now comes from.
     origin: Origin,
     /// The type that the value now has, if it is known. The new value settles what its place left open, as the `T` of
-    /// a `None` that is replaced.
+    /// a `None` that is replaced. What is not known of the values that were not changed is marked as `untouched`.
     ty: Option<Ty>,
-    /// Whether the new value may not fit, since the type of its place is not known in full. It matters only where some
-    /// other part of the whole has the same type.
-    doubtful: bool,
 }
 
 /// Puts the new value at the end of the path from `at`, which came from `origin`, and gives what `at` then is: the new
@@ -2101,8 +2098,7 @@ fn set_path(at: &mut Value, ty: Option<Ty>, origin: Origin, steps: &[Step], new:
         let found = type_of(new);
         return Ok(Changed {
             origin: self::origin(new),
-            doubtful: doubtful(ty.as_ref().unwrap_or(&unknown()), &found),
-            ty: Some(ty.map_or_else(|| found.clone(), |ty| settled(&ty, &found))),
+            ty: Some(ty.map_or_else(|| found.clone(), |ty| settled(&untouched(&ty), &found))),
         });
     };
     // A const is changed by changing a copy of its value, so the reference is replaced by the value.
@@ -2219,9 +2215,8 @@ fn set_path(at: &mut Value, ty: Option<Ty>, origin: Origin, steps: &[Step], new:
             )
         }
     };
-    let was_known = child_ty.is_some();
     let changed = set_path(slot, child_ty, origin_of_part(&here, index), rest, new, pos)?;
-    let ty = type_with(&here, step, was_known, &changed, pos)?;
+    let ty = type_with(&here, step, &changed, pos)?;
     // The part that changed is recorded with its new origin, among the origins of the other parts.
     let mut origins: Vec<Option<Origin>> = here.parts.as_deref().cloned().unwrap_or_default();
     if origins.len() <= index {
@@ -2235,48 +2230,79 @@ fn set_path(at: &mut Value, ty: Option<Ty>, origin: Origin, steps: &[Step], new:
             parts: parts_of(origins),
         },
         ty,
-        doubtful: changed.doubtful,
     })
 }
 
-/// The type of a value from `of` when the part at the step has been changed. `was_known` says whether the type of the
-/// part was known before. It is an error if the new value may disagree with another part that has the same type.
-fn type_with(of: &Item, step: &Step, was_known: bool, part: &Changed, pos: Pos) -> R<Option<Ty>> {
-    let typing = typing();
-    let doubtful = part.doubtful && typing.as_ref().is_some_and(|t| t.must_tell);
-    let refused = || at_query(pos, cannot_tell("the new value agrees with the values beside it"));
+/// The type of a value from `of` when the part at the step has been changed. It is an error if the new value may
+/// disagree with another part that has the same type.
+fn type_with(of: &Item, step: &Step, part: &Changed, pos: Pos) -> R<Option<Ty>> {
     let unchanged = || Ok(of.ty.clone());
-    let Some(now) = &part.ty else { return unchanged() };
-    match (&of.value.kind, &of.ty, step) {
-        (ValueKind::Array(items), _, _) if doubtful && items.len() > 1 => refused(),
-        (ValueKind::Array(_), Some(_), _) if was_known => Ok(Some(Ty::Array(Rc::new(now.clone())))),
-        (ValueKind::Record(_), Some(Ty::Record(fields)), Step::Field(changed)) => {
+    let (Some(typing), Some(now)) = (typing(), &part.ty) else {
+        return unchanged();
+    };
+    let decided = |ty: Ty, undecided: bool| {
+        if undecided && typing.must_tell {
+            return at_query(pos, cannot_tell("the new value agrees with the values beside it"));
+        }
+        Ok(Some(ty))
+    };
+    let before = untouched(&type_of(of));
+    match (&of.value.kind, &before, step) {
+        (ValueKind::Array(items), Ty::Array(element), _) => {
+            let mut common = Agreement::default();
+            // The other elements keep the type that they had, if there are any.
+            let others = (items.len() > 1).then_some(&**element);
+            for ty in others.into_iter().chain([now]) {
+                if common.add(ty).is_err() {
+                    let (this, other) = (describe_type(ty), describe_type(common.seen()));
+                    return at_query(pos, unlike_elements(&this, &other));
+                }
+            }
+            let undecided = common.undecided();
+            decided(Ty::Array(Rc::new(common.finish())), undecided)
+        }
+        (ValueKind::Record(_), Ty::Record(fields), Step::Field(changed)) => {
             let field = |(name, ty): &(String, Ty)| (name.clone(), if name == changed { now } else { ty }.clone());
             Ok(Some(Ty::Record(Rc::new(fields.iter().map(field).collect()))))
         }
         (ValueKind::Tagged { name, .. }, _, _) => {
-            let types = typing.as_ref().map(|t| &t.types);
-            let Some((types, (_, variant))) = types.and_then(|types| Some((types, types.ctor(name)?))) else {
+            let Some((_, variant)) = typing.types.ctor(name) else {
                 return unchanged();
             };
             // The place of the part among those that the constructor is declared with.
-            let place = match (step, &variant.body) {
-                (Step::Field(name), VariantBody::Record(fields)) => fields.iter().position(|f| f.name == *name),
-                (Step::Field(name), VariantBody::Tuple(params)) => {
-                    params.iter().position(|p| p.name.as_ref() == Some(name))
+            let (place, called) = match (step, &variant.body) {
+                (Step::Field(name), VariantBody::Record(fields)) => {
+                    (fields.iter().position(|f| f.name == *name), Part::Field(name))
                 }
-                (Step::Position(n), _) => Some(*n),
-                (Step::Index(_), _) => Some(0),
-                _ => None,
+                (Step::Field(name), VariantBody::Tuple(params)) => {
+                    let place = params.iter().position(|p| p.name.as_ref() == Some(name));
+                    (place, Part::Argument(Some(name), place.unwrap_or(0)))
+                }
+                (Step::Position(n), VariantBody::Tuple(params)) => {
+                    let name = params.get(*n).and_then(|p| p.name.as_deref());
+                    (Some(*n), Part::Argument(name, *n))
+                }
+                (Step::Index(_), VariantBody::Array(_)) => (Some(0), Part::Element),
+                _ => return unchanged(),
             };
             let Some(place) = place else { return unchanged() };
-            let count = elements(of).map_or(1, Vec::len);
-            if doubtful && types.shares_unknown(name, place, of.ty.as_ref(), count) {
-                return refused();
+            let beside = |at: usize| match (&of.value.kind, &variant.body) {
+                (ValueKind::Tagged { body: Some(body), .. }, declared) => match (body, declared) {
+                    (TaggedBody::Array(items), _) => items.len() > 1,
+                    (TaggedBody::Record(members), VariantBody::Record(fields)) => {
+                        at != place && members.iter().any(|m| m.name == fields[at].name)
+                    }
+                    (TaggedBody::Tuple(args), _) => at != place && tuple_slot(of, name, args, Param::At(at)).is_some(),
+                    _ => false,
+                },
+                _ => false,
+            };
+            // The new value fits its place, but the place may be a part that uses an open type parameter twice.
+            match typing.types.with_part(name, place, &before, now, beside) {
+                Ok(Some((ty, undecided))) => decided(ty, undecided),
+                Ok(None) => unchanged(),
+                Err(wanted) => at_query(pos, does_not_fit(shown(name), called, &describe_type(now), &wanted)),
             }
-            Ok(types
-                .with_part(name, place, &type_of(of), now)
-                .or_else(|| of.ty.clone()))
         }
         _ => unchanged(),
     }

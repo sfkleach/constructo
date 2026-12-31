@@ -91,11 +91,12 @@ In [eval.rs](../../../constructo-runtime/src/query/eval.rs), when the query is t
   also fix an open type. After `Pair(None, None).update(|w| w.0 = Some(1))` the value is a `Pair<Option<Nat>>`, so
   giving `Some("a")` to the other part is then an error. A value from the data that leaves a type open is settled in
   the same way, or the new value could be misread, since an open type gives way.
-- **A type that is not known** stops the query only where the answer depends on it: where the parameter is used by more
-  than one part, or an array has more than one element, or `update` changes one of several parts that have the type. The
-  error starts with `Cannot tell whether`, as it does for a default that is too large to check. It takes a value whose
-  type has more than 10,000 nodes. A `where` is not stopped by it, since nothing that it makes is written, and a value
-  is not refused only for having a large type.
+- **A type that is not known** stops the query only where the answer depends on it: where it meets another type that it
+  has to agree with. That can be in another part, in the same part if that uses the parameter twice, in another element
+  of an array, or beside the place that `update` changes. The `T` of a `None` or a `Nil` says nothing, so it leaves no
+  doubt. The error starts with `Cannot tell whether`, as it does for a default that is too large to check. It takes a
+  value whose type has more than 10,000 nodes. A `where` is not stopped by it, since nothing that it makes is written,
+  and a value is not refused only for having a large type.
 
 Tests: the cases of step 2 with parts that only the data gives, `update`, and a value whose type is over the limit.
 

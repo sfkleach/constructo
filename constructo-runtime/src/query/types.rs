@@ -51,6 +51,42 @@ pub fn is_open(ty: &Ty) -> bool {
     matches!(ty, Ty::Param(name) if name == OPEN)
 }
 
+/// The name of the type that is not known of a value that an `update` has not touched.
+const UNTOUCHED: &str = "?=";
+
+/// A type in which what is not known is marked as that of a value that an `update` does not touch. Two such values were
+/// together before, so only a new value beside them leaves any doubt.
+pub fn untouched(ty: &Ty) -> Ty {
+    with_unknown(ty, &Ty::Param(UNTOUCHED.to_string()))
+}
+
+/// A type without the marks of `untouched`.
+pub fn unmarked(ty: &Ty) -> Ty {
+    with_unknown(ty, &unknown())
+}
+
+/// A type with each part that is not known, as opposed to open, made `with`.
+fn with_unknown(ty: &Ty, with: &Ty) -> Ty {
+    match ty {
+        Ty::Array(element) => Ty::Array(Rc::new(with_unknown(element, with))),
+        Ty::Record(fields) => {
+            let field = |(name, ty): &(String, Ty)| (name.clone(), with_unknown(ty, with));
+            Ty::Record(Rc::new(fields.iter().map(field).collect()))
+        }
+        Ty::Enum(name, args) if !args.is_empty() => {
+            let args = args.iter().map(|arg| with_unknown(arg, with)).collect();
+            Ty::Enum(name.clone(), Rc::new(args))
+        }
+        ty if vague(ty) => with.clone(),
+        ty => ty.clone(),
+    }
+}
+
+/// Whether a type is not known, though there is a value of it: it is not open, nor that of a written number.
+fn vague(ty: &Ty) -> bool {
+    !known(ty) && !is_open(ty) && written(ty).is_none()
+}
+
 /// The type of the numbers of a kind.
 pub fn number_type(kind: NumKind) -> Ty {
     match kind {
@@ -228,42 +264,44 @@ impl Types {
         Some(Ty::Enum(decl.name.clone(), Rc::new(Types::enum_args(decl, ty))))
     }
 
-    /// The type of a value of a constructor whose type was `ty`, now that a part of it has the type `now`. What the
-    /// value left open is settled by the part, so that the other parts must agree with it from then on.
-    pub fn with_part(&self, name: &str, index: usize, ty: &Ty, now: &Ty) -> Option<Ty> {
-        let (decl, variant) = self.ctor(name)?;
-        let declared = *part_types(variant).get(index)?;
-        let mut arguments = TypeArguments {
-            decl,
-            found: Types::enum_args(decl, Some(ty))
-                .into_iter()
-                .map(|arg| Agreement {
-                    seen: arg.clone(),
-                    ty: arg,
-                    parts: 1,
-                })
-                .collect(),
-        };
-        // The part fits the type of its place, so it agrees, and this is a defensive check.
-        arguments.add(declared, Some(now)).ok()?;
-        Some(arguments.finish())
-    }
-
-    /// Whether what is not known of the type of a part of a value is also the type of another part, so that it cannot
-    /// be told whether a new value for the part agrees with the other. `count` is the number of the elements of a
-    /// constructor with an array, which all have one type.
-    pub fn shares_unknown(&self, name: &str, index: usize, ty: Option<&Ty>, count: usize) -> bool {
+    /// The type of a value of a constructor whose type was `ty`, now that a part of it has the type `now`, and whether
+    /// it cannot be told that the part agrees with what is beside it. `beside` says whether the value has another part
+    /// that is declared as the part at an index is. What the value left open is settled by the part, so that the other
+    /// parts must agree with it from then on. The error is the type that the part should have had, if it uses a type
+    /// parameter that was open more than once and disagrees with itself about it. It is `None` if there is no such
+    /// constructor or part.
+    pub fn with_part(
+        &self,
+        name: &str,
+        index: usize,
+        ty: &Ty,
+        now: &Ty,
+        beside: impl Fn(usize) -> bool,
+    ) -> Result<Option<(Ty, bool)>, Ty> {
         let Some((decl, variant)) = self.ctor(name) else {
-            return false;
+            return Ok(None);
         };
         let parts = part_types(variant);
-        let mentioned = |at: usize, param: &str| parts.get(at).is_some_and(|ty| mentions(ty, param));
-        let args = Types::enum_args(decl, ty);
-        decl.params.iter().zip(&args).any(|(param, arg)| {
-            has_unknown(arg)
-                && mentioned(index, &param.name)
-                && (count > 1 || (0..parts.len()).any(|at| at != index && mentioned(at, &param.name)))
-        })
+        let Some(&declared) = parts.get(index) else {
+            return Ok(None);
+        };
+        let mut arguments = TypeArguments::new(decl);
+        for ((found, param), arg) in arguments
+            .found
+            .iter_mut()
+            .zip(&decl.params)
+            .zip(Types::enum_args(decl, Some(ty)))
+        {
+            // An argument that only this part uses is whatever the part now says.
+            let elsewhere = (0..parts.len()).any(|at| beside(at) && mentions(parts[at], &param.name));
+            if elsewhere || !mentions(declared, &param.name) {
+                found.seen = arg.clone();
+                found.ty = arg;
+            }
+        }
+        arguments.add(declared, Some(now))?;
+        let undecided = arguments.undecided();
+        Ok(Some((arguments.finish(), undecided)))
     }
 
     /// The parameters of a tuple constructor, with their types, given the type of the value.
@@ -588,8 +626,9 @@ enum NotKnown {
 /// The type that a type parameter has if values of two types are given for it, or `None` if they disagree. Numbers
 /// widen wherever they are, as they do in the check of a value, which is what this is for: `join` is for the elements
 /// of an array, which has rules of its own in a query. The kind of a written number stays free to adapt until it meets
-/// a number that is not written, and an open type gives way to the other.
-fn unite(a: &Ty, b: &Ty, not_known: NotKnown) -> Option<Ty> {
+/// a number that is not written, and an open type gives way to the other. `doubt` is set if a type that is not known
+/// meets one that it may disagree with.
+fn unite(a: &Ty, b: &Ty, not_known: NotKnown, doubt: &mut bool) -> Option<Ty> {
     if is_open(a) {
         return Some(b.clone());
     }
@@ -603,7 +642,8 @@ fn unite(a: &Ty, b: &Ty, not_known: NotKnown) -> Option<Ty> {
         Ty::Float => Some((NumKind::Float, false)),
         _ => written(ty).map(|kind| (kind, true)),
     };
-    let vague = |ty: &Ty| !known(ty) && written(ty).is_none();
+    let marked = |ty: &Ty| matches!(ty, Ty::Param(name) if name == UNTOUCHED);
+    *doubt |= (vague(a) || vague(b)) && !(marked(a) && marked(b));
     match (vague(a), vague(b), not_known) {
         (true, _, NotKnown::Stays) | (_, true, NotKnown::GivesWay) => return Some(a.clone()),
         (_, true, NotKnown::Stays) | (true, _, NotKnown::GivesWay) => return Some(b.clone()),
@@ -619,14 +659,14 @@ fn unite(a: &Ty, b: &Ty, not_known: NotKnown) -> Option<Ty> {
         (Ty::Str, Ty::Str) | (Ty::Regex, Ty::Regex) => Some(a.clone()),
         (Ty::Temporal(x), Ty::Temporal(y)) if x == y => Some(a.clone()),
         (Ty::Array(x), Ty::Array(y)) if Rc::ptr_eq(x, y) => Some(a.clone()),
-        (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(Rc::new(unite(x, y, not_known)?))),
+        (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(Rc::new(unite(x, y, not_known, doubt)?))),
         (Ty::Record(xs), Ty::Record(ys)) if Rc::ptr_eq(xs, ys) => Some(a.clone()),
         (Ty::Record(xs), Ty::Record(ys)) if xs.len() == ys.len() => {
             // The names of a record differ, so with equal lengths every field of one is a field of the other.
             let mut fields = Vec::new();
             for (n, x) in xs.iter() {
                 let (_, y) = ys.iter().find(|(m, _)| m == n)?;
-                fields.push((n.clone(), unite(x, y, not_known)?));
+                fields.push((n.clone(), unite(x, y, not_known, doubt)?));
             }
             Some(Ty::Record(Rc::new(fields)))
         }
@@ -635,7 +675,7 @@ fn unite(a: &Ty, b: &Ty, not_known: NotKnown) -> Option<Ty> {
             let args = xs
                 .iter()
                 .zip(ys.iter())
-                .map(|(x, y)| unite(x, y, not_known))
+                .map(|(x, y)| unite(x, y, not_known, doubt))
                 .collect::<Option<Vec<_>>>()?;
             Some(Ty::Enum(n.clone(), Rc::new(args)))
         }
@@ -646,7 +686,7 @@ fn unite(a: &Ty, b: &Ty, not_known: NotKnown) -> Option<Ty> {
 /// Whether values of two types can be given for one type parameter, or be put in one array, as far as the types tell.
 /// Numbers go together wherever they are.
 pub fn unites(a: &Ty, b: &Ty) -> bool {
-    unite(a, b, NotKnown::GivesWay).is_some()
+    unite(a, b, NotKnown::GivesWay, &mut false).is_some()
 }
 
 /// The one type of several values, such as the elements of an array, or the parts of a constructor that use one type
@@ -656,8 +696,9 @@ pub struct Agreement {
     ty: Ty,
     /// What is known of the values whose types are known, which the types of further values must agree with.
     seen: Ty,
-    /// The number of values, or of parts that hold them.
-    parts: usize,
+    /// Whether two of the values could not be compared, since the type of one of them is not known where that of the
+    /// other says something.
+    undecided: bool,
 }
 
 /// A type disagrees with those before it.
@@ -670,7 +711,7 @@ impl Default for Agreement {
         Agreement {
             ty: open(),
             seen: open(),
-            parts: 0,
+            undecided: false,
         }
     }
 }
@@ -678,13 +719,8 @@ impl Default for Agreement {
 impl Agreement {
     /// Takes in one more value, by its type.
     pub fn add(&mut self, found: &Ty) -> Result<(), Disagree> {
-        self.parts += 1;
-        self.meet(found)
-    }
-
-    fn meet(&mut self, found: &Ty) -> Result<(), Disagree> {
-        self.seen = unite(&self.seen, found, NotKnown::GivesWay).ok_or(Disagree)?;
-        self.ty = unite(&self.ty, found, NotKnown::Stays).ok_or(Disagree)?;
+        self.seen = unite(&self.seen, found, NotKnown::GivesWay, &mut false).ok_or(Disagree)?;
+        self.ty = unite(&self.ty, found, NotKnown::Stays, &mut self.undecided).ok_or(Disagree)?;
         Ok(())
     }
 
@@ -693,10 +729,10 @@ impl Agreement {
         &self.seen
     }
 
-    /// Whether the values could not all be compared: there is more than one, and the type of one of them is not known
-    /// in full.
+    /// Whether the values could not all be compared, since the type of one is not known where that of another says
+    /// something. A `None` says nothing of its `T`, so it can always be compared.
     pub fn undecided(&self) -> bool {
-        self.parts > 1 && has_unknown(&self.ty)
+        self.undecided
     }
 
     /// The type of all of the values.
@@ -729,35 +765,29 @@ impl<'d> TypeArguments<'d> {
         if self.decl.params.is_empty() {
             return Ok(());
         }
-        let mut used = vec![false; self.decl.params.len()];
-        let agreed = self.take(declared, found.unwrap_or(&unknown()), &mut used);
-        for (found, used) in self.found.iter_mut().zip(used) {
-            found.parts += usize::from(used);
-        }
-        agreed.map_err(|Disagree| {
+        self.take(declared, found.unwrap_or(&unknown())).map_err(|Disagree| {
             let args: Vec<Ty> = self.found.iter().map(|f| f.seen.clone()).collect();
             instantiate(declared, &self.decl.params, &args)
         })
     }
 
-    fn take(&mut self, declared: &Type, found: &Ty, used: &mut [bool]) -> Result<(), Disagree> {
+    fn take(&mut self, declared: &Type, found: &Ty) -> Result<(), Disagree> {
         match declared {
             Type::Ref { name, args, .. } => {
                 if let Some(index) = self.decl.params.iter().position(|p| p.name == *name) {
-                    used[index] = true;
-                    return self.found[index].meet(found);
+                    return self.found[index].add(found);
                 }
                 match found {
                     Ty::Enum(of, found) if of == name && found.len() == args.len() => args
                         .iter()
                         .zip(found.iter())
-                        .try_for_each(|(declared, found)| self.take(declared, found, used)),
-                    _ => args.iter().try_for_each(|arg| self.take(arg, &within(found), used)),
+                        .try_for_each(|(declared, found)| self.take(declared, found)),
+                    _ => args.iter().try_for_each(|arg| self.take(arg, &within(found))),
                 }
             }
             Type::Array(element) => match found {
-                Ty::Array(found) => self.take(element, found, used),
-                _ => self.take(element, &within(found), used),
+                Ty::Array(found) => self.take(element, found),
+                _ => self.take(element, &within(found)),
             },
             Type::Record(fields) => fields.iter().try_for_each(|field| {
                 let found = match found {
@@ -767,13 +797,12 @@ impl<'d> TypeArguments<'d> {
                         .map_or_else(unknown, |(_, ty)| ty.clone()),
                     _ => within(found),
                 };
-                self.take(&field.ty, &found, used)
+                self.take(&field.ty, &found)
             }),
         }
     }
 
-    /// Whether the parts could not all be compared: there is a type parameter that more than one of them uses, and what
-    /// one of those has for it is not known in full.
+    /// Whether the uses of some type parameter could not all be compared.
     pub fn undecided(&self) -> bool {
         self.found.iter().any(Agreement::undecided)
     }
@@ -813,11 +842,13 @@ fn mentions(ty: &Type, param: &str) -> bool {
     }
 }
 
-/// The type of a place once a new value that fits it has been put there: what was open is now as the value has it, and
-/// the rest is as it was.
+/// The type of a place once a new value that fits it has been put there: what was open or not known is now as the value
+/// has it, and the rest is as it was.
 pub fn settled(at: &Ty, new: &Ty) -> Ty {
     match (at, new) {
-        _ if is_open(at) => new.clone(),
+        _ if is_open(at) || vague(at) => new.clone(),
+        // The new value brings what is not known with it.
+        _ if vague(new) => unmarked(at),
         (Ty::Array(x), Ty::Array(y)) => Ty::Array(Rc::new(settled(x, y))),
         (Ty::Record(xs), Ty::Record(ys)) => {
             let field = |(name, x): &(String, Ty)| {
@@ -831,31 +862,6 @@ pub fn settled(at: &Ty, new: &Ty) -> Ty {
             Ty::Enum(n.clone(), Rc::new(args))
         }
         _ => at.clone(),
-    }
-}
-
-/// Whether what is not known of the type of a place matters to a new value that is put there: it does not where the
-/// new value has nothing, as a `None` has not.
-pub fn doubtful(at: &Ty, new: &Ty) -> bool {
-    match (at, new) {
-        _ if !known(at) => !is_open(at) && !is_open(new),
-        (Ty::Array(x), Ty::Array(y)) => doubtful(x, y),
-        (Ty::Record(xs), Ty::Record(ys)) => xs
-            .iter()
-            .any(|(name, x)| ys.iter().any(|(other, y)| name == other && doubtful(x, y))),
-        (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs.iter().zip(ys.iter()).any(|(x, y)| doubtful(x, y)),
-        // The type of the new value is not known, so what is not known of the place is in doubt.
-        _ => !known(new) && has_unknown(at),
-    }
-}
-
-/// Whether a part of the type is not known, as opposed to open.
-fn has_unknown(ty: &Ty) -> bool {
-    match ty {
-        Ty::Array(element) => has_unknown(element),
-        Ty::Record(fields) => fields.iter().any(|(_, ty)| has_unknown(ty)),
-        Ty::Enum(_, args) => args.iter().any(has_unknown),
-        _ => !known(ty) && !is_open(ty) && written(ty).is_none(),
     }
 }
 
@@ -938,7 +944,8 @@ mod tests {
             ),
         ] {
             let expected = Ty::Enum("Pair".to_string(), Rc::new(vec![ty(expected)]));
-            let undecided = format!("{:?}", expected).contains('?');
+            // An open type says nothing that the type that is not known could disagree with.
+            let undecided = format!("{:?}", expected).contains('?') && a != "Open" && b != "Open";
             let expected = Ok((format!("{:?}", expected), undecided));
             assert_eq!(pair(a, b), expected, "{} with {}", a, b);
             assert_eq!(pair(b, a), expected, "{} with {}", b, a);
@@ -1011,13 +1018,50 @@ mod tests {
     }
 
     #[test]
+    fn a_type_that_is_not_known_is_in_doubt_only_where_another_says_something() {
+        for (a, b, undecided) in [
+            ("Box<Unknown>", "Box<Open>", false),
+            ("Two<Unknown, Nat>", "Two<Open, Nat>", false),
+            ("Two<Unknown, Open>", "Two<Open, Unknown>", false),
+            ("Two<Unknown, Open>", "Two<Nat, Unknown>", true),
+            ("[Unknown]", "[Unknown]", true),
+        ] {
+            assert!(
+                pair(a, b).is_ok_and(|(_, found)| found == undecided),
+                "{} with {}",
+                a,
+                b
+            );
+            assert!(
+                pair(b, a).is_ok_and(|(_, found)| found == undecided),
+                "{} with {}",
+                b,
+                a
+            );
+        }
+        // One part can use a parameter more than once.
+        let e = "enum E<T> = E({ a: T, b: T });";
+        for (part, undecided) in [
+            ("{ a: Unknown, b: Unknown }", true),
+            ("{ a: Unknown, b: Nat }", true),
+            ("{ a: Unknown, b: Open }", false),
+        ] {
+            assert!(
+                argue(e, &[(0, part)]).is_ok_and(|(_, found)| found == undecided),
+                "{}",
+                part
+            );
+        }
+    }
+
+    #[test]
     fn a_type_that_shares_its_parts_is_united_with_itself_at_once() {
         let mut ty = Ty::Str;
         for _ in 0..200 {
             ty = Ty::Record(Rc::new(vec![("a".to_string(), ty.clone()), ("b".to_string(), ty)]));
         }
-        assert!(unite(&ty, &ty, NotKnown::Stays).is_some());
-        assert!(unite(&ty, &ty, NotKnown::GivesWay).is_some());
+        assert!(unite(&ty, &ty, NotKnown::Stays, &mut false).is_some());
+        assert!(unite(&ty, &ty, NotKnown::GivesWay, &mut false).is_some());
     }
 
     #[test]

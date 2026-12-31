@@ -1756,6 +1756,63 @@ fn typed_an_update_settles_the_type_of_what_it_changes() {
 }
 
 #[test]
+fn typed_an_update_must_agree_with_itself_about_an_open_type() {
+    let types = "enum Two<A, B> = Two(A, B);\n\
+                 enum E<T> = E({ a: T, b: T });\n\
+                 enum D<T> = D(both: Two<T, T>);\n\
+                 enum L<T> = L[Two<T, T>];\n\
+                 enum R<T> = R { of: [{ a: T, b: { c: T } }] };\n\
+                 enum Box<T> = Box { of: T };";
+    let text = |place: &str, path: &str, new: &str| format!("#values.map(|v| {place}.update(|w| w{path} = {new}))");
+    for (place, path, new, expected) in [
+        (
+            "E({ a: None, b: None })",
+            ".0",
+            "{ a: Some(1), b: Some(X) }",
+            "Argument 1 of E is given a value of { a: Option<Nat>, b: Option<String> }, \
+             which does not fit its type, { a: Option<Nat>, b: Option<Nat> }",
+        ),
+        (
+            "D(Two(None, None))",
+            ".both",
+            "Two(Some(1), Some(X))",
+            "The argument both of D is given a value of Two<Option<Nat>, Option<String>>",
+        ),
+        (
+            "L[Two([], [])]",
+            "[0]",
+            "Two([1], [X])",
+            "An element of L is given a value of Two<[Nat], [String]>",
+        ),
+        (
+            "R { of: [{ a: [], b: { c: [] } }] }",
+            ".of[0]",
+            "{ a: [1], b: { c: [X] } }",
+            "The field of of R is given a value of [{ a: [Nat], b: { c: [String] } }]",
+        ),
+        (
+            "Box { of: D(Two(None, None)) }",
+            ".of.both",
+            "Two(Some(1), Some(X))",
+            "The argument both of D is given",
+        ),
+    ] {
+        let query = |x: &str| text(place, path, &new.replace('X', x));
+        let e = typed(types, "E({ a: 1, b: 1 });", &query("\"x\""), None).unwrap_err();
+        assert!(e.contains(expected), "{}: {}", query("\"x\""), e);
+        for agreeing in ["2", "2.5"] {
+            if let Err(e) = typed(types, "E({ a: 1, b: 1 });", &query(agreeing), None) {
+                panic!("{} was refused: {}", query(agreeing), e);
+            }
+        }
+    }
+    // The same holds for a value from the data.
+    let query = "#values.map(|v| v.update(|w| w.0 = { a: Some(1), b: Some(\"x\") }))";
+    let e = typed(types, "E({ a: None, b: None });", query, None).unwrap_err();
+    assert!(e.contains("Argument 1 of E is given"), "{}", e);
+}
+
+#[test]
 fn typed_a_type_that_is_not_known_stops_the_query_only_where_it_matters() {
     // The type of the input, which holds the type of this twice, has more nodes than the limit on what is inferred.
     let mut large = "1".to_string();
@@ -1808,6 +1865,51 @@ fn typed_a_type_that_is_not_known_stops_the_query_only_where_it_matters() {
     // What is known is still compared.
     let e = typed(GENERIC, &input, "#values.map(|v| Pair(v.0.0, 1))", None).unwrap_err();
     assert!(e.contains("does not fit its type, Two<_, _>"), "{}", e);
+}
+
+#[test]
+fn typed_every_use_of_a_type_that_is_not_known_is_compared() {
+    // The large part makes the type of the whole too large to work out, so that nothing is known of the small ones.
+    let mut large = "1".to_string();
+    for _ in 0..13 {
+        large = format!("Two({large}, {large})");
+    }
+    let types = "enum Two<A, B> = Two(A, B);\n\
+                 enum E<T> = E({ a: T, b: T });\n\
+                 enum D<T> = D(Two<T, T>);\n\
+                 enum F<T> = F { p: T, q?: [T] };\n\
+                 enum List<T> = Nil, Cons { head: T, tail: List<T> };\n\
+                 enum Box<T> = Box { of: T };\n\
+                 enum W<A, B, C, G> = W { n: A, s: B, big: C, e: G };";
+    let input = format!(
+        "W {{ n: Box {{ of: 1 }}, s: Box {{ of: \"a\" }}, big: {large}, \
+         e: E({{ a: Box {{ of: 1 }}, b: Box {{ of: 2 }} }}) }};"
+    );
+    for (text, told) in [
+        // One part can use the type parameter twice.
+        ("E({ a: v.n, b: v.s })", false),
+        ("D(Two(v.n, v.s))", false),
+        ("v.e.update(|w| w.0.a = Box { of: \"x\" })", false),
+        ("v.e.update(|w| w.0.a.of = \"x\")", false),
+        ("v.e.update(|w| w.0.a = v.s)", false),
+        // The new value replaces both of the uses, and agrees with itself.
+        ("v.e.update(|w| w.0 = { a: Box { of: 1 }, b: Box { of: 2 } })", true),
+        // What nothing fixes says nothing that could disagree.
+        ("Cons { head: v.n, tail: Nil }", true),
+        ("[None, Some(v.n)]", true),
+        ("E({ a: None, b: Some(v.n) })", true),
+        ("F { p: v.n, q: [] }", true),
+        // What was not changed is not compared with itself.
+        ("{ x: 1, e: v.e }.update(|w| w.x = 2)", true),
+        ("Two(1, v.e).update(|w| w.0 = 2)", true),
+    ] {
+        let found = typed(types, &input, &format!("#values.map(|v| {})", text), None);
+        match (found, told) {
+            (Ok(_), true) => {}
+            (Err(e), false) => assert!(e.contains("Cannot tell whether"), "{}: {}", text, e),
+            (found, _) => panic!("{} gave {:?}", text, found),
+        }
+    }
 }
 
 #[test]
