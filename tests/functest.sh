@@ -2624,6 +2624,37 @@ else
     fail "query: xargs -0 reads a result of -r0 as one argument (got '$got')"
 fi
 
+# The parts of a generic constructor must agree about its type parameters.
+printf 'enum Pair<T> = Pair(T, other: T);\nenum List<T> = Nil, Cons { head: T, tail: List<T> };\n' \
+    >"$query_dir/generic.types"
+printf 'enum V = V { s: String, n: Nat, f: Float, ns: List<Nat> };\n' >>"$query_dir/generic.types"
+printf 'V { s: "x", n: 1, f: 2.5, ns: Cons { head: 1, tail: Nil } };\n' >"$query_dir/generic.values"
+generic=("$query_dir/generic.types" "$query_dir/generic.values")
+unfit="which does not fit its type,"
+expect_query_error "typed: the parts of a generic constructor that are written must agree" 2 "" \
+    "ERROR: The argument other of Pair is given a String, $unfit Nat (<query>, line 1, col 25)" \
+    -e '#values.map(|v| Pair(1, "a"))' "${generic[@]}"
+expect_query_error "typed: --type finds parts that disagree before the query runs" 2 "" \
+    "ERROR: The argument other of Pair is given a String, $unfit Nat" \
+    --type=V -e '#values.map(|v| Pair(1, v.s))' "${generic[@]}"
+expect_query_error "typed: parts that only the data shows to disagree are refused as the query runs" 1 "" \
+    "ERROR: The argument other of Pair is given a String, $unfit Nat" \
+    -e '#values.map(|v| Pair(1, v.s))' "${generic[@]}"
+expect_query_error "typed: a list from the data must agree with a new head" 1 "" \
+    "ERROR: The field tail of Cons is given a value of List<Nat>, $unfit List<String>" \
+    -e '#values.map(|v| Cons { head: "a", tail: v.ns })' "${generic[@]}"
+expect_query_error "typed: the elements of an array must have one type" 1 "" \
+    "ERROR: An array's elements must have a common type, but this is a value of Option<String> and another is" \
+    -e '#values.map(|v| [Some(v.n), Some(v.s)])' "${generic[@]}"
+expect_query_error "typed: update keeps the type of a value that the query made" 1 "" \
+    "ERROR: The new value is a Float, which does not fit where it goes, which is of type Nat" \
+    -e '#values.map(|v| Pair(1, 2).update(|p| p.other = 2.5))' "${generic[@]}"
+expect_query "typed: the numbers of a generic constructor widen together" "3.0;" \
+    -e '#values.map(|v| Pair(v.n, v.f).0 + 2.0)' "${generic[@]}"
+expect_query "typed: what nothing fixes agrees with anything" "Pair(None, Some(1));" \
+    -e '#values.map(|v| Pair(None, Some(v.n)))' "${generic[@]}"
+
+rm -f "$query_dir/generic.types" "$query_dir/generic.values"
 rm -f "$query_dir/out" "$query_dir/err" "$query_dir/moves.values" "$query_dir/arrays.values" "$query_dir/r.types" \
     "$query_dir/order.types" "$query_dir/order.values" "$query_dir/tree.values" "$query_dir/zeroes.values" \
     "$query_dir/r.values" "$query_dir/shapes.values" "$query_dir/zero.values" \

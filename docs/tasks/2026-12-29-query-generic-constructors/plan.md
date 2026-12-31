@@ -108,6 +108,22 @@ Tests: the cases of step 2 with parts that only the data gives, `update`, and a 
 - **The changelog.** List the queries that are newly refused, and those that give another result.
 - `just functest` cases for the main errors.
 
+### What was measured
+
+The CPU time of the release builds of `main` at `ea6f12d` and of this branch, each the middle of three runs:
+
+| Query                                                                   | `main` | Now    |
+|-------------------------------------------------------------------------|--------|--------|
+| `Pair(v.n, v.n)` for 100,000 values                                     | 1.34 s | 1.51 s |
+| Two `Cons` that hold a `Pair` each, for 100,000 values                  | 1.63 s | 1.94 s |
+| `Pair(v.l, v.l)`, with a list of 500,000 numbers from the data          | 0.94 s | 0.83 s |
+| `Pair(x, x)` for each of 500,000 numbers in one array, then `collect`   | 1.59 s | 2.02 s |
+| 100 constructors, each in the next, for 2,000 values                    | 0.93 s | 0.99 s |
+| `check` of 100,000 values with a `where` that builds two `Pair`s        | 1.08 s | 1.12 s |
+
+The times vary by about a tenth between runs. The cost is that of working out a small type for each constructor that is
+built, and the long list shows that it does not depend on the size of the parts.
+
 ## Queries that will behave differently
 
 These follow from the types being known, and go in the changelog:

@@ -24,6 +24,20 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 - In the API of the crate `constructo`, `codegen::model::Field` and `codegen::model::Parameter` have the new field
   `optional`.
 
+- A typed `query` refuses a value whose parts do not have one type, which it wrote although `check` refuses it. With
+  `enum Pair<T> = Pair(T, other: T);`, these are now errors: `Pair(1, "a")`, `[Some(1), Some("a")]`, an array or a
+  `collect` of values of two enums, and `Some(1) == Some("a")` before any value is read. It is reported before the query
+  runs if the types show it, and otherwise when the value is built. This holds in a `where` too, so a types file whose
+  clause builds such a value is refused.
+- In a typed `query`, `update` keeps the type of a value that the query made, as it does of one from the data. So
+  `Pair(1, 2).update(|p| p.other = 2.5)` and `{ a: 1 }.update(|r| r.a = "x")` are now errors.
+- In a typed `query`, the numbers in a value that the query made have the kinds that its type gives them. Where `n` is a
+  `Nat` and `f` a `Float`, `Pair(v.n, v.f).0 + 0.5` was an error and is now a `Float`, while `Pair(v.n, 2.5).0 + v.n`
+  was a `Nat` and is now an error, as is `Some(v.n) == Some(v.f)`, which compared the text.
+- A typed `query` that needs a type that is too large to work out, to tell whether the parts of a value agree, stops
+  with an error that starts with `Cannot tell whether`. Give `--type`, or raise `--infer-limit`.
+- In the API of `constructo-runtime`, `query::eval::Typing` has the new field `must_tell`.
+
 ### Added
 
 - A field of a record with a constructor can be optional, and then takes the default of its type where it is left out,
@@ -41,6 +55,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   is not known until then. This holds in a `where` too, so a types file whose clause builds such a value is refused.
 - A number that `update` puts in a field, and that is written as arithmetic or with a `-`, is checked against the type
   of the field before the query runs, and not only when a value arrives.
+- With `--type`, `query` refused an array, or an `if` or a `match`, whose values hold numbers of different kinds in the
+  same place, such as `[[v.n], [2.5]]`, although `check` accepts it. The numbers now widen, as they do without `--type`.
 - `update` refused to put a const from the data in a field of the type `Date`, `TimeOfDay`, `DateTime` or
   `OffsetDateTime`, though the const was of that type.
 - With `--type`, the `..base` of a constructor is refused before the query runs if it is of another type, as is one

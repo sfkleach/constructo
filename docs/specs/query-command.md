@@ -299,9 +299,34 @@ takes the fields that it does not give from the base, which must be a value of
 the same constructor. This is checked before the query runs, except for what is
 not known until a value arrives, such as the type of a part without `--type`,
 which is checked when the constructor is built. The same holds in a `where`.
-That the parts of a generic constructor agree with each other is not checked, so
-`Pair(1, "a")` of `enum Pair<T> = Pair(T, T);` is written, although `check` would
-refuse it.
+
+The parts of a generic constructor must agree about its type parameters, as in
+`check`. So for `enum Pair<T> = Pair(T, other: T);`, `Pair(1, "a")` is refused
+with `The argument other of Pair is given a String, which does not fit its type,
+Nat`, and so is `Pair(1, p.name)` where the `name` is a `String`: before the query
+runs if `--type` shows it, and otherwise when the constructor is built.
+
+- **Numbers agree,** and take the widest of their kinds, so `Pair(1, 2.5)` is a
+  `Pair<Float>`, and its first part is a `Float` to the rest of the query. This
+  does not depend on `--no-widening`, which is about the inputs.
+- **What nothing fixes agrees with anything,** as the `T` of `None` or the
+  elements of `[]`, so `Pair(None, Some(1))` is a `Pair<Option<Nat>>`.
+- **A `..base` counts with its own type** for the fields that it supplies. So
+  `Cons { head: "a", ..c }`, where `c` is a `List<Nat>`, is refused even if the
+  `tail` of `c` is `Nil`, while `Box { of: "a", ..b }` takes nothing from `b` and is
+  a `Box<String>`.
+- **The elements of an array** agree in the same way, in `[...]` and in `collect`,
+  so `[Some(1), Some("a")]` and an array of values of two enums are refused.
+- **`update` keeps the type of the value,** also of one that the query made, so
+  `Pair(1, 2).update(|p| p.other = 2.5)` is refused. What was open is fixed by the
+  new value: after `Pair(None, None).update(|p| p.0 = Some(1))`, only an
+  `Option<Nat>` can go in the other part.
+
+Where these need the type of a value from the data that is too large to work out,
+with more nodes than `--infer-limit` or 10,000 if that is more, the query stops with
+an error that starts with `Cannot tell whether the parts of Pair agree with each
+other`. With `--type` the type is given and need not be worked out. A `where` is not
+stopped by this, since nothing that it makes is written.
 
 With `--type`, more is checked before the query runs on any value: a field or
 parameter that no constructor of the type has, a pattern whose constructor is of
