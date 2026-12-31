@@ -1460,6 +1460,215 @@ fn typed_a_part_of_a_constructor_whose_type_is_not_known_is_checked_when_it_is_b
     }
 }
 
+const GENERIC: &str = "enum Pair<T> = Pair(T, other: T);\n\
+                       enum List<T> = Nil, Cons { head: T, tail: List<T> };\n\
+                       enum Box<T> = Box { of: T };\n\
+                       enum Two<A, B> = Two(A, B), Same[A];\n\
+                       enum Tri<T> = Tri(T, T, T);\n\
+                       enum Tree<T> = Leaf, Node(T, [Tree<T>]);\n\
+                       enum V = V { s: String, n: Nat, f: Float, ns: List<Nat>, p: Pair<Nat>, o: Option<Nat> };\n\
+                       const five: Nat = 5;";
+const GENERIC_INPUT: &str = "V { s: \"x\", n: 1, f: 2, ns: Cons { head: 1, tail: Nil }, p: Pair(1, 2), o: None };";
+
+#[test]
+fn typed_the_parts_of_a_generic_constructor_must_agree() {
+    let of_pair = |given: &str, wanted: &str| {
+        format!("The argument other of Pair is given {given}, which does not fit its type, {wanted} (")
+    };
+    let of_tail = |given: &str, wanted: &str| {
+        format!("The field tail of Cons is given a value of {given}, which does not fit its type, {wanted} (")
+    };
+    for (built, expected) in [
+        ("Pair(1, \"a\")", of_pair("a String", "Nat")),
+        ("Pair(five, \"a\")", of_pair("a String", "Nat")),
+        (
+            "Pair(Some(1), Some(\"a\"))",
+            of_pair("a value of Option<String>", "Option<Nat>"),
+        ),
+        ("Pair([1], [\"a\"])", of_pair("a value of [String]", "[Nat]")),
+        (
+            "Pair({ a: 1 }, { a: \"a\" })",
+            of_pair("a value of { a: String }", "{ a: Nat }"),
+        ),
+        (
+            "Pair(Two(None, 1), Two(1, None))",
+            of_pair("a value of Two<Nat, Option<_>>", "Two<Option<_>, Nat>"),
+        ),
+        (
+            "Cons { head: 1, tail: Cons { head: \"a\", tail: Nil } }",
+            of_tail("List<String>", "List<Nat>"),
+        ),
+        (
+            "Cons { head: \"a\", ..Cons { head: 1, tail: Cons { head: 1, tail: Nil } } }",
+            of_tail("List<Nat>", "List<String>"),
+        ),
+        (
+            "Node(1, [Node(\"a\", [])])",
+            "Argument 2 of Node is given a value of [Tree<String>]".into(),
+        ),
+        (
+            "Same[Some(1), Some(\"a\")]",
+            "An element of Same is given a value of Option<String>".into(),
+        ),
+        ("Pair(1, Pair(1, 1))", of_pair("a value of Pair<Nat>", "Nat")),
+        // The base is a List<Nat>, so what comes from it is that of one, even if it is Nil.
+        (
+            "Cons { head: \"a\", ..Cons { head: 1, tail: Nil } }",
+            of_tail("List<Nat>", "List<String>"),
+        ),
+        // What is wrong shows, although nothing is known of the first part before a value arrives.
+        (
+            "Tri(v.n, 1, \"a\")",
+            "Argument 3 of Tri is given a String, which does not fit its type, Nat".into(),
+        ),
+    ] {
+        let e = typed_err(GENERIC, "", &format!("#values.map(|v| {})", built));
+        assert!(
+            e.starts_with("before any value") && e.contains(&expected),
+            "{}: {}",
+            built,
+            e
+        );
+    }
+    // These need the types that --type gives.
+    for (built, expected) in [
+        ("Pair(1, v.s)", of_pair("a String", "Nat")),
+        ("Cons { head: \"a\", tail: v.ns }", of_tail("List<Nat>", "List<String>")),
+        (
+            "Cons { head: \"a\", ..Cons { head: 1, tail: v.ns } }",
+            of_tail("List<Nat>", "List<String>"),
+        ),
+    ] {
+        let e = typed(GENERIC, "", &format!("#values.map(|v| {})", built), Some("V")).unwrap_err();
+        assert!(
+            e.starts_with("before any value") && e.contains(&expected),
+            "{}: {}",
+            built,
+            e
+        );
+    }
+}
+
+#[test]
+fn typed_the_type_of_a_generic_constructor_is_known_to_what_is_done_with_it() {
+    for (text, expected) in [
+        (
+            "[Some(1), Some(\"a\")]",
+            "a value of Option<Nat> and a value of Option<String>",
+        ),
+        (
+            "Some(1) == Some(\"a\")",
+            "== is given a value of Option<Nat> and a value of Option<String>",
+        ),
+        (
+            "if true then Some(1) else Some(\"a\") endif",
+            "The branches give a value of Option<Nat>",
+        ),
+        (
+            "Some(v.n) == Some(v.f)",
+            "values that hold a Nat and a Float in the same place",
+        ),
+        ("Some(v.n) == Some(2.5)", "== is given Option<Nat> and Option<Float>"),
+        ("Pair(v.n, 2.5).0 + v.n", "+ is given a Float and a Nat"),
+        ("Pair(v.n, 2).0.len()", "has no method len"),
+        (
+            "V { p: Pair(1, 2.5), ..v }",
+            "given a value of Pair<Float>, which does not fit its type, Pair<Nat>",
+        ),
+    ] {
+        let e = typed(GENERIC, "", &format!("#values.map(|v| {})", text), Some("V")).unwrap_err();
+        assert!(
+            e.starts_with("before any value") && e.contains(expected),
+            "{}: {}",
+            text,
+            e
+        );
+    }
+}
+
+#[test]
+fn typed_a_generic_constructor_whose_parts_agree_is_built() {
+    for built in [
+        // Numbers join, as they do in the check of a value.
+        "Pair(1, 2.5)",
+        "Pair(five, 2.5)",
+        "Pair(v.n, v.f)",
+        "Pair(Some(v.n), Some(2.5))",
+        "Pair([v.n], [2.5])",
+        "[Some(v.n), Some(v.f)]",
+        "[Some(v.n), Some(2.5)]",
+        "[Two(v.n, v.f), Two(v.f, v.n)]",
+        "[v.p, Pair(1, 2.5)]",
+        // What nothing fixes gives way.
+        "Pair(None, Some(1))",
+        "Pair(Some(1), None)",
+        "Pair(null, Some(1))",
+        "Pair(None, None)",
+        "Pair([], [\"a\"])",
+        "Pair([], [])",
+        "Pair(Two(None, 1), Two(Some(\"a\"), 1))",
+        "[None, Some(1)]",
+        "[v.ns, Nil]",
+        "Node(1, [Leaf, Node(2, [])])",
+        "V { o: None, ns: Nil, p: Pair(1, 2), ..v }",
+        // The parameter of a field that is replaced is free to change.
+        "Box { of: \"a\", ..Box { of: 1 } }",
+        "Cons { head: 7, ..v.ns }",
+        // Two parameters need not agree, nor two values of one constructor.
+        "Two(1, \"a\")",
+        "Two(Some(1), Some(\"a\"))",
+        "Pair({ a: 1, b: \"b\" }, { b: \"b\", a: 1 })",
+        "Some(v.n) == Some(1)",
+        "None == Some(1)",
+        "Pair(v.n, 2).0 + v.n",
+        "Pair(1, 2).0 + v.n",
+    ] {
+        for type_text in [None, Some("V")] {
+            let text = format!("#values.map(|v| {})", built);
+            if let Err(e) = typed(GENERIC, GENERIC_INPUT, &text, type_text) {
+                panic!("{} failed: {}", text, e);
+            }
+        }
+    }
+}
+
+#[test]
+fn typed_values_that_share_their_parts_do_not_double_the_work_at_each_level() {
+    for (built, last) in [
+        ("Two(x, x)", "x"),
+        ("Pair(Two(x, x), Two(x, x))", "x == x"),
+        ("Two([x, x], x)", "[x, x, 1]"),
+    ] {
+        let mut text = last.to_string();
+        for _ in 0..40 {
+            text = format!("match {} with x => {} endmatch", built, text);
+        }
+        // There are no values, so that only the check is run, and the last of them is refused.
+        let result = typed(GENERIC, "", &format!("#values.map(|x| {})", text), Some("V"));
+        assert_eq!(result.is_err(), last.ends_with("1]"), "{:?}", result);
+    }
+}
+
+#[test]
+fn a_where_cannot_build_a_generic_constructor_whose_parts_disagree() {
+    let types = |clause: &str| {
+        format!(
+            "enum May<T> = No, Yes(T); enum Pair<T> = Pair(T, other: T) where {};",
+            clause
+        )
+    };
+    for clause in ["Yes(1) != Yes(\"a\")", "self != Pair(self.0, 1)"] {
+        assert_eq!(types_errors(&types(clause)).len(), 1, "{}", clause);
+    }
+    for clause in [
+        "self == Pair(other, self.0)",
+        "Yes(other) != No",
+        "Pair(1, 2) != Pair(2, 1)",
+    ] {
+        assert_eq!(types_errors(&types(clause)), Vec::<String>::new(), "{}", clause);
+    }
+}
+
 #[test]
 fn typed_an_argument_that_is_not_optional_must_be_given() {
     let types = "enum E = E(a?: Nat, b: Nat, c?: Nat);";

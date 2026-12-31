@@ -69,7 +69,10 @@ In [typed_check.rs](../../../src/query/typed_check.rs):
 - A part that disagrees is reported at that part, in the words that are used now for one that does not fit:
   `The argument other of Pair is given a String, which does not fit its type, Nat`.
 - With a `..base`, the fields that are not replaced are matched as well, with the types that the base gives them.
-- The checks of arrays, branches and `==` then see full types, and need only tests, unless a legal query is refused.
+- The checks of arrays, branches and `==` then see full types. Those of arrays and branches must let numbers widen
+  inside the elements, written or not, or `[Some(v.n), Some(2.5)]` would become an error, although `check` accepts
+  what it writes. `==` stays strict.
+- The messages show the type arguments, as in `a value of Option<Nat> and a value of Option<String>`.
 
 Tests: every row of the table in the task, with `--type` and without. Legal queries that must still pass include
 `Pair(1, 2.5)`, `Pair(None, Some(1))`, `Pair([], ["a"])`, `Box { of: "a", ..Box { of: 1 } }`, `[None, Some(1)]` and
@@ -113,3 +116,7 @@ These follow from the types being known, and go in the changelog:
 | `Pair(v.n, 2.5).0 + v.n`                 | Is a `Nat`.        | Is an error: the first part is a `Float`.     |
 | `Some(v.n) == Some(v.f)`                 | Compares the text. | Is an error, as `[v.n] == [v.f]` is.          |
 | `Pair(1, 2).update(\|w\| w.other = 2.5)` | Is written.        | Is an error, as for a `Pair(1, 2)` from data. |
+
+A `..base` counts with its own type, so `Cons { head: "a", ..Cons { head: 1, tail: Nil } }` becomes an error too. The
+base is a `List<Nat>`, and so is the `tail` that it supplies, although the text that is written now would pass
+`check`. This is how a base from the data has to be treated, whose `tail` may be any list.

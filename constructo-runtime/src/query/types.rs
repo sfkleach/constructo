@@ -364,31 +364,69 @@ fn const_type(constant: &ConstDecl, env: &dyn ConstScope) -> Option<Ty> {
     }
 }
 
-/// A type as it is written, with the names of enums shown without their projects, for a message.
+/// The length of the text of a type, in bytes, from which its parts are left out as `...`.
+const LONG_TYPE: usize = 200;
+
+/// A type as it is written, with the names of enums shown without their projects, for a message. A type can share its
+/// parts, so that its text is far longer than the query that it comes from, and the parts of a long one are left out.
 pub fn type_name(ty: &Ty) -> String {
+    let mut out = String::new();
+    write_type(ty, &mut out);
+    out
+}
+
+fn write_type(ty: &Ty, out: &mut String) {
+    if out.len() >= LONG_TYPE {
+        out.push_str("...");
+        return;
+    }
     match ty {
-        Ty::Nat => "Nat".to_string(),
-        Ty::Int => "Int".to_string(),
-        Ty::Float => "Float".to_string(),
-        Ty::Str => "String".to_string(),
-        Ty::Temporal(temporal) => temporal.name().to_string(),
-        Ty::Regex => "Regex".to_string(),
-        Ty::Array(element) => format!("[{}]", type_name(element)),
-        Ty::Record(fields) if fields.is_empty() => "{}".to_string(),
+        Ty::Nat => out.push_str("Nat"),
+        Ty::Int => out.push_str("Int"),
+        Ty::Float => out.push_str("Float"),
+        Ty::Str => out.push_str("String"),
+        Ty::Temporal(temporal) => out.push_str(temporal.name()),
+        Ty::Regex => out.push_str("Regex"),
+        Ty::Array(element) => {
+            out.push('[');
+            write_type(element, out);
+            out.push(']');
+        }
+        Ty::Record(fields) if fields.is_empty() => out.push_str("{}"),
         Ty::Record(fields) => {
-            let fields: Vec<String> = fields.iter().map(|(n, t)| format!("{}: {}", n, type_name(t))).collect();
-            format!("{{ {} }}", fields.join(", "))
+            out.push_str("{ ");
+            for (index, (name, field)) in fields.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                if out.len() >= LONG_TYPE {
+                    out.push_str("...");
+                    break;
+                }
+                out.push_str(name);
+                out.push_str(": ");
+                write_type(field, out);
+            }
+            out.push_str(" }");
         }
         Ty::Enum(name, args) => {
-            let name = name.split('@').next().unwrap_or(name);
-            if args.is_empty() {
-                name.to_string()
-            } else {
-                let args: Vec<String> = args.iter().map(type_name).collect();
-                format!("{}<{}>", name, args.join(", "))
+            out.push_str(name.split('@').next().unwrap_or(name));
+            if !args.is_empty() {
+                out.push('<');
+                for (index, arg) in args.iter().enumerate() {
+                    if index > 0 {
+                        out.push_str(", ");
+                    }
+                    write_type(arg, out);
+                }
+                out.push('>');
             }
         }
-        _ => "_".to_string(),
+        // A written number is shown as the kind that it is written as.
+        _ => match written(ty) {
+            Some(kind) => write_type(&number_type(kind), out),
+            None => out.push('_'),
+        },
     }
 }
 
@@ -474,6 +512,10 @@ pub fn compatible(new: &Ty, at: &Ty) -> bool {
     match (new, at) {
         (Ty::Nat, Ty::Int | Ty::Float) | (Ty::Int, Ty::Float) => true,
         (x, y) if !known(x) || !known(y) => true,
+        // Types that share their parts are the same, and to look into them could double the work at each level.
+        (Ty::Array(x), Ty::Array(y)) if Rc::ptr_eq(x, y) => true,
+        (Ty::Record(x), Ty::Record(y)) if Rc::ptr_eq(x, y) => true,
+        (Ty::Enum(n, x), Ty::Enum(m, y)) if Rc::ptr_eq(x, y) => n == m,
         // A number widens where it is inside another type too, as it does when the value is fitted as the query runs.
         (Ty::Array(x), Ty::Array(y)) => compatible(x, y),
         // The fields are paired by name and not by position, as `fits` and the checker do, so the order that the
@@ -559,14 +601,10 @@ fn unite(a: &Ty, b: &Ty, not_known: NotKnown) -> Option<Ty> {
     }
 }
 
-/// The type with each written number taken to be of the kind that it is written as, for a message.
-fn settled(ty: &Ty) -> Ty {
-    match ty {
-        Ty::Array(element) => Ty::Array(Rc::new(settled(element))),
-        Ty::Record(fields) => Ty::Record(Rc::new(fields.iter().map(|(n, t)| (n.clone(), settled(t))).collect())),
-        Ty::Enum(name, args) => Ty::Enum(name.clone(), Rc::new(args.iter().map(settled).collect())),
-        _ => written(ty).map_or_else(|| ty.clone(), number_type),
-    }
+/// Whether values of two types can be given for one type parameter, or be put in one array, as far as the types tell.
+/// Numbers go together wherever they are.
+pub fn unites(a: &Ty, b: &Ty) -> bool {
+    unite(a, b, NotKnown::GivesWay).is_some()
 }
 
 /// The type arguments of a value of an enum, which are worked out from the parts that its constructor is given.
@@ -614,7 +652,7 @@ impl<'d> TypeArguments<'d> {
             found.parts += usize::from(used);
         }
         agreed.map_err(|Disagree| {
-            let args: Vec<Ty> = self.found.iter().map(|f| settled(&f.seen)).collect();
+            let args: Vec<Ty> = self.found.iter().map(|f| f.seen.clone()).collect();
             instantiate(declared, &self.decl.params, &args)
         })
     }
@@ -848,6 +886,15 @@ mod tests {
         }
         assert!(unite(&ty, &ty, NotKnown::Stays).is_some());
         assert!(unite(&ty, &ty, NotKnown::GivesWay).is_some());
+    }
+
+    #[test]
+    fn the_text_of_a_long_type_leaves_out_its_parts() {
+        let mut ty = Ty::Str;
+        for _ in 0..200 {
+            ty = Ty::Enum("Two".to_string(), Rc::new(vec![ty.clone(), ty]));
+        }
+        assert!(type_name(&ty).len() < 2000);
     }
 
     #[test]
