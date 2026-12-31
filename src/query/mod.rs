@@ -202,6 +202,7 @@ pub fn run_typed(
         types: inputs.types,
         names_source: inputs.names_source,
         const_nodes: Default::default(),
+        must_tell: true,
     });
     let target = inputs.target;
     let source_names: Vec<Rc<str>> = inputs.source_names.iter().map(|n| Rc::from(n.as_str())).collect();

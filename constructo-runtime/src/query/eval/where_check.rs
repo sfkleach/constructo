@@ -91,6 +91,7 @@ impl Validator {
             types: Types::from_parsed(parsed, env),
             names_source: 0,
             const_nodes: Default::default(),
+            must_tell: false,
         });
         Ok(Some(Validator {
             typing,

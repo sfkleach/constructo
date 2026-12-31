@@ -130,11 +130,15 @@ impl Types {
         self.default_limit = limit;
     }
 
-    /// The constructor with the canonical name, with the enum that declares it.
+    /// The constructor with the canonical name, with the enum that declares it. The evaluator names the constructors of
+    /// an `Option` that it makes without their project.
     pub fn ctor(&self, name: &str) -> Option<(&EnumDecl, &Variant)> {
-        self.ctors
-            .get(name)
-            .map(|(decl, index)| (&**decl, &decl.variants[*index]))
+        let (decl, index) = self.ctors.get(name).or_else(|| match name {
+            "Some" => self.ctors.get("Some@constructo.prelude"),
+            "None" => self.ctors.get("None@constructo.prelude"),
+            _ => None,
+        })?;
+        Some((&**decl, &decl.variants[*index]))
     }
 
     /// The value of a const and its type, if the name is a const.
@@ -222,6 +226,44 @@ impl Types {
     pub fn ctor_type(&self, name: &str, ty: Option<&Ty>) -> Option<Ty> {
         let (decl, _) = self.ctor(name)?;
         Some(Ty::Enum(decl.name.clone(), Rc::new(Types::enum_args(decl, ty))))
+    }
+
+    /// The type of a value of a constructor whose type was `ty`, now that a part of it has the type `now`. What the
+    /// value left open is settled by the part, so that the other parts must agree with it from then on.
+    pub fn with_part(&self, name: &str, index: usize, ty: &Ty, now: &Ty) -> Option<Ty> {
+        let (decl, variant) = self.ctor(name)?;
+        let declared = *part_types(variant).get(index)?;
+        let mut arguments = TypeArguments {
+            decl,
+            found: Types::enum_args(decl, Some(ty))
+                .into_iter()
+                .map(|arg| Agreement {
+                    seen: arg.clone(),
+                    ty: arg,
+                    parts: 1,
+                })
+                .collect(),
+        };
+        // The part fits the type of its place, so it agrees, and this is a defensive check.
+        arguments.add(declared, Some(now)).ok()?;
+        Some(arguments.finish())
+    }
+
+    /// Whether what is not known of the type of a part of a value is also the type of another part, so that it cannot
+    /// be told whether a new value for the part agrees with the other. `count` is the number of the elements of a
+    /// constructor with an array, which all have one type.
+    pub fn shares_unknown(&self, name: &str, index: usize, ty: Option<&Ty>, count: usize) -> bool {
+        let Some((decl, variant)) = self.ctor(name) else {
+            return false;
+        };
+        let parts = part_types(variant);
+        let mentioned = |at: usize, param: &str| parts.get(at).is_some_and(|ty| mentions(ty, param));
+        let args = Types::enum_args(decl, ty);
+        decl.params.iter().zip(&args).any(|(param, arg)| {
+            has_unknown(arg)
+                && mentioned(index, &param.name)
+                && (count > 1 || (0..parts.len()).any(|at| at != index && mentioned(at, &param.name)))
+        })
     }
 
     /// The parameters of a tuple constructor, with their types, given the type of the value.
@@ -607,33 +649,74 @@ pub fn unites(a: &Ty, b: &Ty) -> bool {
     unite(a, b, NotKnown::GivesWay).is_some()
 }
 
-/// The type arguments of a value of an enum, which are worked out from the parts that its constructor is given.
-pub struct TypeArguments<'d> {
-    decl: &'d EnumDecl,
-    found: Vec<Found>,
-}
-
-/// What the parts so far say of one type parameter.
-struct Found {
+/// The one type of several values, such as the elements of an array, or the parts of a constructor that use one type
+/// parameter.
+pub struct Agreement {
     /// The type of all of the values, which is not known if that of any of them is not.
     ty: Ty,
     /// What is known of the values whose types are known, which the types of further values must agree with.
     seen: Ty,
-    /// The number of parts that use the parameter.
+    /// The number of values, or of parts that hold them.
     parts: usize,
+}
+
+/// A type disagrees with those before it.
+#[derive(Debug)]
+pub struct Disagree;
+
+impl Default for Agreement {
+    /// The type of no values, which any value agrees with.
+    fn default() -> Agreement {
+        Agreement {
+            ty: open(),
+            seen: open(),
+            parts: 0,
+        }
+    }
+}
+
+impl Agreement {
+    /// Takes in one more value, by its type.
+    pub fn add(&mut self, found: &Ty) -> Result<(), Disagree> {
+        self.parts += 1;
+        self.meet(found)
+    }
+
+    fn meet(&mut self, found: &Ty) -> Result<(), Disagree> {
+        self.seen = unite(&self.seen, found, NotKnown::GivesWay).ok_or(Disagree)?;
+        self.ty = unite(&self.ty, found, NotKnown::Stays).ok_or(Disagree)?;
+        Ok(())
+    }
+
+    /// What is known so far of the type.
+    pub fn seen(&self) -> &Ty {
+        &self.seen
+    }
+
+    /// Whether the values could not all be compared: there is more than one, and the type of one of them is not known
+    /// in full.
+    pub fn undecided(&self) -> bool {
+        self.parts > 1 && has_unknown(&self.ty)
+    }
+
+    /// The type of all of the values.
+    pub fn finish(self) -> Ty {
+        self.ty
+    }
+}
+
+/// The type arguments of a value of an enum, which are worked out from the parts that its constructor is given.
+pub struct TypeArguments<'d> {
+    decl: &'d EnumDecl,
+    found: Vec<Agreement>,
 }
 
 impl<'d> TypeArguments<'d> {
     /// The arguments of a value of the enum, with nothing known of them yet.
     pub fn new(decl: &'d EnumDecl) -> TypeArguments<'d> {
-        let nothing = || Found {
-            ty: open(),
-            seen: open(),
-            parts: 0,
-        };
         TypeArguments {
             decl,
-            found: decl.params.iter().map(|_| nothing()).collect(),
+            found: decl.params.iter().map(|_| Agreement::default()).collect(),
         }
     }
 
@@ -662,10 +745,7 @@ impl<'d> TypeArguments<'d> {
             Type::Ref { name, args, .. } => {
                 if let Some(index) = self.decl.params.iter().position(|p| p.name == *name) {
                     used[index] = true;
-                    let so_far = &mut self.found[index];
-                    so_far.seen = unite(&so_far.seen, found, NotKnown::GivesWay).ok_or(Disagree)?;
-                    so_far.ty = unite(&so_far.ty, found, NotKnown::Stays).ok_or(Disagree)?;
-                    return Ok(());
+                    return self.found[index].meet(found);
                 }
                 match found {
                     Ty::Enum(of, found) if of == name && found.len() == args.len() => args
@@ -695,7 +775,7 @@ impl<'d> TypeArguments<'d> {
     /// Whether the parts could not all be compared: there is a type parameter that more than one of them uses, and what
     /// one of those has for it is not known in full.
     pub fn undecided(&self) -> bool {
-        self.found.iter().any(|f| f.parts > 1 && has_unknown(&f.ty))
+        self.found.iter().any(Agreement::undecided)
     }
 
     /// The type of the value.
@@ -705,15 +785,67 @@ impl<'d> TypeArguments<'d> {
     }
 }
 
-/// Two parts of a constructor disagree about a type parameter.
-struct Disagree;
-
 /// The type of what is inside a value whose own type does not tell it.
 fn within(ty: &Ty) -> Ty {
     if is_open(ty) {
         open()
     } else {
         unknown()
+    }
+}
+
+/// The types that the parts of a constructor are declared with, in order.
+fn part_types(variant: &Variant) -> Vec<&Type> {
+    match &variant.body {
+        VariantBody::Unit => Vec::new(),
+        VariantBody::Record(fields) => fields.iter().map(|f| &f.ty).collect(),
+        VariantBody::Tuple(params) => params.iter().map(|p| &p.ty).collect(),
+        VariantBody::Array(element) => vec![element],
+    }
+}
+
+/// Whether a declared type uses a type parameter.
+fn mentions(ty: &Type, param: &str) -> bool {
+    match ty {
+        Type::Ref { name, args, .. } => name == param || args.iter().any(|arg| mentions(arg, param)),
+        Type::Array(element) => mentions(element, param),
+        Type::Record(fields) => fields.iter().any(|f| mentions(&f.ty, param)),
+    }
+}
+
+/// The type of a place once a new value that fits it has been put there: what was open is now as the value has it, and
+/// the rest is as it was.
+pub fn settled(at: &Ty, new: &Ty) -> Ty {
+    match (at, new) {
+        _ if is_open(at) => new.clone(),
+        (Ty::Array(x), Ty::Array(y)) => Ty::Array(Rc::new(settled(x, y))),
+        (Ty::Record(xs), Ty::Record(ys)) => {
+            let field = |(name, x): &(String, Ty)| {
+                let new = ys.iter().find(|(other, _)| other == name);
+                (name.clone(), new.map_or_else(|| x.clone(), |(_, y)| settled(x, y)))
+            };
+            Ty::Record(Rc::new(xs.iter().map(field).collect()))
+        }
+        (Ty::Enum(n, xs), Ty::Enum(m, ys)) if n == m && xs.len() == ys.len() => {
+            let args = xs.iter().zip(ys.iter()).map(|(x, y)| settled(x, y)).collect();
+            Ty::Enum(n.clone(), Rc::new(args))
+        }
+        _ => at.clone(),
+    }
+}
+
+/// Whether what is not known of the type of a place matters to a new value that is put there: it does not where the
+/// new value has nothing, as a `None` has not.
+pub fn doubtful(at: &Ty, new: &Ty) -> bool {
+    match (at, new) {
+        _ if !known(at) => !is_open(at) && !is_open(new),
+        (Ty::Array(x), Ty::Array(y)) => doubtful(x, y),
+        (Ty::Record(xs), Ty::Record(ys)) => xs
+            .iter()
+            .any(|(name, x)| ys.iter().any(|(other, y)| name == other && doubtful(x, y))),
+        (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs.iter().zip(ys.iter()).any(|(x, y)| doubtful(x, y)),
+        // The type of the new value is not known, so what is not known of the place is in doubt.
+        _ => !known(new) && has_unknown(at),
     }
 }
 

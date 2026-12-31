@@ -1040,7 +1040,7 @@ impl<'t> Checker<'t> {
                 (ExprKind::Lit(Lit::Float(_)), _) => "a Float".to_string(),
                 (ExprKind::Record { .. }, _) => "a record".to_string(),
                 (ExprKind::Array(_), _) => "an array".to_string(),
-                (_, Some(new)) => ty_text(new),
+                (_, Some(_)) => in_full(value, &new),
                 (_, None) => "a value".to_string(),
             };
             return fail(

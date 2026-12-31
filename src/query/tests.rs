@@ -1633,6 +1633,195 @@ fn typed_a_generic_constructor_whose_parts_agree_is_built() {
 }
 
 #[test]
+fn typed_parts_that_only_the_data_shows_to_disagree_are_refused_as_the_query_runs() {
+    let elements = |this: &str, other: &str| {
+        format!(
+            "An array's elements must have a common type, but this is a value of {this} and another is a value of \
+             {other}"
+        )
+    };
+    for (built, expected) in [
+        (
+            "Pair(1, v.s)",
+            "The argument other of Pair is given a String, which does not fit its type, Nat (".to_string(),
+        ),
+        (
+            "Tri(None, Some(v.n), Some(v.s))",
+            "Argument 3 of Tri is given a value of Option<String>, which does not fit its type, Option<Nat> ("
+                .to_string(),
+        ),
+        (
+            "Same[v.n, v.s]",
+            "An element of Same is given a String, which does not fit its type, Nat (".to_string(),
+        ),
+        (
+            "Cons { head: \"a\", tail: v.ns }",
+            "The field tail of Cons is given a value of List<Nat>, which does not fit its type, List<String> ("
+                .to_string(),
+        ),
+        (
+            "Cons { head: \"a\", ..v.ns }",
+            "The field tail of Cons is given a value of List<Nat>, which does not fit its type, List<String> ("
+                .to_string(),
+        ),
+        (
+            "Node(v.n, [Leaf, Node(v.s, [])])",
+            "Argument 2 of Node is given a value of [Tree<String>], which does not fit its type, [Tree<Nat>] ("
+                .to_string(),
+        ),
+        ("[Some(v.n), Some(v.s)]", elements("Option<String>", "Option<Nat>")),
+        ("[{ a: v.n }, { a: v.s }]", elements("{ a: String }", "{ a: Nat }")),
+        ("[[v.n], [], [v.s]]", elements("[String]", "[Nat]")),
+        ("[v, v.p]", elements("Pair<Nat>", "V")),
+        (
+            "[1, 2].iter().map(|x| if x == 1 then v.o else Some(v.s) endif).collect().len()",
+            elements("Option<String>", "Option<Nat>"),
+        ),
+    ] {
+        let e = typed(GENERIC, GENERIC_INPUT, &format!("#values.map(|v| {})", built), None).unwrap_err();
+        assert!(e.contains(&expected), "{}: {}", built, e);
+    }
+}
+
+#[test]
+fn typed_the_numbers_of_a_built_value_have_the_kinds_that_its_type_gives_them() {
+    for (text, expected) in [
+        ("Pair(v.n, v.f).0 + 0.5", Ok("1.5;")),
+        ("{ a: v.f }.a + 0.5", Ok("2.5;")),
+        ("Two(v.n, v.f).0 + v.n", Ok("2;")),
+        ("[Pair(v.n, 2), Pair(2, v.f)][0].0 + 0.5", Ok("1.5;")),
+        ("Pair(v.n, 2.5).0 + v.n", Err("1 is a Float and is combined with a Nat")),
+        ("Some(v.n) == Some(v.f)", Err("1 is a Nat and is compared with a Float")),
+    ] {
+        let found = typed(GENERIC, GENERIC_INPUT, &format!("#values.map(|v| {})", text), None);
+        match (&found, expected) {
+            (Ok(found), Ok(expected)) => assert_eq!(found.trim(), expected, "{}", text),
+            (Err(e), Err(expected)) => assert!(e.contains(expected), "{}: {}", text, e),
+            _ => panic!("{} gave {:?}", text, found),
+        }
+    }
+}
+
+#[test]
+fn typed_an_update_settles_the_type_of_what_it_changes() {
+    let unfit = |new: &str, at: &str| {
+        Err(format!(
+            "The new value is {new}, which does not fit where it goes, which is of type {at}"
+        ))
+    };
+    let first = "Pair(None, None).update(|w| w.0 = Some(1))";
+    for (text, expected) in [
+        (
+            "Pair(1, 2).update(|w| w.other = 2.5)".to_string(),
+            unfit("a Float", "Nat"),
+        ),
+        ("{ a: 1 }.update(|w| w.a = \"x\")".to_string(), unfit("a String", "Nat")),
+        (
+            format!("{first}.update(|w| w.other = Some(\"a\"))"),
+            unfit("a value of Option<String>", "Option<Nat>"),
+        ),
+        (
+            format!("{first}.update(|w| w.other = Some(2))"),
+            Ok("Pair(Some(1), Some(2));".to_string()),
+        ),
+        // The type is settled through every kind of value that is on the path.
+        (
+            "{ l: [Box { of: [] }, Box { of: [] }] }.update(|w| w.l[0].of = [1]).update(|w| w.l[1].of = [\"a\"])"
+                .to_string(),
+            unfit("an array", "[Nat]"),
+        ),
+        // The new value is read by the type that it brought, and not as if nothing were known of it.
+        (
+            "Pair(None, None).update(|w| w.0 = Some(v.f)).0.unwrap_or(0.5) + 0.5".to_string(),
+            Ok("2.5;".to_string()),
+        ),
+        // The Option that a method gives is as one that is written.
+        (
+            "[v.n].first().update(|w| w.0 = \"a\")".to_string(),
+            unfit("a String", "Nat"),
+        ),
+    ] {
+        let found = typed(GENERIC, GENERIC_INPUT, &format!("#values.map(|v| {})", text), None);
+        match (&found, &expected) {
+            (Ok(found), Ok(expected)) => assert_eq!(found.trim(), expected, "{}", text),
+            (Err(e), Err(expected)) => assert!(e.contains(expected), "{}: {}", text, e),
+            _ => panic!("{} gave {:?}", text, found),
+        }
+    }
+    // A value from the data that leaves a type open is settled in the same way.
+    let opened = "Pair(None, None);";
+    let text = "#values.map(|v| v.update(|w| w.0 = Some(\"a\")).update(|w| w.other = Some(1)))";
+    let e = typed(GENERIC, opened, text, None).unwrap_err();
+    assert!(e.contains("is of type Option<String>"), "{}", e);
+}
+
+#[test]
+fn typed_a_type_that_is_not_known_stops_the_query_only_where_it_matters() {
+    // The type of the input, which holds the type of this twice, has more nodes than the limit on what is inferred.
+    let mut large = "1".to_string();
+    for _ in 0..12 {
+        large = format!("Two({large}, {large})");
+    }
+    let input = format!("Two(Pair({large}, {large}), Box {{ of: {large} }});");
+    for (text, expected) in [
+        (
+            "Pair(v.0.0, v.0.other)",
+            Some("the parts of Pair agree with each other"),
+        ),
+        (
+            "Same[v.0.0, v.0.other]",
+            Some("the parts of Same agree with each other"),
+        ),
+        (
+            "[v.0.0, v.0.other]",
+            Some("the elements of this array have a common type"),
+        ),
+        (
+            "v.update(|w| w.0.0 = 1)",
+            Some("the new value agrees with the values beside it"),
+        ),
+        (
+            "v.update(|w| w.0.0.0 = 1)",
+            Some("the new value agrees with the values beside it"),
+        ),
+        ("Box { of: v.0.0 }.of == v.0.0", None),
+        ("Two(v.0.0, v.0.other).0 == v.0.0", None),
+        ("[v.0.0].len()", None),
+        ("v.update(|w| w.1.of = 1).1.of", None),
+        ("Pair(None, Some(1))", None),
+    ] {
+        let found = typed(GENERIC, &input, &format!("#values.map(|v| {})", text), None);
+        match (found, expected) {
+            (Ok(_), None) => {}
+            (Err(e), Some(expected)) => {
+                assert!(
+                    e.contains(&format!("Cannot tell whether {}", expected)),
+                    "{}: {}",
+                    text,
+                    e
+                )
+            }
+            (Ok(_), Some(_)) => panic!("{} was not stopped", text),
+            (Err(e), None) => panic!("{} was stopped: {}", text, e),
+        }
+    }
+    // What is known is still compared.
+    let e = typed(GENERIC, &input, "#values.map(|v| Pair(v.0.0, 1))", None).unwrap_err();
+    assert!(e.contains("does not fit its type, Two<_, _>"), "{}", e);
+}
+
+#[test]
+fn a_where_is_not_stopped_by_a_type_that_is_too_large() {
+    let mut large = "1".to_string();
+    for _ in 0..13 {
+        large = format!("Two({large}, {large})");
+    }
+    let types = "enum Two<A, B> = Two(A, B); enum Pair<T> = Pair(T, other: T) where self == Pair(self.0, other);";
+    let found = typed(types, &format!("Pair({large}, {large});"), "#values.count()", None);
+    assert_eq!(found.expect("the clause holds").trim(), "1;");
+}
+
+#[test]
 fn typed_values_that_share_their_parts_do_not_double_the_work_at_each_level() {
     for (built, last) in [
         ("Two(x, x)", "x"),

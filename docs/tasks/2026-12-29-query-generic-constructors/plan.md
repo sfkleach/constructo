@@ -86,14 +86,16 @@ In [eval.rs](../../../constructo-runtime/src/query/eval.rs), when the query is t
   its fields, and `None` and `[]` get an open one. A parent uses the types of its parts and does not look into their
   values again.
 - **A disagreement is an error,** with the message of step 2. The elements of an array are compared in the same way, so
-  `[Some(v.n), Some(v.name)]` and `[{ a: v.n }, { a: v.name }]` are refused.
+  `[Some(v.n), Some(v.name)]` and `[{ a: v.n }, { a: v.name }]` are refused. So are those that `collect` gathers.
 - **`update`** already refuses a new value that does not fit the type of its place, so it follows. The new value can
   also fix an open type. After `Pair(None, None).update(|w| w.0 = Some(1))` the value is a `Pair<Option<Nat>>`, so
-  giving `Some("a")` to the other part is then an error.
-  Until this is done, a value from the data that `update` has changed can keep an open type where it now holds a value,
-  which step 1 made possible. An open type gives way, so the new value could be misread. This needs a test.
+  giving `Some("a")` to the other part is then an error. A value from the data that leaves a type open is settled in
+  the same way, or the new value could be misread, since an open type gives way.
 - **A type that is not known** stops the query only where the answer depends on it: where the parameter is used by more
-  than one part. The error starts with `Cannot tell whether`, as it does for a default that is too large to check.
+  than one part, or an array has more than one element, or `update` changes one of several parts that have the type. The
+  error starts with `Cannot tell whether`, as it does for a default that is too large to check. It takes a value whose
+  type has more than 10,000 nodes. A `where` is not stopped by it, since nothing that it makes is written, and a value
+  is not refused only for having a large type.
 
 Tests: the cases of step 2 with parts that only the data gives, `update`, and a value whose type is over the limit.
 
@@ -116,6 +118,8 @@ These follow from the types being known, and go in the changelog:
 | `Pair(v.n, 2.5).0 + v.n`                 | Is a `Nat`.        | Is an error: the first part is a `Float`.     |
 | `Some(v.n) == Some(v.f)`                 | Compares the text. | Is an error, as `[v.n] == [v.f]` is.          |
 | `Pair(1, 2).update(\|w\| w.other = 2.5)` | Is written.        | Is an error, as for a `Pair(1, 2)` from data. |
+| `{ a: 1 }.update(\|r\| r.a = "x")`       | Is written.        | Is an error, as for a `{ a: 1 }` from data.   |
+| `[v, v.p]`, of two types                 | Is written.        | Is an error, as it is in `check`.             |
 
 A `..base` counts with its own type, so `Cons { head: "a", ..Cons { head: 1, tail: Nil } }` becomes an error too. The
 base is a `List<Nat>`, and so is the `tail` that it supplies, although the text that is written now would pass
