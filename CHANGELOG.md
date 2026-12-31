@@ -9,7 +9,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 - Every field and parameter of a constructor must be given, unless its declaration marks it as optional with `?:`, as in
   `enum Server = Server { host: String, port?: Nat };` and `enum Image = Image(String, width?: Nat, alt: String);`.
   Before, any named parameter of a tuple could be left out, so a schema whose values leave some out has to mark those
-  parameters. The error is `Missing argument alt in Image`.
+  parameters. The error is `Missing argument alt in Image`. The reasons are in
+  [decision 72](docs/decisions/0072-a-part-of-a-constructor-is-mandatory-unless-it-is-marked-optional.md).
 - An optional part whose type has no default that can be used is an error where it is declared, whether or not anything
   leaves it out. So `when?: Date` is refused, and so is `x?: T`, where `T` is a type parameter. Use an `Option`.
   It is also an error if the default is too large or too deep for its `where` clause to be tried, and the message then
