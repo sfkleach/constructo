@@ -13,8 +13,7 @@ use super::number::kind_of;
 use super::parser::QUERY_NAME;
 use super::syntax::*;
 use super::temporal;
-use super::types::{agree, compatible};
-use super::types::{known, Types};
+use super::types::{agree, compatible, is_open, known, number_type, written, written_type, Types};
 use crate::ast::{Argument, EnumDecl, Value, ValueKind, Variant, VariantBody};
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::typecheck::{bind_arguments, TemporalType, Ty};
@@ -1415,25 +1414,6 @@ fn fixed_of(ty: &Ty) -> Option<Fixed> {
     })
 }
 
-/// The type of a number that is written, whose kind adapts to the one that it meets. It is kept as a parameter, which
-/// counts as a type that is not known wherever the kind does not matter. No name in a types file can start with `#`.
-fn written_type(kind: NumKind) -> Ty {
-    Ty::Param(format!("#{}", ty_text(&number_type(kind))))
-}
-
-/// The kind of a written number, if the type is that of one.
-fn written(ty: &Ty) -> Option<NumKind> {
-    match ty {
-        Ty::Param(name) => match name.as_str() {
-            "#Nat" => Some(NumKind::Nat),
-            "#Int" => Some(NumKind::Int),
-            "#Float" => Some(NumKind::Float),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 /// Whether a type says anything about its values.
 fn telling(ty: &Ty) -> bool {
     known(ty) || written(ty).is_some()
@@ -1486,9 +1466,15 @@ fn identical(a: &Ty, b: &Ty) -> bool {
 }
 
 /// The type that has room for the values of two types: a written number takes the kind of a number that it meets, and
-/// of two written numbers the wider kind is kept.
+/// of two written numbers the wider kind is kept. An open type gives way to the other.
 fn merge(a: &Ty, b: &Ty) -> Option<Ty> {
     use std::rc::Rc;
+    if is_open(a) {
+        return Some(b.clone());
+    }
+    if is_open(b) {
+        return Some(a.clone());
+    }
     match (written(a), written(b)) {
         (Some(x), Some(y)) => Some(written_type(if widens(x, y) { y } else { x })),
         (Some(_), None) => matches!(b, Ty::Nat | Ty::Int | Ty::Float).then(|| b.clone()),
@@ -1531,15 +1517,6 @@ fn arithmetic_type(a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty>)) -> Option<T
         return None;
     }
     merge(&written_type(kind(a)?), &written_type(kind(b)?))
-}
-
-/// The type of a number of a kind.
-fn number_type(kind: NumKind) -> Ty {
-    match kind {
-        NumKind::Nat => Ty::Nat,
-        NumKind::Int => Ty::Int,
-        NumKind::Float => Ty::Float,
-    }
 }
 
 /// The kind of a number that the expression writes, which adapts to the kind that it meets: a literal, its negation, or

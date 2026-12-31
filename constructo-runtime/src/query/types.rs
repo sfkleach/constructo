@@ -3,7 +3,9 @@
 //! that was given by position, the default of one that was left out, the value of a const, and the kind of a number
 //! that the types widen, as `5` in a `Float` field is a `Float`.
 
-use crate::ast::{Argument, ConstDecl, EnumDecl, Member, TaggedBody, Value, ValueKind, Variant, VariantBody};
+use super::check::widens;
+use super::syntax::NumKind;
+use crate::ast::{Argument, ConstDecl, EnumDecl, Member, TaggedBody, Type, Value, ValueKind, Variant, VariantBody};
 use crate::diagnostics::Pos;
 use crate::limits::MAX_DEPTH;
 use crate::parser::Parsed;
@@ -29,9 +31,52 @@ pub struct Types {
     default_limit: usize,
 }
 
-/// A type that is not known, such as an argument of an enum that is not known from the value alone.
+/// A type that is not known, such as an argument of an enum that is not known from the value alone. There may be a
+/// value of the type, so the type must not be taken to be whatever is found elsewhere.
 pub fn unknown() -> Ty {
     Ty::Param("?".to_string())
+}
+
+/// The name of the open type, which no type parameter in a types file can have.
+const OPEN: &str = "*";
+
+/// A type that nothing fixes, such as the `T` of `None` or `[]`. There is no value of the type, so any type suits it.
+/// It is not a known type either.
+pub fn open() -> Ty {
+    Ty::Param(OPEN.to_string())
+}
+
+/// Whether a type is the open type.
+pub fn is_open(ty: &Ty) -> bool {
+    matches!(ty, Ty::Param(name) if name == OPEN)
+}
+
+/// The type of the numbers of a kind.
+pub fn number_type(kind: NumKind) -> Ty {
+    match kind {
+        NumKind::Nat => Ty::Nat,
+        NumKind::Int => Ty::Int,
+        NumKind::Float => Ty::Float,
+    }
+}
+
+/// The type of a number that is written, whose kind adapts to the one that it meets. It is kept as a parameter, which
+/// counts as a type that is not known wherever the kind does not matter. No name in a types file can start with `#`.
+pub fn written_type(kind: NumKind) -> Ty {
+    Ty::Param(format!("#{}", type_name(&number_type(kind))))
+}
+
+/// The kind of a written number, if the type is that of one.
+pub fn written(ty: &Ty) -> Option<NumKind> {
+    match ty {
+        Ty::Param(name) => match name.as_str() {
+            "#Nat" => Some(NumKind::Nat),
+            "#Int" => Some(NumKind::Int),
+            "#Float" => Some(NumKind::Float),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Whether a type is known, as opposed to a variable or a parameter.
@@ -303,17 +348,17 @@ impl Types {
     }
 }
 
-/// The type of a const: its declared type, or the type that was inferred for it, with the types that it leaves open
-/// not known.
+/// The type of a const: its declared type, or the type that was inferred for it, with the open type for each type that
+/// it leaves open.
 fn const_type(constant: &ConstDecl, env: &dyn ConstScope) -> Option<Ty> {
     match &constant.ty {
         Some(ty) => {
-            let args: Vec<Ty> = constant.params.iter().map(|_| unknown()).collect();
+            let args: Vec<Ty> = constant.params.iter().map(|_| open()).collect();
             Some(instantiate(ty, &constant.params, &args))
         }
         None => {
             let (ty, arity) = env.inferred(&constant.name)?;
-            let args: Vec<Ty> = (0..arity).map(|_| unknown()).collect();
+            let args: Vec<Ty> = (0..arity).map(|_| open()).collect();
             Some(fill(ty, &args))
         }
     }
@@ -372,8 +417,15 @@ pub fn agree(a: &Ty, b: &Ty, lenient: bool) -> bool {
 
 /// The type that values of two types have when they are put in one array: the same type, with each number the wider
 /// of the two, as the inference of the types joins `[1, 2.5]` into `[Float]`. A part that is not known in either stays
-/// not known, since a type that is narrower than one of the values would misread it. Types that do not join have none.
+/// not known, since a type that is narrower than one of the values would misread it. The open type has no values to
+/// misread, so it gives way to the other. Types that do not join have none.
 pub fn join(a: &Ty, b: &Ty) -> Option<Ty> {
+    if is_open(a) {
+        return Some(b.clone());
+    }
+    if is_open(b) {
+        return Some(a.clone());
+    }
     if !known(a) {
         return Some(a.clone());
     }
@@ -437,5 +489,374 @@ pub fn compatible(new: &Ty, at: &Ty) -> bool {
             x == y && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| compatible(p, q))
         }
         (x, y) => agree(x, y, true),
+    }
+}
+
+/// What uniting two types makes of a part that is not known in one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotKnown {
+    /// It is not known in the result either, so that the result is the type of every value.
+    Stays,
+    /// It is what the other type has there, so that everything that is known is compared.
+    GivesWay,
+}
+
+/// The type that a type parameter has if values of two types are given for it, or `None` if they disagree. Numbers
+/// widen wherever they are, as they do in the check of a value, which is what this is for: `join` is for the elements
+/// of an array, which has rules of its own in a query. The kind of a written number stays free to adapt until it meets
+/// a number that is not written, and an open type gives way to the other.
+fn unite(a: &Ty, b: &Ty, not_known: NotKnown) -> Option<Ty> {
+    if is_open(a) {
+        return Some(b.clone());
+    }
+    if is_open(b) {
+        return Some(a.clone());
+    }
+    // A number, with whether it is written.
+    let number = |ty: &Ty| match ty {
+        Ty::Nat => Some((NumKind::Nat, false)),
+        Ty::Int => Some((NumKind::Int, false)),
+        Ty::Float => Some((NumKind::Float, false)),
+        _ => written(ty).map(|kind| (kind, true)),
+    };
+    let vague = |ty: &Ty| !known(ty) && written(ty).is_none();
+    match (vague(a), vague(b), not_known) {
+        (true, _, NotKnown::Stays) | (_, true, NotKnown::GivesWay) => return Some(a.clone()),
+        (_, true, NotKnown::Stays) | (true, _, NotKnown::GivesWay) => return Some(b.clone()),
+        (false, false, _) => {}
+    }
+    if let (Some((k, x)), Some((l, y))) = (number(a), number(b)) {
+        let kind = if widens(k, l) { l } else { k };
+        return Some(if x && y { written_type(kind) } else { number_type(kind) });
+    }
+    // Types that share their parts are the same, and are not looked into. Otherwise `Pair(x, x)`, nested through the
+    // patterns of a `match`, would double the work at each level.
+    match (a, b) {
+        (Ty::Str, Ty::Str) | (Ty::Regex, Ty::Regex) => Some(a.clone()),
+        (Ty::Temporal(x), Ty::Temporal(y)) if x == y => Some(a.clone()),
+        (Ty::Array(x), Ty::Array(y)) if Rc::ptr_eq(x, y) => Some(a.clone()),
+        (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(Rc::new(unite(x, y, not_known)?))),
+        (Ty::Record(xs), Ty::Record(ys)) if Rc::ptr_eq(xs, ys) => Some(a.clone()),
+        (Ty::Record(xs), Ty::Record(ys)) if xs.len() == ys.len() => {
+            // The names of a record differ, so with equal lengths every field of one is a field of the other.
+            let mut fields = Vec::new();
+            for (n, x) in xs.iter() {
+                let (_, y) = ys.iter().find(|(m, _)| m == n)?;
+                fields.push((n.clone(), unite(x, y, not_known)?));
+            }
+            Some(Ty::Record(Rc::new(fields)))
+        }
+        (Ty::Enum(n, xs), Ty::Enum(m, ys)) if n == m && Rc::ptr_eq(xs, ys) => Some(a.clone()),
+        (Ty::Enum(n, xs), Ty::Enum(m, ys)) if n == m && xs.len() == ys.len() => {
+            let args = xs
+                .iter()
+                .zip(ys.iter())
+                .map(|(x, y)| unite(x, y, not_known))
+                .collect::<Option<Vec<_>>>()?;
+            Some(Ty::Enum(n.clone(), Rc::new(args)))
+        }
+        _ => None,
+    }
+}
+
+/// The type with each written number taken to be of the kind that it is written as, for a message.
+fn settled(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Array(element) => Ty::Array(Rc::new(settled(element))),
+        Ty::Record(fields) => Ty::Record(Rc::new(fields.iter().map(|(n, t)| (n.clone(), settled(t))).collect())),
+        Ty::Enum(name, args) => Ty::Enum(name.clone(), Rc::new(args.iter().map(settled).collect())),
+        _ => written(ty).map_or_else(|| ty.clone(), number_type),
+    }
+}
+
+/// The type arguments of a value of an enum, which are worked out from the parts that its constructor is given.
+pub struct TypeArguments<'d> {
+    decl: &'d EnumDecl,
+    found: Vec<Found>,
+}
+
+/// What the parts so far say of one type parameter.
+struct Found {
+    /// The type of all of the values, which is not known if that of any of them is not.
+    ty: Ty,
+    /// What is known of the values whose types are known, which the types of further values must agree with.
+    seen: Ty,
+    /// The number of parts that use the parameter.
+    parts: usize,
+}
+
+impl<'d> TypeArguments<'d> {
+    /// The arguments of a value of the enum, with nothing known of them yet.
+    pub fn new(decl: &'d EnumDecl) -> TypeArguments<'d> {
+        let nothing = || Found {
+            ty: open(),
+            seen: open(),
+            parts: 0,
+        };
+        TypeArguments {
+            decl,
+            found: decl.params.iter().map(|_| nothing()).collect(),
+        }
+    }
+
+    /// Takes in a part of the constructor, from the type that it is declared with and the type that it was found to
+    /// have, if that is known. If it disagrees with an earlier part about a type parameter, the error is the type that
+    /// it should have had. Only the type parameters are looked at: whether the rest of the type fits is for the caller
+    /// to check.
+    pub fn add(&mut self, declared: &Type, found: Option<&Ty>) -> Result<(), Ty> {
+        // A constructor of an enum without parameters has nothing to work out, which is the usual case.
+        if self.decl.params.is_empty() {
+            return Ok(());
+        }
+        let mut used = vec![false; self.decl.params.len()];
+        let agreed = self.take(declared, found.unwrap_or(&unknown()), &mut used);
+        for (found, used) in self.found.iter_mut().zip(used) {
+            found.parts += usize::from(used);
+        }
+        agreed.map_err(|Disagree| {
+            let args: Vec<Ty> = self.found.iter().map(|f| settled(&f.seen)).collect();
+            instantiate(declared, &self.decl.params, &args)
+        })
+    }
+
+    fn take(&mut self, declared: &Type, found: &Ty, used: &mut [bool]) -> Result<(), Disagree> {
+        match declared {
+            Type::Ref { name, args, .. } => {
+                if let Some(index) = self.decl.params.iter().position(|p| p.name == *name) {
+                    used[index] = true;
+                    let so_far = &mut self.found[index];
+                    so_far.seen = unite(&so_far.seen, found, NotKnown::GivesWay).ok_or(Disagree)?;
+                    so_far.ty = unite(&so_far.ty, found, NotKnown::Stays).ok_or(Disagree)?;
+                    return Ok(());
+                }
+                match found {
+                    Ty::Enum(of, found) if of == name && found.len() == args.len() => args
+                        .iter()
+                        .zip(found.iter())
+                        .try_for_each(|(declared, found)| self.take(declared, found, used)),
+                    _ => args.iter().try_for_each(|arg| self.take(arg, &within(found), used)),
+                }
+            }
+            Type::Array(element) => match found {
+                Ty::Array(found) => self.take(element, found, used),
+                _ => self.take(element, &within(found), used),
+            },
+            Type::Record(fields) => fields.iter().try_for_each(|field| {
+                let found = match found {
+                    Ty::Record(found) => found
+                        .iter()
+                        .find(|(name, _)| *name == field.name)
+                        .map_or_else(unknown, |(_, ty)| ty.clone()),
+                    _ => within(found),
+                };
+                self.take(&field.ty, &found, used)
+            }),
+        }
+    }
+
+    /// Whether the parts could not all be compared: there is a type parameter that more than one of them uses, and what
+    /// one of those has for it is not known in full.
+    pub fn undecided(&self) -> bool {
+        self.found.iter().any(|f| f.parts > 1 && has_unknown(&f.ty))
+    }
+
+    /// The type of the value.
+    pub fn finish(self) -> Ty {
+        let args = self.found.into_iter().map(|f| f.ty).collect();
+        Ty::Enum(self.decl.name.clone(), Rc::new(args))
+    }
+}
+
+/// Two parts of a constructor disagree about a type parameter.
+struct Disagree;
+
+/// The type of what is inside a value whose own type does not tell it.
+fn within(ty: &Ty) -> Ty {
+    if is_open(ty) {
+        open()
+    } else {
+        unknown()
+    }
+}
+
+/// Whether a part of the type is not known, as opposed to open.
+fn has_unknown(ty: &Ty) -> bool {
+    match ty {
+        Ty::Array(element) => has_unknown(element),
+        Ty::Record(fields) => fields.iter().any(|(_, ty)| has_unknown(ty)),
+        Ty::Enum(_, args) => args.iter().any(has_unknown),
+        _ => !known(ty) && !is_open(ty) && written(ty).is_none(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Declares stand-ins for the types that a types file cannot name.
+    const STAND_INS: &str = "enum StandIns<Open, Unknown, WNat, WInt, WFloat> = StandIns;";
+
+    fn enums(text: &str) -> Vec<EnumDecl> {
+        crate::parser::parse(text).expect("the declarations parse").enums
+    }
+
+    /// Reads a type, in which the parameters of `StandIns` are the types that they are named after.
+    fn ty(text: &str) -> Ty {
+        let stand_ins = enums(STAND_INS).remove(0);
+        let args = [
+            open(),
+            unknown(),
+            written_type(NumKind::Nat),
+            written_type(NumKind::Int),
+            written_type(NumKind::Float),
+        ];
+        let decl = enums(&format!("enum D = D({});", text)).remove(0);
+        let VariantBody::Tuple(params) = &decl.variants[0].body else {
+            panic!("expected a tuple");
+        };
+        instantiate(&params[0].ty, &stand_ins.params, &args)
+    }
+
+    /// The parts of the declared constructor, taken in with the types given for them, in the order given.
+    fn argue(decl: &str, found: &[(usize, &str)]) -> Result<(String, bool), String> {
+        let decl = enums(decl).remove(0);
+        let VariantBody::Tuple(params) = &decl.variants[0].body else {
+            panic!("expected a tuple");
+        };
+        let mut arguments = TypeArguments::new(&decl);
+        for (index, found) in found {
+            arguments
+                .add(&params[*index].ty, Some(&ty(found)))
+                .map_err(|wanted| type_name(&wanted))?;
+        }
+        let undecided = arguments.undecided();
+        Ok((format!("{:?}", arguments.finish()), undecided))
+    }
+
+    fn pair(a: &str, b: &str) -> Result<(String, bool), String> {
+        argue("enum Pair<T> = Pair(T, T);", &[(0, a), (1, b)])
+    }
+
+    #[test]
+    fn the_parts_say_together_what_a_type_parameter_is() {
+        for (a, b, expected) in [
+            ("Nat", "Nat", "Nat"),
+            // Numbers join, wherever they are, and a written one adapts until it meets one that is not written.
+            ("Nat", "Float", "Float"),
+            ("Nat", "WFloat", "Float"),
+            ("WNat", "Float", "Float"),
+            ("WNat", "Nat", "Nat"),
+            ("WNat", "WInt", "WInt"),
+            ("Box<Nat>", "Box<Float>", "Box<Float>"),
+            ("[Nat]", "[Int]", "[Int]"),
+            ("Two<Nat, Float>", "Two<Float, Nat>", "Two<Float, Float>"),
+            // An open type gives way, whichever part it is in.
+            ("Open", "String", "String"),
+            ("Box<Open>", "Box<Nat>", "Box<Nat>"),
+            ("[Open]", "[String]", "[String]"),
+            ("Two<Open, Nat>", "Two<String, Open>", "Two<String, Nat>"),
+            ("Box<Open>", "Box<Open>", "Box<Open>"),
+            // A type that is not known does not, not even to an open one.
+            ("Unknown", "Nat", "Unknown"),
+            ("Unknown", "WNat", "Unknown"),
+            ("Unknown", "Open", "Unknown"),
+            ("Box<Unknown>", "Box<Nat>", "Box<Unknown>"),
+            (
+                "{ a: Nat, b: Unknown }",
+                "{ a: Float, b: String }",
+                "{ a: Float, b: Unknown }",
+            ),
+        ] {
+            let expected = Ty::Enum("Pair".to_string(), Rc::new(vec![ty(expected)]));
+            let undecided = format!("{:?}", expected).contains('?');
+            let expected = Ok((format!("{:?}", expected), undecided));
+            assert_eq!(pair(a, b), expected, "{} with {}", a, b);
+            assert_eq!(pair(b, a), expected, "{} with {}", b, a);
+        }
+    }
+
+    #[test]
+    fn a_part_that_disagrees_is_told_the_type_that_it_should_have_had() {
+        for (a, b) in [
+            ("Nat", "String"),
+            ("Box<Nat>", "Box<String>"),
+            ("Box<Nat>", "[Nat]"),
+            ("Date", "DateTime"),
+            ("{ a: Nat }", "{ a: String }"),
+            ("{ a: Nat }", "{ b: Nat }"),
+            ("{ a: Nat }", "{ a: Nat, b: Nat }"),
+        ] {
+            assert_eq!(pair(a, b), Err(a.to_string()));
+            assert_eq!(pair(b, a), Err(b.to_string()));
+        }
+        // A written number is shown as the kind that it is written as.
+        assert_eq!(pair("Box<WNat>", "Box<String>"), Err("Box<Nat>".to_string()));
+    }
+
+    #[test]
+    fn the_fields_of_records_are_paired_by_name() {
+        assert!(pair("{ a: Nat, b: String }", "{ b: String, a: Nat }").is_ok());
+        assert!(pair("{ a: Nat, b: String }", "{ a: String, b: Nat }").is_err());
+    }
+
+    #[test]
+    fn a_type_that_is_not_known_does_not_hide_what_the_others_say() {
+        let tri = |parts: &[(usize, &str)]| argue("enum Tri<T> = Tri(T, T, T);", parts);
+        for at in 0..3 {
+            let mut parts = vec![(0, "Nat"), (1, "String")];
+            parts.insert(at, (2, "Unknown"));
+            assert!(tri(&parts).is_err());
+            let mut parts = vec![(0, "Box<Nat>"), (1, "Box<String>")];
+            parts.insert(at, (2, "Box<Unknown>"));
+            assert!(tri(&parts).is_err());
+        }
+    }
+
+    #[test]
+    fn a_parameter_is_found_inside_the_declared_type_of_a_part() {
+        let list = |parts: &[(usize, &str)]| argue("enum List<T> = Cons(T, List<T>);", parts);
+        assert_eq!(
+            list(&[(0, "String"), (1, "List<Nat>")]),
+            Err("List<String>".to_string())
+        );
+        assert_eq!(list(&[(1, "List<Nat>"), (0, "String")]), Err("Nat".to_string()));
+        assert!(list(&[(0, "String"), (1, "List<Open>")]).is_ok_and(|(_, undecided)| !undecided));
+        // Nothing is known of a list whose own type is not known, but that of an open one is open.
+        assert!(list(&[(0, "String"), (1, "Unknown")]).is_ok_and(|(_, undecided)| undecided));
+        assert!(list(&[(0, "String"), (1, "Open")]).is_ok_and(|(_, undecided)| !undecided));
+
+        // One part can disagree with itself.
+        let e = "enum E<T> = E({ a: T, b: [T] });";
+        assert!(argue(e, &[(0, "{ a: Nat, b: [Float] }")]).is_ok());
+        assert_eq!(
+            argue(e, &[(0, "{ a: Nat, b: [String] }")]),
+            Err("{ a: Nat, b: [Nat] }".to_string())
+        );
+    }
+
+    #[test]
+    fn a_type_that_is_not_known_leaves_nothing_undecided_if_no_other_part_uses_it() {
+        let two = |parts: &[(usize, &str)]| argue("enum Two<A, B> = Two(A, B, Nat);", parts);
+        assert!(two(&[(0, "Unknown"), (1, "Nat"), (2, "Unknown")]).is_ok_and(|(_, undecided)| !undecided));
+    }
+
+    #[test]
+    fn a_type_that_shares_its_parts_is_united_with_itself_at_once() {
+        let mut ty = Ty::Str;
+        for _ in 0..200 {
+            ty = Ty::Record(Rc::new(vec![("a".to_string(), ty.clone()), ("b".to_string(), ty)]));
+        }
+        assert!(unite(&ty, &ty, NotKnown::Stays).is_some());
+        assert!(unite(&ty, &ty, NotKnown::GivesWay).is_some());
+    }
+
+    #[test]
+    fn an_open_type_gives_way_when_types_are_joined() {
+        for (a, b) in [("Box<Open>", "Box<Nat>"), ("Box<Nat>", "Box<Open>")] {
+            let joined = join(&ty(a), &ty(b)).map(|ty| type_name(&ty));
+            assert_eq!(joined.as_deref(), Some("Box<Nat>"));
+        }
+        let joined = join(&ty("Box<Unknown>"), &ty("Box<Nat>")).map(|ty| type_name(&ty));
+        assert_eq!(joined.as_deref(), Some("Box<_>"));
     }
 }

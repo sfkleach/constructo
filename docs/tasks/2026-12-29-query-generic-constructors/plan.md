@@ -52,7 +52,8 @@ In [types.rs](../../../constructo-runtime/src/query/types.rs), which both halves
   what it says about each parameter is united with what the earlier parts said. The result is either the type
   arguments, or the part that disagrees and the type that it should have had.
 
-`join` and `merge` stay as they are, since the elements of an array follow stricter rules for numbers.
+`join` and `merge` stay, since the elements of an array follow stricter rules for numbers, but an open type gives way in
+them too.
 
 Uniting a type with itself returns at once if both are the same `Rc`. Otherwise `Pair(x, x)`, nested through the
 patterns of a `match`, would double the work at each level.
@@ -86,6 +87,8 @@ In [eval.rs](../../../constructo-runtime/src/query/eval.rs), when the query is t
 - **`update`** already refuses a new value that does not fit the type of its place, so it follows. The new value can
   also fix an open type. After `Pair(None, None).update(|w| w.0 = Some(1))` the value is a `Pair<Option<Nat>>`, so
   giving `Some("a")` to the other part is then an error.
+  Until this is done, a value from the data that `update` has changed can keep an open type where it now holds a value,
+  which step 1 made possible. An open type gives way, so the new value could be misread. This needs a test.
 - **A type that is not known** stops the query only where the answer depends on it: where the parameter is used by more
   than one part. The error starts with `Cannot tell whether`, as it does for a default that is too large to check.
 
