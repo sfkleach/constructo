@@ -1887,7 +1887,7 @@ fn typed_every_use_of_a_type_that_is_not_known_is_compared() {
                  enum D<T> = D(Two<T, T>);\n\
                  enum F<T> = F { p: T, q?: [T] };\n\
                  enum List<T> = Nil, Cons { head: T, tail: List<T> };\n\
-                 enum Box<T> = Box { of: T };\n\
+                 enum Box<T> = Empty, Box { of: T };\n\
                  enum W<A, B, C, G> = W { n: A, s: B, big: C, e: G };";
     let input = format!(
         "W {{ n: Box {{ of: 1 }}, s: Box {{ of: \"a\" }}, big: {large}, \
@@ -1900,6 +1900,13 @@ fn typed_every_use_of_a_type_that_is_not_known_is_compared() {
         ("v.e.update(|w| w.0.a = Box { of: \"x\" })", false),
         ("v.e.update(|w| w.0.a.of = \"x\")", false),
         ("v.e.update(|w| w.0.a = v.s)", false),
+        // One value is not taken to agree with itself, so that the order of the elements makes no difference.
+        ("[v.n, v.n]", false),
+        ("[v.n, v.n, Empty]", false),
+        ("[v.n, Empty, v.n]", false),
+        ("[Empty, v.n, v.n]", false),
+        ("[Empty, v.n]", true),
+        ("[v.n, Empty]", true),
         // The new value replaces both of the uses, and agrees with itself.
         ("v.e.update(|w| w.0 = { a: Box { of: 1 }, b: Box { of: 2 } })", true),
         // What nothing fixes says nothing that could disagree.
@@ -1918,6 +1925,25 @@ fn typed_every_use_of_a_type_that_is_not_known_is_compared() {
             (found, _) => panic!("{} gave {:?}", text, found),
         }
     }
+}
+
+#[test]
+fn an_update_deep_in_a_type_that_grows_does_not_double_the_work_at_each_level() {
+    crate::test_support::on_a_main_sized_stack(|| {
+        // The type of each level has that of the one above it twice.
+        let types = "enum E<T> = Stop, Step(E<{ a: T, b: T }>, n: Nat);";
+        let depth = 60;
+        let value = format!("{}Stop{}", "Step(".repeat(depth), ", 1)".repeat(depth));
+        let place = ".0".repeat(depth - 1);
+        for (path, new, last) in [
+            (".n", "7", "Step(Stop, 7)"),
+            (".0", "Step(Stop, 3)", "Step(Step(Stop, 3), 1)"),
+        ] {
+            let text = format!("#values.map(|v| {}.update(|w| w{}{} = {}))", value, place, path, new);
+            let found = typed(types, "1;", &text, None).expect("the update fits");
+            assert!(found.contains(last), "{}", found);
+        }
+    });
 }
 
 #[test]

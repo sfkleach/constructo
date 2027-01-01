@@ -11,7 +11,7 @@ use crate::limits::MAX_DEPTH;
 use crate::parser::Parsed;
 use crate::temporal;
 use crate::typing::{fill, instantiate, instantiate_fields, TemporalType, Ty};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// What the gathering of the declarations asks of the check that read them.
@@ -57,29 +57,87 @@ const UNTOUCHED: &str = "?=";
 /// A type in which what is not known is marked as that of a value that an `update` does not touch. Two such values were
 /// together before, so only a new value beside them leaves any doubt.
 pub fn untouched(ty: &Ty) -> Ty {
-    with_unknown(ty, &Ty::Param(UNTOUCHED.to_string()))
+    with_unknown(ty, &Ty::Param(UNTOUCHED.to_string()), &mut HashMap::new())
 }
 
 /// A type without the marks of `untouched`.
 pub fn unmarked(ty: &Ty) -> Ty {
-    with_unknown(ty, &unknown())
+    with_unknown(ty, &unknown(), &mut HashMap::new())
 }
 
-/// A type with each part that is not known, as opposed to open, made `with`.
-fn with_unknown(ty: &Ty, with: &Ty) -> Ty {
+/// What tells apart the types whose parts are shared: where the parts are kept, and the name of an enum. A type such as
+/// `{ a: T, b: T }`, nested, is small as it is kept but doubles at each level if it is written out, so a walk of a type
+/// must take each shared part only once.
+type Shared<'t> = (*const (), &'t str);
+
+/// The parts of a type, if it has any, and whether they are shared with another type.
+fn parts(ty: &Ty) -> Option<(Shared<'_>, bool)> {
     match ty {
-        Ty::Array(element) => Ty::Array(Rc::new(with_unknown(element, with))),
+        Ty::Array(element) => Some(((Rc::as_ptr(element).cast(), ""), Rc::strong_count(element) > 1)),
+        Ty::Record(fields) => Some(((Rc::as_ptr(fields).cast(), ""), Rc::strong_count(fields) > 1)),
+        Ty::Enum(name, args) => Some(((Rc::as_ptr(args).cast(), name), Rc::strong_count(args) > 1)),
+        _ => None,
+    }
+}
+
+/// The parts of a type, if they are shared with another type. Parts that are not shared can only be met once.
+fn shared_parts(ty: &Ty) -> Option<Shared<'_>> {
+    parts(ty).filter(|(_, shared)| *shared).map(|(parts, _)| parts)
+}
+
+/// The parts of two types that are walked together.
+type SharedPair<'t> = (Shared<'t>, Shared<'t>);
+
+/// The parts of two types that are walked together, if those of either are shared.
+fn shared_pair<'t>(a: &'t Ty, b: &'t Ty) -> Option<SharedPair<'t>> {
+    let ((a, a_shared), (b, b_shared)) = (parts(a)?, parts(b)?);
+    (a_shared || b_shared).then_some((a, b))
+}
+
+/// A type with each part that is not known, as opposed to open, made `with`. `done` has the shared parts so far.
+fn with_unknown<'t>(ty: &'t Ty, with: &Ty, done: &mut HashMap<Shared<'t>, Ty>) -> Ty {
+    let shared = shared_parts(ty);
+    if let Some(made) = shared.and_then(|shared| done.get(&shared)) {
+        return made.clone();
+    }
+    let made = match ty {
+        Ty::Array(element) => Ty::Array(Rc::new(with_unknown(element, with, done))),
         Ty::Record(fields) => {
-            let field = |(name, ty): &(String, Ty)| (name.clone(), with_unknown(ty, with));
+            let field = |(name, ty): &'t (String, Ty)| (name.clone(), with_unknown(ty, with, done));
             Ty::Record(Rc::new(fields.iter().map(field).collect()))
         }
         Ty::Enum(name, args) if !args.is_empty() => {
-            let args = args.iter().map(|arg| with_unknown(arg, with)).collect();
+            let args = args.iter().map(|arg| with_unknown(arg, with, done)).collect();
             Ty::Enum(name.clone(), Rc::new(args))
         }
         ty if vague(ty) => with.clone(),
         ty => ty.clone(),
+    };
+    if let Some(shared) = shared {
+        done.insert(shared, made.clone());
     }
+    made
+}
+
+/// Whether a type has a part that is not known, and that is not marked as `untouched`. `done` has the shared parts that
+/// were found to have none.
+fn doubtful<'t>(ty: &'t Ty, done: &mut HashSet<Shared<'t>>) -> bool {
+    if let Some(shared) = shared_parts(ty) {
+        if !done.insert(shared) {
+            return false;
+        }
+    }
+    match ty {
+        Ty::Array(element) => doubtful(element, done),
+        Ty::Record(fields) => fields.iter().any(|(_, ty)| doubtful(ty, done)),
+        Ty::Enum(_, args) => args.iter().any(|arg| doubtful(arg, done)),
+        ty => vague(ty) && !marked(ty),
+    }
+}
+
+/// Whether a type is one that is not known, marked as `untouched`.
+fn marked(ty: &Ty) -> bool {
+    matches!(ty, Ty::Param(name) if name == UNTOUCHED)
 }
 
 /// Whether a type is not known, though there is a value of it: it is not open, nor that of a written number.
@@ -627,8 +685,20 @@ enum NotKnown {
 /// widen wherever they are, as they do in the check of a value, which is what this is for: `join` is for the elements
 /// of an array, which has rules of its own in a query. The kind of a written number stays free to adapt until it meets
 /// a number that is not written, and an open type gives way to the other. `doubt` is set if a type that is not known
-/// meets one that it may disagree with.
+/// meets one that it may disagree with, even if both are the type of one value: a type that is not known is never taken
+/// to agree.
 fn unite(a: &Ty, b: &Ty, not_known: NotKnown, doubt: &mut bool) -> Option<Ty> {
+    unite_parts(a, b, not_known, doubt, &mut HashMap::new())
+}
+
+/// Unites two types as `unite` does. `done` has the pairs of shared parts so far.
+fn unite_parts<'t>(
+    a: &'t Ty,
+    b: &'t Ty,
+    not_known: NotKnown,
+    doubt: &mut bool,
+    done: &mut HashMap<SharedPair<'t>, Ty>,
+) -> Option<Ty> {
     if is_open(a) {
         return Some(b.clone());
     }
@@ -642,7 +712,6 @@ fn unite(a: &Ty, b: &Ty, not_known: NotKnown, doubt: &mut bool) -> Option<Ty> {
         Ty::Float => Some((NumKind::Float, false)),
         _ => written(ty).map(|kind| (kind, true)),
     };
-    let marked = |ty: &Ty| matches!(ty, Ty::Param(name) if name == UNTOUCHED);
     *doubt |= (vague(a) || vague(b)) && !(marked(a) && marked(b));
     match (vague(a), vague(b), not_known) {
         (true, _, NotKnown::Stays) | (_, true, NotKnown::GivesWay) => return Some(a.clone()),
@@ -653,40 +722,55 @@ fn unite(a: &Ty, b: &Ty, not_known: NotKnown, doubt: &mut bool) -> Option<Ty> {
         let kind = if widens(k, l) { l } else { k };
         return Some(if x && y { written_type(kind) } else { number_type(kind) });
     }
-    // Types that share their parts are the same, and are not looked into. Otherwise `Pair(x, x)`, nested through the
-    // patterns of a `match`, would double the work at each level.
-    match (a, b) {
+    // Types that share their parts are the same, so all that is left to find is whether they are known.
+    let same = match (a, b) {
+        (Ty::Array(x), Ty::Array(y)) => Rc::ptr_eq(x, y),
+        (Ty::Record(xs), Ty::Record(ys)) => Rc::ptr_eq(xs, ys),
+        (Ty::Enum(n, xs), Ty::Enum(m, ys)) => n == m && Rc::ptr_eq(xs, ys),
+        _ => false,
+    };
+    if same {
+        *doubt = *doubt || doubtful(a, &mut HashSet::new());
+        return Some(a.clone());
+    }
+    let shared = shared_pair(a, b);
+    if let Some(united) = shared.and_then(|shared| done.get(&shared)) {
+        return Some(united.clone());
+    }
+    let united = match (a, b) {
         (Ty::Str, Ty::Str) | (Ty::Regex, Ty::Regex) => Some(a.clone()),
         (Ty::Temporal(x), Ty::Temporal(y)) if x == y => Some(a.clone()),
-        (Ty::Array(x), Ty::Array(y)) if Rc::ptr_eq(x, y) => Some(a.clone()),
-        (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(Rc::new(unite(x, y, not_known, doubt)?))),
-        (Ty::Record(xs), Ty::Record(ys)) if Rc::ptr_eq(xs, ys) => Some(a.clone()),
+        (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(Rc::new(unite_parts(x, y, not_known, doubt, done)?))),
         (Ty::Record(xs), Ty::Record(ys)) if xs.len() == ys.len() => {
             // The names of a record differ, so with equal lengths every field of one is a field of the other.
             let mut fields = Vec::new();
             for (n, x) in xs.iter() {
                 let (_, y) = ys.iter().find(|(m, _)| m == n)?;
-                fields.push((n.clone(), unite(x, y, not_known, doubt)?));
+                fields.push((n.clone(), unite_parts(x, y, not_known, doubt, done)?));
             }
             Some(Ty::Record(Rc::new(fields)))
         }
-        (Ty::Enum(n, xs), Ty::Enum(m, ys)) if n == m && Rc::ptr_eq(xs, ys) => Some(a.clone()),
         (Ty::Enum(n, xs), Ty::Enum(m, ys)) if n == m && xs.len() == ys.len() => {
             let args = xs
                 .iter()
                 .zip(ys.iter())
-                .map(|(x, y)| unite(x, y, not_known, doubt))
+                .map(|(x, y)| unite_parts(x, y, not_known, doubt, done))
                 .collect::<Option<Vec<_>>>()?;
             Some(Ty::Enum(n.clone(), Rc::new(args)))
         }
         _ => None,
+    }?;
+    if let Some(shared) = shared {
+        done.insert(shared, united.clone());
     }
+    Some(united)
 }
 
 /// Whether values of two types can be given for one type parameter, or be put in one array, as far as the types tell.
 /// Numbers go together wherever they are.
 pub fn unites(a: &Ty, b: &Ty) -> bool {
-    unite(a, b, NotKnown::GivesWay, &mut false).is_some()
+    // Whether there is doubt is not asked, so it is given as there already, which saves looking for it.
+    unite(a, b, NotKnown::GivesWay, &mut true).is_some()
 }
 
 /// The one type of several values, such as the elements of an array, or the parts of a constructor that use one type
@@ -719,7 +803,8 @@ impl Default for Agreement {
 impl Agreement {
     /// Takes in one more value, by its type.
     pub fn add(&mut self, found: &Ty) -> Result<(), Disagree> {
-        self.seen = unite(&self.seen, found, NotKnown::GivesWay, &mut false).ok_or(Disagree)?;
+        // Any doubt is found below, so it is given as there already, which saves looking for it twice.
+        self.seen = unite(&self.seen, found, NotKnown::GivesWay, &mut true).ok_or(Disagree)?;
         self.ty = unite(&self.ty, found, NotKnown::Stays, &mut self.undecided).ok_or(Disagree)?;
         Ok(())
     }
@@ -845,24 +930,42 @@ fn mentions(ty: &Type, param: &str) -> bool {
 /// The type of a place once a new value that fits it has been put there: what was open or not known is now as the value
 /// has it, and the rest is as it was.
 pub fn settled(at: &Ty, new: &Ty) -> Ty {
-    match (at, new) {
+    settled_parts(at, new, &mut HashMap::new())
+}
+
+/// Settles a type as `settled` does. `done` has the pairs of shared parts so far.
+fn settled_parts<'t>(at: &'t Ty, new: &'t Ty, done: &mut HashMap<SharedPair<'t>, Ty>) -> Ty {
+    let shared = shared_pair(at, new);
+    if let Some(made) = shared.and_then(|shared| done.get(&shared)) {
+        return made.clone();
+    }
+    let made = match (at, new) {
         _ if is_open(at) || vague(at) => new.clone(),
         // The new value brings what is not known with it.
         _ if vague(new) => unmarked(at),
-        (Ty::Array(x), Ty::Array(y)) => Ty::Array(Rc::new(settled(x, y))),
+        (Ty::Array(x), Ty::Array(y)) => Ty::Array(Rc::new(settled_parts(x, y, done))),
         (Ty::Record(xs), Ty::Record(ys)) => {
-            let field = |(name, x): &(String, Ty)| {
+            let field = |(name, x): &'t (String, Ty)| {
                 let new = ys.iter().find(|(other, _)| other == name);
-                (name.clone(), new.map_or_else(|| x.clone(), |(_, y)| settled(x, y)))
+                let ty = new.map_or_else(|| x.clone(), |(_, y)| settled_parts(x, y, done));
+                (name.clone(), ty)
             };
             Ty::Record(Rc::new(xs.iter().map(field).collect()))
         }
         (Ty::Enum(n, xs), Ty::Enum(m, ys)) if n == m && xs.len() == ys.len() => {
-            let args = xs.iter().zip(ys.iter()).map(|(x, y)| settled(x, y)).collect();
+            let args = xs
+                .iter()
+                .zip(ys.iter())
+                .map(|(x, y)| settled_parts(x, y, done))
+                .collect();
             Ty::Enum(n.clone(), Rc::new(args))
         }
         _ => at.clone(),
+    };
+    if let Some(shared) = shared {
+        done.insert(shared, made.clone());
     }
+    made
 }
 
 #[cfg(test)]
@@ -1062,6 +1165,45 @@ mod tests {
         }
         assert!(unite(&ty, &ty, NotKnown::Stays, &mut false).is_some());
         assert!(unite(&ty, &ty, NotKnown::GivesWay, &mut false).is_some());
+    }
+
+    #[test]
+    fn a_type_that_is_not_known_is_in_doubt_even_beside_itself() {
+        for (text, expected) in [("Box<Unknown>", true), ("Box<Nat>", false), ("Box<Open>", false)] {
+            let ty = ty(text);
+            for (a, b) in [(&ty, &ty), (&ty, &ty.clone())] {
+                let mut doubt = false;
+                assert!(unite(a, b, NotKnown::Stays, &mut doubt).is_some());
+                assert_eq!(doubt, expected, "{}", text);
+            }
+            // What an `update` did not touch was together before.
+            let before = untouched(&ty);
+            let mut doubt = false;
+            assert!(unite(&before, &before, NotKnown::Stays, &mut doubt).is_some());
+            assert!(!doubt, "{}", text);
+        }
+    }
+
+    #[test]
+    fn a_walk_of_a_type_takes_each_shared_part_once() {
+        let nested = |innermost: Ty| {
+            (0..200).fold(innermost, |ty, _| {
+                Ty::Record(Rc::new(vec![("a".to_string(), ty.clone()), ("b".to_string(), ty)]))
+            })
+        };
+        // The two types are the same, but do not share their parts with each other.
+        for (a, b, expected) in [
+            (Ty::Str, Ty::Str, false),
+            (unknown(), unknown(), true),
+            (open(), Ty::Nat, false),
+        ] {
+            let (a, b) = (nested(a), nested(b));
+            let mut doubt = false;
+            assert!(unite(&a, &b, NotKnown::Stays, &mut doubt).is_some());
+            assert_eq!(doubt, expected);
+            let made = settled(&untouched(&a), &b);
+            assert!(unite(&unmarked(&made), &b, NotKnown::GivesWay, &mut false).is_some());
+        }
     }
 
     #[test]

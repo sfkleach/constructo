@@ -332,8 +332,9 @@ runs if `--type` shows it, and otherwise when the constructor is built.
 Where these need the type of a value from the data that is too large to work out,
 with more nodes than `--infer-limit` or 10,000 if that is more, the query stops with
 an error that starts with `Cannot tell whether the parts of Pair agree with each
-other`. With `--type` the type is given and need not be worked out. A `where` is not
-stopped by this, since nothing that it makes is written.
+other`. That includes a value beside itself, as in `[v, v]`, so the answer does not
+depend on the order of the parts. With `--type` the type is given and need not be
+worked out. A `where` is not stopped by this, since nothing that it makes is written.
 
 With `--type`, more is checked before the query runs on any value: a field or
 parameter that no constructor of the type has, a pattern whose constructor is of

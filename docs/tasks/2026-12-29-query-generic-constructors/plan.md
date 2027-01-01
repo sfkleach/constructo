@@ -55,8 +55,10 @@ In [types.rs](../../../constructo-runtime/src/query/types.rs), which both halves
 `join` and `merge` stay, since the elements of an array follow stricter rules for numbers, but an open type gives way in
 them too.
 
-Uniting a type with itself returns at once if both are the same `Rc`. Otherwise `Pair(x, x)`, nested through the
-patterns of a `match`, would double the work at each level.
+Uniting a type with itself only has to find whether all of it is known, if both are the same `Rc`. A type that is not
+known never counts as agreeing, even with itself, or the order of the elements of an array could change the answer. A
+walk of a type takes each shared part once. Otherwise `Pair(x, x)`, nested through the patterns of a `match`, would
+double the work at each level, as would an `update` deep in a type that grows.
 
 Tests: a table of declared types, found types and results, with each case tried in both orders.
 
