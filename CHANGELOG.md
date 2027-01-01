@@ -35,8 +35,11 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 - In a typed `query`, the numbers in a value that the query made have the kinds that its type gives them. Where `n` is a
   `Nat` and `f` a `Float`, `Pair(v.n, v.f).0 + 0.5` was an error and is now a `Float`, while `Pair(v.n, 2.5).0 + v.n`
   was a `Nat` and is now an error, as is `Some(v.n) == Some(v.f)`, which compared the text.
-- A typed `query` that needs a type that is too large to work out, to tell whether the parts of a value agree, stops
-  with an error that starts with `Cannot tell whether`. Give `--type`, or raise `--infer-limit`.
+- A typed `query` whose answer depends on a type that is too large to work out stops with an error that starts with
+  `Cannot tell whether`. Give `--type`, or raise `--infer-limit`. This is so for whether the parts of a value agree,
+  whether the new value of an `update` or a part of a constructor fits its place, and the kind of a number. The last
+  could give a wrong result: the `1` of `[1, 2.5]` in such a value was taken for a `Nat`, so `/ 2` gave `0` and not
+  `0.5`.
 - A number that is written inside a value no longer adapts to what the whole is compared with, so where `f` is a
   `Float`, `Some(v.f) == Some(1)` and `{ a: v.f } == { a: 1 }` are errors, also when `f` holds a whole number. They were
   errors only when it did not. Write `Some(1.0)`. The reasons are in

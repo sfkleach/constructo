@@ -141,8 +141,27 @@ fn marked(ty: &Ty) -> bool {
 }
 
 /// Whether a type is not known, though there is a value of it: it is not open, nor that of a written number.
-fn vague(ty: &Ty) -> bool {
+pub fn vague(ty: &Ty) -> bool {
     !known(ty) && !is_open(ty) && written(ty).is_none()
+}
+
+/// The type of a value of which the type is not known, as far as the value tells without a look at what is inside it.
+/// A number tells only that it is a `Float`, if it is written as one: a `1` may be one too. `tagged` gives the type of
+/// a constructor or a const.
+pub fn outline(value: &Value, tagged: impl FnOnce(&str) -> Ty) -> Ty {
+    match &value.kind {
+        ValueKind::Str(_) => Ty::Str,
+        ValueKind::Regex(_) => Ty::Regex,
+        ValueKind::Float(_) => Ty::Float,
+        ValueKind::Nat(_) | ValueKind::Int(_) => unknown(),
+        ValueKind::Array(_) => Ty::Array(Rc::new(unknown())),
+        ValueKind::Record(members) => {
+            let fields = members.iter().map(|m| (m.name.clone(), unknown())).collect();
+            Ty::Record(Rc::new(fields))
+        }
+        ValueKind::Tagged { name, .. } => tagged(name),
+        kind => TemporalType::of(kind).map_or_else(unknown, Ty::Temporal),
+    }
 }
 
 /// The type of the numbers of a kind.
@@ -240,17 +259,16 @@ impl Types {
         self.consts.get(name)
     }
 
-    /// The type of a top-level value, as far as the value tells: the enum of its constructor, with its arguments not
-    /// known.
-    pub fn type_of(&self, value: &Value) -> Option<Ty> {
-        match &value.kind {
-            ValueKind::Tagged { name, .. } => {
-                let (decl, _) = self.ctor(name)?;
+    /// The type of a value, as far as the value tells without a look at what is inside it.
+    pub fn type_of(&self, value: &Value) -> Ty {
+        outline(value, |name| match (self.ctor(name), self.constant(name)) {
+            (Some((decl, _)), _) => {
                 let args = decl.params.iter().map(|_| unknown()).collect();
-                Some(Ty::Enum(decl.name.clone(), Rc::new(args)))
+                Ty::Enum(decl.name.clone(), Rc::new(args))
             }
-            _ => None,
-        }
+            (None, Some((_, Some(ty)))) => ty.clone(),
+            (None, _) => unknown(),
+        })
     }
 
     /// The arguments of the enum that declares a constructor, from the type of a value of it if that is known.
@@ -764,6 +782,20 @@ fn unite_parts<'t>(
         done.insert(shared, united.clone());
     }
     Some(united)
+}
+
+/// Whether it cannot be told that a value of one type can go where another is expected, since something that is not
+/// known in one of them meets something that it may disagree with.
+pub fn in_doubt(new: &Ty, at: &Ty) -> bool {
+    let mut doubt = false;
+    unite(at, new, NotKnown::Stays, &mut doubt);
+    doubt
+}
+
+/// Whether it cannot be told that a value of a type can be a part of a constructor that is declared with another. What
+/// is not known in the declared type is a type parameter, which the parts of the constructor are compared for.
+pub fn in_doubt_as_part(new: &Ty, declared: &Ty) -> bool {
+    in_doubt(new, &with_unknown(declared, &open(), &mut HashMap::new()))
 }
 
 /// Whether values of two types can be given for one type parameter, or be put in one array, as far as the types tell.

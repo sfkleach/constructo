@@ -9,7 +9,10 @@ use super::number::{self, kind_of};
 use super::parser::QUERY_NAME;
 use super::syntax::*;
 use super::temporal;
-use super::types::{known, number_type, open, settled, unknown, unmarked, untouched, Agreement, TypeArguments, Types};
+use super::types::{
+    in_doubt, in_doubt_as_part, known, number_type, open, outline, settled, unknown, unmarked, untouched, vague,
+    Agreement, TypeArguments, Types,
+};
 use crate::ast::{Argument, Member, TaggedBody, Type, Value, ValueKind, VariantBody};
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::typing::TemporalType;
@@ -242,15 +245,25 @@ fn part(of: &Item, index: usize, value: &Value) -> Item {
     typed_part(of, index, value, None)
 }
 
-/// The part of an item at `index` among its elements, members or arguments, which is `value`, with its type if that
-/// is known.
+/// The type of a value that is found where a type is expected. If that type is not known, the value tells no more than
+/// its own constructor or kind: an `Empty` may be a `Box<Nat>`, and a `1` may be a `Float`. It is `None` if nothing
+/// fixes the type.
+fn type_found(ty: Ty, value: &Value) -> Option<Ty> {
+    if !vague(&ty) {
+        return Some(ty).filter(known);
+    }
+    Some(outline(value, |name| tagged_type(name, true)))
+}
+
+/// The part of an item at `index` among its elements, members or arguments, which is `value`, with its type if the
+/// types give it.
 fn typed_part(of: &Item, index: usize, value: &Value, ty: Option<Ty>) -> Item {
     let Origin { src, file, parts } = origin_of_part(of, index);
     Item {
         value: value.clone(),
         src,
         lit: of.lit,
-        ty,
+        ty: ty.and_then(|ty| type_found(ty, value)),
         file,
         parts,
     }
@@ -263,7 +276,7 @@ fn beside(of: &Item, value: &Value, ty: Option<Ty>) -> Item {
         value: value.clone(),
         src: of.src.clone(),
         lit: of.lit,
-        ty,
+        ty: ty.and_then(|ty| type_found(ty, value)),
         file: of.file,
         parts: None,
     }
@@ -466,9 +479,21 @@ fn widens(from: NumKind, to: NumKind) -> bool {
     )
 }
 
+/// Refuses a number whose kind is not known, as of a `1` beside a `2.5` in a value whose type is too large to work out.
+/// The text does not tell, and `/` and `+` give other results for a `Float` than for a `Nat`.
+fn kind_told(item: &Item) -> R<()> {
+    if num(item).is_none() || !item.ty.as_ref().is_some_and(vague) || !typing().is_some_and(|t| t.must_tell) {
+        return Ok(());
+    }
+    let text = number(item).expect("checked");
+    at_item(item, cannot_tell(&format!("{} is a Float or a whole number", text)))
+}
+
 /// Brings two numbers to one kind, adapting a literal to the other's kind. Two values of different kinds are an error
 /// at the value that is not a literal, which suggests the cast.
 fn unify(a: &Item, b: &Item, verb: &str) -> R<(NumKind, String, String)> {
+    kind_told(a)?;
+    kind_told(b)?;
     let ((ka, ta), (kb, tb)) = (num(a).expect("checked"), num(b).expect("checked"));
     if ka == kb {
         return Ok((ka, ta.to_string(), tb.to_string()));
@@ -632,6 +657,7 @@ pub fn eval(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Val> {
             match op {
                 UnOp::Not => one(boolean(!as_bool(&operand)?, pos)),
                 UnOp::Neg => {
+                    kind_told(&operand)?;
                     let Some((kind, text)) = num(&operand) else {
                         return at_item(
                             &operand,
@@ -712,6 +738,7 @@ fn branch(chosen: &Expr, whole: &Expr, env: &Env, values: &mut Option<Stream>) -
     let mut common = fixed_of(&found);
     for other in others {
         if let Some(fixed) = super::check::fixed_kind(other) {
+            kind_told(&found)?;
             match merge(common, fixed) {
                 Some(merged) => common = merged,
                 None => {
@@ -833,6 +860,9 @@ fn cannot_tell(whether: &str) -> String {
 fn common_kind(items: &[Item]) -> R<Option<Fixed>> {
     let mut common: Option<Fixed> = None;
     for item in items {
+        if items.len() > 1 {
+            kind_told(item)?;
+        }
         let fixed = fixed_of(item);
         common = Some(match common {
             None => fixed,
@@ -1060,7 +1090,7 @@ fn argument(of: &Item, ctor: &str, args: &[Argument], param: Param) -> R<Item> {
             let (targets, _) = bind_arguments(of.value.pos, ctor, &params, args).or_else(|e| at_item(of, e.message))?;
             let ty = tys[index].clone();
             return match targets.iter().position(|t| *t == index) {
-                Some(at) => Ok(typed_part(of, at, &args[at].value, Some(ty).filter(known))),
+                Some(at) => Ok(typed_part(of, at, &args[at].value, Some(ty))),
                 None => default_of(of, ty),
             };
         }
@@ -1105,7 +1135,7 @@ fn default_of(of: &Item, ty: Ty) -> R<Item> {
         .types
         .default_value(&ty, of.value.pos)
         .or_else(|m| at_item(of, m))?;
-    Ok(beside(of, &default, Some(ty).filter(known)))
+    Ok(beside(of, &default, Some(ty)))
 }
 
 /// A field that a record does not have a member for: its default if it is one that the constructor may leave out, and
@@ -1137,16 +1167,12 @@ fn left_out_field(of: &Item, name: &str) -> R<Option<Item>> {
 fn field_type(of: &Item, name: &str) -> Option<Ty> {
     let typing = typing()?;
     let fields = typing.types.record_fields(&of.value, of.ty.as_ref())?;
-    fields
-        .into_iter()
-        .find(|(n, _)| n == name)
-        .map(|(_, ty)| ty)
-        .filter(known)
+    fields.into_iter().find(|(n, _)| n == name).map(|(_, ty)| ty)
 }
 
 /// The type of the elements of an array, if the types give it.
 fn element_type(of: &Item) -> Option<Ty> {
-    typing()?.types.element_type(&of.value, of.ty.as_ref()).filter(known)
+    typing()?.types.element_type(&of.value, of.ty.as_ref())
 }
 
 fn field(of: &Item, name: &str) -> R<Item> {
@@ -1223,6 +1249,7 @@ fn elements(of: &Item) -> Option<&Vec<Value>> {
 }
 
 fn index_of(index: &Item) -> R<usize> {
+    kind_told(index)?;
     match &index.value.kind {
         ValueKind::Nat(t) => t
             .parse::<usize>()
@@ -1292,7 +1319,7 @@ fn option(item: &Item) -> R<Option<Item>> {
             ("Some", Some(TaggedBody::Tuple(args))) if args.len() == 1 && args[0].name.is_none() => {
                 // The type of what is in an Option is the argument of its type, when that is known.
                 let inner = match &item.ty {
-                    Some(Ty::Enum(_, args)) if args.len() == 1 => Some(args[0].clone()).filter(known),
+                    Some(Ty::Enum(_, args)) if args.len() == 1 => Some(args[0].clone()),
                     _ => None,
                 };
                 return Ok(Some(typed_part(item, 0, &args[0].value, inner)));
@@ -1956,6 +1983,7 @@ fn temporal_method(
         }
         temporal::Method::Add => {
             let count = argument()?;
+            kind_told(&count)?;
             let number = match &count.value.kind {
                 ValueKind::Nat(text) | ValueKind::Int(text) => text.parse::<i64>().ok(),
                 _ => {
@@ -2072,6 +2100,7 @@ struct Changed {
 /// Puts the new value at the end of the path from `at`, which came from `origin`, and gives what `at` then is: the new
 /// value may come from somewhere else than the part that it replaces.
 fn set_path(at: &mut Value, ty: Option<Ty>, origin: Origin, steps: &[Step], new: &Item, pos: Pos) -> R<Changed> {
+    let ty = ty.and_then(|ty| type_found(ty, at));
     let here = Item {
         value: at.clone(),
         src: origin.src,
@@ -2081,7 +2110,7 @@ fn set_path(at: &mut Value, ty: Option<Ty>, origin: Origin, steps: &[Step], new:
         parts: origin.parts,
     };
     let Some((step, rest)) = steps.split_first() else {
-        let ty = ty.filter(known);
+        let found = type_of(new);
         if let Some(ty) = &ty {
             if !item_fits(new, ty) {
                 return at_query(
@@ -2094,8 +2123,10 @@ fn set_path(at: &mut Value, ty: Option<Ty>, origin: Origin, steps: &[Step], new:
                 );
             }
         }
+        if typing().is_some_and(|t| t.must_tell) && ty.as_ref().is_some_and(|ty| in_doubt(&found, ty)) {
+            return at_query(pos, cannot_tell("the new value fits where it goes"));
+        }
         *at = new.value.clone();
-        let found = type_of(new);
         return Ok(Changed {
             origin: self::origin(new),
             ty: Some(ty.map_or_else(|| found.clone(), |ty| settled(&untouched(&ty), &found))),
@@ -2355,10 +2386,13 @@ fn item_fits(item: &Item, ty: &Ty) -> bool {
 /// Refuses a part of a constructor that the query builds, if it does not fit the type that it is declared with. The
 /// check of the query has done this wherever it knew the type of the part, and the rest are known only now.
 fn part_fits(ctor: &str, part: Part, given: &Item, ty: &Ty, pos: Pos) -> R<()> {
-    if item_fits(given, ty) {
-        return Ok(());
+    if !item_fits(given, ty) {
+        return at_query(pos, does_not_fit(shown(ctor), part, &describe_item(given), ty));
     }
-    at_query(pos, does_not_fit(shown(ctor), part, &describe_item(given), ty))
+    if typing().is_some_and(|t| t.must_tell) && in_doubt_as_part(&type_of(given), ty) {
+        return at_query(pos, cannot_tell(&format!("a part of {} fits its type", shown(ctor))));
+    }
+    Ok(())
 }
 
 /// Takes in what a part of a constructor says of its type arguments, and refuses the part if it disagrees with an

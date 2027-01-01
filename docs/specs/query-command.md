@@ -329,12 +329,22 @@ runs if `--type` shows it, and otherwise when the constructor is built.
   new value: after `Pair(None, None).update(|p| p.0 = Some(1))`, only an
   `Option<Nat>` can go in the other part.
 
-Where these need the type of a value from the data that is too large to work out,
-with more nodes than `--infer-limit` or 10,000 if that is more, the query stops with
-an error that starts with `Cannot tell whether the parts of Pair agree with each
-other`. That includes a value beside itself, as in `[v, v]`, so the answer does not
-depend on the order of the parts. With `--type` the type is given and need not be
-worked out. A `where` is not stopped by this, since nothing that it makes is written.
+A query is only accepted if its types were checked to the full. Where the answer
+depends on the type of a value from the data that is too large to work out, with more
+nodes than `--infer-limit` or 10,000 if that is more, the query stops with an error that
+starts with `Cannot tell whether`:
+
+- **The parts of a value,** as in `Cannot tell whether the parts of Pair agree with each
+  other`. That includes a value beside itself, as in `[v, v]`, so the answer does not
+  depend on the order of the parts.
+- **The new value of an `update`,** and a part of a constructor, which may not be of the
+  type of their place.
+- **The kind of a number,** as the `1` of `[1, 2.5]` is a `Float`, so that `/ 2` gives
+  `0.5`. Without the type it cannot be told from a `Nat`, so it cannot be used in
+  arithmetic, compared, or used as an index. It can be cast, as in `v.n as Float`.
+
+What does not depend on the type is not stopped, such as a field that is only written
+out, and nor is a `where`. With `--type` the type is given and need not be worked out.
 
 With `--type`, more is checked before the query runs on any value: a field or
 parameter that no constructor of the type has, a pattern whose constructor is of

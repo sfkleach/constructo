@@ -210,12 +210,15 @@ pub fn run_typed(
         .values
         .into_iter()
         .map(|(file, value, inferred)| {
-            let ty = target.clone().or(inferred).or_else(|| typing.types.type_of(&value));
+            let ty = target
+                .clone()
+                .or(inferred)
+                .unwrap_or_else(|| typing.types.type_of(&value));
             Item {
                 value,
                 src: source_names[file].clone(),
                 lit: false,
-                ty,
+                ty: Some(ty),
                 file,
                 parts: None,
             }

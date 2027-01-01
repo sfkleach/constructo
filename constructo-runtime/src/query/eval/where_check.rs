@@ -109,7 +109,7 @@ impl Validator {
             value: value.clone(),
             src: Rc::from(src),
             lit: false,
-            ty: ty.or_else(|| self.typing.types.type_of(value)),
+            ty: Some(ty.unwrap_or_else(|| self.typing.types.type_of(value))),
             file: 0,
             parts: None,
         };

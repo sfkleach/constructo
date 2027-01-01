@@ -100,6 +100,10 @@ In [eval.rs](../../../constructo-runtime/src/query/eval.rs), when the query is t
   value whose type has more than 10,000 nodes. A `where` is not stopped by it, since nothing that it makes is written,
   and a value is not refused only for having a large type.
 
+- **A part whose type is not known says so.** It was taken to have no type, and then to have the one that its value
+  suggests, so an `Empty` agreed with anything and a `1` was a `Nat`, though it may be a `Float`. Now whatever depends
+  on the type stops the query: the place that an `update` changes, a part of a constructor, and the kind of a number.
+
 Tests: the cases of step 2 with parts that only the data gives, `update`, and a value whose type is over the limit.
 
 ## Step 4: Measure and document

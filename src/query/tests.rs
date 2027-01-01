@@ -1842,17 +1842,23 @@ fn typed_a_type_that_is_not_known_stops_the_query_only_where_it_matters() {
             Some("the elements of this array have a common type"),
         ),
         (
-            "v.update(|w| w.0.0 = 1)",
-            Some("the new value agrees with the values beside it"),
+            "v.update(|w| w.0.0 = v.0.other)",
+            Some("the new value fits where it goes"),
         ),
         (
-            "v.update(|w| w.0.0.0 = 1)",
-            Some("the new value agrees with the values beside it"),
+            "v.update(|w| w.0.0.0 = v.0.0.0)",
+            Some("the new value fits where it goes"),
         ),
-        ("Box { of: v.0.0 }.of == v.0.0", None),
-        ("Two(v.0.0, v.0.other).0 == v.0.0", None),
+        ("Box { of: v.0.0 }.of == v.0.0", Some("1 is a Float or a whole number")),
+        (
+            "Two(v.0.0, v.0.other).0 == v.0.0",
+            Some("1 is a Float or a whole number"),
+        ),
         ("[v.0.0].len()", None),
-        ("v.update(|w| w.1.of = 1).1.of", None),
+        (
+            "v.update(|w| w.1.of = v.1.of).1.of",
+            Some("the new value fits where it goes"),
+        ),
         ("Pair(None, Some(1))", None),
     ] {
         let found = typed(GENERIC, &input, &format!("#values.map(|v| {})", text), None);
@@ -1907,8 +1913,8 @@ fn typed_every_use_of_a_type_that_is_not_known_is_compared() {
         ("[Empty, v.n, v.n]", false),
         ("[Empty, v.n]", true),
         ("[v.n, Empty]", true),
-        // The new value replaces both of the uses, and agrees with itself.
-        ("v.e.update(|w| w.0 = { a: Box { of: 1 }, b: Box { of: 2 } })", true),
+        // The new value replaces both of the uses, but may not be of the type that they had.
+        ("v.e.update(|w| w.0 = { a: Box { of: 1 }, b: Box { of: 2 } })", false),
         // What nothing fixes says nothing that could disagree.
         ("Cons { head: v.n, tail: Nil }", true),
         ("[None, Some(v.n)]", true),
@@ -1944,6 +1950,80 @@ fn an_update_deep_in_a_type_that_grows_does_not_double_the_work_at_each_level() 
             assert!(found.contains(last), "{}", found);
         }
     });
+}
+
+#[test]
+fn a_value_whose_type_is_too_large_gives_what_it_gives_otherwise_or_cannot_tell() {
+    let mut large = "1".to_string();
+    for _ in 0..13 {
+        large = format!("Two({large}, {large})");
+    }
+    let types = "enum Two<A, B> = Two(A, B);\n\
+                 enum Pair<T> = Pair(T, other: T);\n\
+                 enum Box<T> = Empty, Box { of: T };\n\
+                 enum C = C { x: Box<Nat> }, K(Box<Nat>), A[Box<Nat>];\n\
+                 enum W<P, Q, F, G> = W { p: P, q: Q, f: F, n: Nat, big: G };";
+    let input = |big: &str| {
+        format!(
+            "W {{ p: Pair(Empty, Box {{ of: 1 }}), q: Pair(Empty, Box {{ of: \"a\" }}), \
+             f: [1, 2.5], n: 1, big: {big} }};"
+        )
+    };
+    let (small, large) = (input("1"), input(&large));
+    // What each gives if the type is small, or `None` if it is refused. With the large one, the query is stopped.
+    for (text, expected) in [
+        // The `1` is a Float, which its text does not tell.
+        ("v.f[0] / 2", Some("0.5")),
+        ("v.f[0] + 1", Some("2.0")),
+        ("-v.f[0]", Some("-1.0")),
+        ("v.f[0] < 1.5", Some("true")),
+        ("[v.f[0], 2.5]", Some("[1, 2.5]")),
+        ("if true then v.f[0] else 2.5 endif", Some("1")),
+        ("v.f[0] == v.n", None),
+        ("[v.f[0], v.n]", None),
+        // The type of an `Empty` may be fixed by what is beside it in the data.
+        ("[v.p.0, v.q.0]", None),
+        ("Pair(v.p.0, v.q.0)", None),
+        ("C { x: v.p.0 }", Some("C { x: Empty }")),
+        ("C { x: v.q.0 }", None),
+        ("K(v.q.0)", None),
+        ("A[v.q.0]", None),
+        ("{ x: Box { of: 1 } }.update(|w| w.x = v.q.0)", None),
+        ("K(Empty).update(|w| w.0 = v.q.0)", None),
+        ("v.p.update(|w| w.other.of = 2)", Some("Pair(Empty, Box { of: 2 })")),
+        ("v.update(|w| w.p = v.q).n", None),
+    ] {
+        let query = format!("#values.map(|v| {})", text);
+        match (typed(types, &small, &query, None), expected) {
+            (Ok(found), Some(expected)) => assert_eq!(found.trim(), format!("{};", expected), "{}", text),
+            (Err(e), None) => assert!(!e.contains("Cannot tell whether"), "{}: {}", text, e),
+            (found, _) => panic!("{} gave {:?}", text, found),
+        }
+        let e = typed(types, &large, &query, None).expect_err(text);
+        assert!(e.contains("Cannot tell whether"), "{}: {}", text, e);
+    }
+    // These do not depend on what is not known.
+    for (text, expected) in [
+        ("v.f[1] / 2", "1.25"),
+        ("v.n / 2", "0"),
+        ("v.f", "[1, 2.5]"),
+        ("[v.f[0]].len()", "1"),
+        ("v.update(|w| w.n = 2).n", "2"),
+        ("K(Empty).update(|w| w.0 = Box { of: 2 })", "K(Box { of: 2 })"),
+    ] {
+        for input in [&small, &large] {
+            let found = typed(types, input, &format!("#values.map(|v| {})", text), None).expect(text);
+            assert_eq!(found.trim(), format!("{};", expected), "{}", text);
+        }
+    }
+    // A value that is not of an enum is no different.
+    let input = format!("{{ f: [1, 2.5], big: {} }};", large.trim_end_matches(';'));
+    let e = typed(types, &input, "#values.map(|v| v.f[0] / 2)", None).unwrap_err();
+    assert!(
+        e.contains("Cannot tell whether 1 is a Float or a whole number"),
+        "{}",
+        e
+    );
 }
 
 #[test]
