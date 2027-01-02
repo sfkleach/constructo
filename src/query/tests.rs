@@ -2010,6 +2010,12 @@ fn a_value_whose_type_is_too_large_gives_what_it_gives_otherwise_or_cannot_tell(
         ("[v.f[0]].len()", "1"),
         ("v.update(|w| w.n = 2).n", "2"),
         ("K(Empty).update(|w| w.0 = Box { of: 2 })", "K(Box { of: 2 })"),
+        // A cast gives a number its type, even if the text does not change.
+        ("v.f[0] as Nat", "1"),
+        ("(v.f[0] as Nat) / 2", "0"),
+        ("(v.f[0] as Float) / 2", "0.5"),
+        ("(v.f[0] as Nat) == v.n", "true"),
+        ("[v.f[0] as Nat, v.n]", "[1, 1]"),
     ] {
         for input in [&small, &large] {
             let found = typed(types, input, &format!("#values.map(|v| {})", text), None).expect(text);

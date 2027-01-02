@@ -683,9 +683,14 @@ pub fn eval(expr: &Expr, env: &Env, values: &mut Option<Stream>) -> R<Val> {
                     format!("Only a number can be cast, and this is {}", describe(&operand.value)),
                 );
             };
-            // A cast to the same kind does nothing, so the number keeps its text and its type.
+            // A cast to the same kind keeps the text of the number. Its type may not have been known, and now it is.
             if kind == *to {
-                return one(Item { lit: false, ..operand });
+                let ty = Some(number_type(*to));
+                return one(Item {
+                    lit: false,
+                    ty,
+                    ..operand
+                });
             }
             let text = number::cast(text, *to).map_err(num_error(&operand))?;
             one(num_value(text, operand.value.pos, &operand.src, false))
