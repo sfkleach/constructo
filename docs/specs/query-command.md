@@ -190,20 +190,27 @@ is Rust's, but stands only on the right of `in` or, in parentheses, before `.con
 
 ### Numbers
 
-- The operands of arithmetic and of a comparison must be numbers of one kind. A
-  literal adapts to the kind it meets, so `m.count + 1` and `m.y > 0.0` work,
-  but values do not: a `Nat` compared with a `Float` needs `as Float`.
+- The operands of arithmetic and of a comparison must be numbers of one kind,
+  since each operator has a version for `Nat`, `Int` and `Float`. A literal
+  adapts to the kind it meets, so `m.count + 1` and `m.y > 0.0` work, but values
+  do not: a `Nat` compared with a `Float` needs `as Float`.
+- A literal inside a value adapts only if its place there asks for a wider kind,
+  as a field that is declared as a `Float` does, or a `Float` beside it in an
+  array. `Some(...)` asks for nothing, so `Some(1)` is an `Option<Nat>`, and
+  comparing it with an `Option<Float>` is an error: write `Some(1.0)`. In the same
+  way `[1, 2]` is a `[Nat]`, so with a `Float` `f`, `f in [1, 2]` is an error. The
+  reasons are in [decision 73][literals].
 - `as` to the same kind does nothing. A narrowing cast that would change the
   number, such as `-1 as Nat` or `1.5 as Int`, is an error; one that would not,
-  such as `5.0 as Nat`, is allowed. `as Float` rounds to the nearest `f64`, and
-  is an error only beyond its range.
+  such as `5.0 as Nat`, is allowed. `as Float` adds `.0` to a whole number,
+  without a `+`, and never changes its value, however large it is.
 - `Nat` and `Int` are unbounded. A `Nat` below zero is an error. `/` truncates,
   `%` is the remainder, and division by zero is an error. `Float` arithmetic is
-  `f64`, and a literal too large for one is an error.
+  `f64`, and a number too large for one is an error there.
 - Comparison is exact on the text of the numbers, so `1.50 == 1.5`.
 - A new `Nat` is plain digits, a new `Int` always has a sign, and a new `Float`
-  is the shortest text that reads back as the same `f64`, always with a `.`. A
-  value that is not changed keeps its text.
+  from arithmetic is the shortest text that reads back as the same `f64`, always
+  with a `.`. A value that is not changed keeps its text.
 
 ### Dates and times
 
@@ -299,9 +306,45 @@ takes the fields that it does not give from the base, which must be a value of
 the same constructor. This is checked before the query runs, except for what is
 not known until a value arrives, such as the type of a part without `--type`,
 which is checked when the constructor is built. The same holds in a `where`.
-That the parts of a generic constructor agree with each other is not checked, so
-`Pair(1, "a")` of `enum Pair<T> = Pair(T, T);` is written, although `check` would
-refuse it.
+
+The parts of a generic constructor must agree about its type parameters, as in
+`check`. So for `enum Pair<T> = Pair(T, other: T);`, `Pair(1, "a")` is refused
+with `The argument other of Pair is given a String, which does not fit its type,
+Nat`, and so is `Pair(1, p.name)` where the `name` is a `String`: before the query
+runs if `--type` shows it, and otherwise when the constructor is built.
+
+- **Numbers agree,** and take the widest of their kinds, so `Pair(1, 2.5)` is a
+  `Pair<Float>`, and its first part is a `Float` to the rest of the query. This
+  does not depend on `--no-widening`, which is about the inputs.
+- **What nothing fixes agrees with anything,** as the `T` of `None` or the
+  elements of `[]`, so `Pair(None, Some(1))` is a `Pair<Option<Nat>>`.
+- **A `..base` counts with its own type** for the fields that it supplies. So
+  `Cons { head: "a", ..c }`, where `c` is a `List<Nat>`, is refused even if the
+  `tail` of `c` is `Nil`, while `Box { of: "a", ..b }` takes nothing from `b` and is
+  a `Box<String>`.
+- **The elements of an array** agree in the same way, in `[...]` and in `collect`,
+  so `[Some(1), Some("a")]` and an array of values of two enums are refused.
+- **`update` keeps the type of the value,** also of one that the query made, so
+  `Pair(1, 2).update(|p| p.other = 2.5)` is refused. What was open is fixed by the
+  new value: after `Pair(None, None).update(|p| p.0 = Some(1))`, only an
+  `Option<Nat>` can go in the other part.
+
+A query is only accepted if its types were checked to the full. Where the answer
+depends on the type of a value from the data that is too large to work out, with more
+nodes than `--infer-limit` or 10,000 if that is more, the query stops with an error that
+starts with `Cannot tell whether`:
+
+- **The parts of a value,** as in `Cannot tell whether the parts of Pair agree with each
+  other`. That includes a value beside itself, as in `[v, v]`, so the answer does not
+  depend on the order of the parts.
+- **The new value of an `update`,** and a part of a constructor, which may not be of the
+  type of their place.
+- **The kind of a number,** as the `1` of `[1, 2.5]` is a `Float`, so that `/ 2` gives
+  `0.5`. Without the type it cannot be told from a `Nat`, so it cannot be used in
+  arithmetic, compared, or used as an index. It can be cast, as in `v.n as Float`.
+
+What does not depend on the type is not stopped, such as a field that is only written
+out, and nor is a `where`. With `--type` the type is given and need not be worked out.
 
 With `--type`, more is checked before the query runs on any value: a field or
 parameter that no constructor of the type has, a pattern whose constructor is of
@@ -309,7 +352,10 @@ another type, a new value that cannot fit where `update` puts it, and a `match`
 that does not cover every constructor of its enum. The operands of operators, the
 arguments of methods, conditions, guards, indexes and literal patterns must fit
 the types. The branches of an `if`, the arms of a `match` and the elements of an
-array must have a common type, whichever of them would be taken.
+array must have a common type, whichever of them would be taken. A written number
+that is a branch adapts to the others, but numbers inside the branches must be of
+one kind, so `[v.n]` and `[v.f]` are not branches of one `if` where `n` is a `Nat`
+and `f` a `Float`.
 
 Checked and unchecked processing give the same result whenever both succeed,
 given types that agree with the distinctions that the text shows; either may
@@ -330,6 +376,7 @@ through a group, else in full, as `convert --from=json-typed` writes a name.
 Two options suit the output to tools such as `grep`, `sed` and `xargs`. They are independent of each other, so that
 `-0` alone keeps the written form of the values. The design is [decision 71][raw].
 
+[literals]: ../decisions/0073-a-literal-widens-only-where-its-place-asks-for-it.md
 [raw]: ../decisions/0071-query-has-independent-options-for-raw-output-and-nul-endings.md
 
 - **`-r`, `--raw-output`** writes no `;` after a result. A result that is itself a string, a date, a time or a regex is

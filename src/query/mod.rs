@@ -202,6 +202,7 @@ pub fn run_typed(
         types: inputs.types,
         names_source: inputs.names_source,
         const_nodes: Default::default(),
+        must_tell: true,
     });
     let target = inputs.target;
     let source_names: Vec<Rc<str>> = inputs.source_names.iter().map(|n| Rc::from(n.as_str())).collect();
@@ -209,12 +210,15 @@ pub fn run_typed(
         .values
         .into_iter()
         .map(|(file, value, inferred)| {
-            let ty = target.clone().or(inferred).or_else(|| typing.types.type_of(&value));
+            let ty = target
+                .clone()
+                .or(inferred)
+                .unwrap_or_else(|| typing.types.type_of(&value));
             Item {
                 value,
                 src: source_names[file].clone(),
                 lit: false,
-                ty,
+                ty: Some(ty),
                 file,
                 parts: None,
             }

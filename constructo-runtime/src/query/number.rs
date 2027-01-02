@@ -140,15 +140,17 @@ pub fn to_f64(text: &str) -> Result<f64, NumError> {
     Ok(f)
 }
 
-/// Converts a number to another kind. A cast that would change the number is an error, except that `as Float` rounds
-/// to the nearest `f64`, as `Float` arithmetic does. A cast to the same kind does nothing.
+/// Converts a number to another kind. A cast that would change the number is an error. A `Float` is a real number that
+/// is written out, and not an `f64`, so every whole number is one as it stands. Only `Float` arithmetic rounds to an
+/// `f64`. A cast to the same kind does nothing.
 pub fn cast(text: &str, to: NumKind) -> Result<String, NumError> {
     let from = kind_of(text);
     if from == to {
         return Ok(text.to_string());
     }
     if to == NumKind::Float {
-        return Ok(float_text(to_f64(text)?));
+        // A new Float has no `+`, as one from arithmetic has none.
+        return Ok(format!("{}.0", text.strip_prefix('+').unwrap_or(text)));
     }
     let decimal = Decimal::parse(text)?;
     if !decimal.is_whole() {
@@ -345,11 +347,16 @@ mod tests {
         assert_eq!(cast("1.50", NumKind::Float).unwrap(), "1.50");
         assert_eq!(
             cast("12345678901234567890123", NumKind::Float).unwrap(),
-            "1.2345678901234568e22"
+            "12345678901234567890123.0"
         );
+        assert_eq!(cast("+5", NumKind::Float).unwrap(), "5.0");
+        assert_eq!(cast("-5", NumKind::Float).unwrap(), "-5.0");
         assert!(cast("-1", NumKind::Nat).unwrap_err().contains("negative"));
         assert!(cast("1.5", NumKind::Int).unwrap_err().contains("not a whole number"));
-        assert!(cast(&format!("1{}", "0".repeat(400)), NumKind::Float)
+        // A whole number that is too large for an `f64` is a Float, and only arithmetic refuses it.
+        let large = cast(&format!("1{}", "0".repeat(400)), NumKind::Float).unwrap();
+        assert_eq!(large, format!("1{}.0", "0".repeat(400)));
+        assert!(arithmetic(BinOp::Add, NumKind::Float, &large, "1.0")
             .unwrap_err()
             .contains("too large"));
         // A cast to the same kind does nothing, so a Float keeps its text.

@@ -1,8 +1,8 @@
 // The outfix form of if, in which every brace is a record.
-// output: { round: true }; { round: null }; { round: false }; { round: null };
+// output: { round: Some(true) }; { round: null }; { round: Some(false) }; { round: null };
 #values.map(|s|
-    if matches!(s, Circle { .. }) then { round: true }
-    elseif s == Dot then { round: false }
+    if matches!(s, Circle { .. }) then { round: Some(true) }
+    elseif s == Dot then { round: Some(false) }
     else { round: null }
     endif
 )

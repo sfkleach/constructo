@@ -33,11 +33,11 @@ not known, so whatever is done with the value is checked less than it could be. 
 
 ## Where the work is
 
-- In [typed_check.rs](../../../../src/query/typed_check.rs), `built` checks the parts of a constructor, and the `Ctor`
+- In [typed_check.rs](../../../src/query/typed_check.rs), `built` checks the parts of a constructor, and the `Ctor`
   case of `expr_unrecorded` then gives it the type `ctor_type(name, None)`, in which every type argument is unknown.
   The arguments have to be worked out from the parts, by matching the declared type of each with the type that was
   found, and put in that type.
-- In [eval.rs](../../../../constructo-runtime/src/query/eval.rs), a constructor that is built has no type at all. Where
+- In [eval.rs](../../../constructo-runtime/src/query/eval.rs), a constructor that is built has no type at all. Where
   a part is only known once a value arrives, as in `Pair(1, v.name)` without `--type`, the same matching is needed
   there.
 
@@ -54,15 +54,19 @@ not known, so whatever is done with the value is checked less than it could be. 
 - **It stays fast.** A constructor nested in others must not be matched again at each level, since that could double the
   work each time.
 - **An omitted argument needs nothing here,** now that
-  [optional fields](../../done/2026-12-28-optional-fields/optional-fields.md) are done. An optional part has a default
+  [optional fields](../done/2026-12-28-optional-fields/optional-fields.md) are done. An optional part has a default
   that does not depend on a type parameter, and leaving out a mandatory one, as in `Tagged("a")` for
   `enum Tagged<T> = Tagged(name: String, value: T);`, is an error whatever `T` is.
 
-## To decide
+## Decided
 
-Whether the check of a built value is worth doing in full as the query runs, or only before it.
+A constructor is checked both before the query runs and as it is built. What the types show is refused before the
+query runs. Without `--type`, a query such as `Pair(1, v.name)` can only be decided once a value arrives, and to pass
+it unchecked would be to take "cannot tell" for "correct".
+
+The work is laid out in [the plan](plan.md).
 
 ## Documentation
 
-The [query spec](../../../specs/query-command.md) says that this is not checked, with `Pair(1, "a")` as its example.
+The [query spec](../../specs/query-command.md) says that this is not checked, with `Pair(1, "a")` as its example.
 That sentence goes when the task is done.

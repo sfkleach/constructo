@@ -1460,6 +1460,801 @@ fn typed_a_part_of_a_constructor_whose_type_is_not_known_is_checked_when_it_is_b
     }
 }
 
+const GENERIC: &str = "enum Pair<T> = Pair(T, other: T);\n\
+                       enum List<T> = Nil, Cons { head: T, tail: List<T> };\n\
+                       enum Box<T> = Box { of: T };\n\
+                       enum Two<A, B> = Two(A, B), Same[A];\n\
+                       enum Tri<T> = Tri(T, T, T);\n\
+                       enum Tree<T> = Leaf, Node(T, [Tree<T>]);\n\
+                       enum V = V { s: String, n: Nat, f: Float, ns: List<Nat>, p: Pair<Nat>, o: Option<Nat> };\n\
+                       const five: Nat = 5;";
+const GENERIC_INPUT: &str = "V { s: \"x\", n: 1, f: 2, ns: Cons { head: 1, tail: Nil }, p: Pair(1, 2), o: None };";
+
+#[test]
+fn typed_the_parts_of_a_generic_constructor_must_agree() {
+    let of_pair = |given: &str, wanted: &str| {
+        format!("The argument other of Pair is given {given}, which does not fit its type, {wanted} (")
+    };
+    let of_tail = |given: &str, wanted: &str| {
+        format!("The field tail of Cons is given a value of {given}, which does not fit its type, {wanted} (")
+    };
+    for (built, expected) in [
+        ("Pair(1, \"a\")", of_pair("a String", "Nat")),
+        ("Pair(five, \"a\")", of_pair("a String", "Nat")),
+        (
+            "Pair(Some(1), Some(\"a\"))",
+            of_pair("a value of Option<String>", "Option<Nat>"),
+        ),
+        ("Pair([1], [\"a\"])", of_pair("a value of [String]", "[Nat]")),
+        (
+            "Pair({ a: 1 }, { a: \"a\" })",
+            of_pair("a value of { a: String }", "{ a: Nat }"),
+        ),
+        (
+            "Pair(Two(None, 1), Two(1, None))",
+            of_pair("a value of Two<Nat, Option<_>>", "Two<Option<_>, Nat>"),
+        ),
+        (
+            "Cons { head: 1, tail: Cons { head: \"a\", tail: Nil } }",
+            of_tail("List<String>", "List<Nat>"),
+        ),
+        (
+            "Cons { head: \"a\", ..Cons { head: 1, tail: Cons { head: 1, tail: Nil } } }",
+            of_tail("List<Nat>", "List<String>"),
+        ),
+        (
+            "Node(1, [Node(\"a\", [])])",
+            "Argument 2 of Node is given a value of [Tree<String>]".into(),
+        ),
+        (
+            "Same[Some(1), Some(\"a\")]",
+            "An element of Same is given a value of Option<String>".into(),
+        ),
+        ("Pair(1, Pair(1, 1))", of_pair("a value of Pair<Nat>", "Nat")),
+        // The base is a List<Nat>, so what comes from it is that of one, even if it is Nil.
+        (
+            "Cons { head: \"a\", ..Cons { head: 1, tail: Nil } }",
+            of_tail("List<Nat>", "List<String>"),
+        ),
+        // What is wrong shows, although nothing is known of the first part before a value arrives.
+        (
+            "Tri(v.n, 1, \"a\")",
+            "Argument 3 of Tri is given a String, which does not fit its type, Nat".into(),
+        ),
+    ] {
+        let e = typed_err(GENERIC, "", &format!("#values.map(|v| {})", built));
+        assert!(
+            e.starts_with("before any value") && e.contains(&expected),
+            "{}: {}",
+            built,
+            e
+        );
+    }
+    // These need the types that --type gives.
+    for (built, expected) in [
+        ("Pair(1, v.s)", of_pair("a String", "Nat")),
+        ("Cons { head: \"a\", tail: v.ns }", of_tail("List<Nat>", "List<String>")),
+        (
+            "Cons { head: \"a\", ..Cons { head: 1, tail: v.ns } }",
+            of_tail("List<Nat>", "List<String>"),
+        ),
+    ] {
+        let e = typed(GENERIC, "", &format!("#values.map(|v| {})", built), Some("V")).unwrap_err();
+        assert!(
+            e.starts_with("before any value") && e.contains(&expected),
+            "{}: {}",
+            built,
+            e
+        );
+    }
+}
+
+#[test]
+fn typed_the_type_of_a_generic_constructor_is_known_to_what_is_done_with_it() {
+    for (text, expected) in [
+        (
+            "[Some(1), Some(\"a\")]",
+            "a value of Option<Nat> and a value of Option<String>",
+        ),
+        (
+            "Some(1) == Some(\"a\")",
+            "== is given a value of Option<Nat> and a value of Option<String>",
+        ),
+        (
+            "if true then Some(1) else Some(\"a\") endif",
+            "The branches give a value of Option<Nat>",
+        ),
+        (
+            "Some(v.n) == Some(v.f)",
+            "values that hold a Nat and a Float in the same place",
+        ),
+        (
+            "Some(v.n) == Some(2.5)",
+            "values that hold a Nat and a Float in the same place",
+        ),
+        (
+            "Some(v.f) == Some(1)",
+            "values that hold a Float and a Nat in the same place",
+        ),
+        ("Pair(1, 2).0 + v.f", "+ is given a Nat and a Float"),
+        ("Pair(v.n, 2.5).0 + v.n", "+ is given a Float and a Nat"),
+        ("Pair(v.n, 2).0.len()", "has no method len"),
+        (
+            "V { p: Pair(1, 2.5), ..v }",
+            "given a value of Pair<Float>, which does not fit its type, Pair<Nat>",
+        ),
+    ] {
+        let e = typed(GENERIC, "", &format!("#values.map(|v| {})", text), Some("V")).unwrap_err();
+        assert!(
+            e.starts_with("before any value") && e.contains(expected),
+            "{}: {}",
+            text,
+            e
+        );
+    }
+}
+
+#[test]
+fn typed_a_generic_constructor_whose_parts_agree_is_built() {
+    for built in [
+        // Numbers join, as they do in the check of a value.
+        "Pair(1, 2.5)",
+        "Pair(five, 2.5)",
+        "Pair(v.n, v.f)",
+        "Pair(Some(v.n), Some(2.5))",
+        "Pair([v.n], [2.5])",
+        "[Some(v.n), Some(v.f)]",
+        "[Some(v.n), Some(2.5)]",
+        "[Two(v.n, v.f), Two(v.f, v.n)]",
+        "[v.p, Pair(1, 2.5)]",
+        // What nothing fixes gives way.
+        "Pair(None, Some(1))",
+        "Pair(Some(1), None)",
+        "Pair(null, Some(1))",
+        "Pair(None, None)",
+        "Pair([], [\"a\"])",
+        "Pair([], [])",
+        "Pair(Two(None, 1), Two(Some(\"a\"), 1))",
+        "[None, Some(1)]",
+        "[v.ns, Nil]",
+        "Node(1, [Leaf, Node(2, [])])",
+        "V { o: None, ns: Nil, p: Pair(1, 2), ..v }",
+        // The parameter of a field that is replaced is free to change.
+        "Box { of: \"a\", ..Box { of: 1 } }",
+        "Cons { head: 7, ..v.ns }",
+        // Two parameters need not agree, nor two values of one constructor.
+        "Two(1, \"a\")",
+        "Two(Some(1), Some(\"a\"))",
+        "Pair({ a: 1, b: \"b\" }, { b: \"b\", a: 1 })",
+        "Some(v.n) == Some(1)",
+        "None == Some(1)",
+        "Pair(v.n, 2).0 + v.n",
+        "Pair(1, 2).0 + v.n",
+    ] {
+        for type_text in [None, Some("V")] {
+            let text = format!("#values.map(|v| {})", built);
+            if let Err(e) = typed(GENERIC, GENERIC_INPUT, &text, type_text) {
+                panic!("{} failed: {}", text, e);
+            }
+        }
+    }
+}
+
+#[test]
+fn typed_parts_that_only_the_data_shows_to_disagree_are_refused_as_the_query_runs() {
+    let elements = |this: &str, other: &str| {
+        format!(
+            "An array's elements must have a common type, but this is a value of {this} and another is a value of \
+             {other}"
+        )
+    };
+    for (built, expected) in [
+        (
+            "Pair(1, v.s)",
+            "The argument other of Pair is given a String, which does not fit its type, Nat (".to_string(),
+        ),
+        (
+            "Tri(None, Some(v.n), Some(v.s))",
+            "Argument 3 of Tri is given a value of Option<String>, which does not fit its type, Option<Nat> ("
+                .to_string(),
+        ),
+        (
+            "Same[v.n, v.s]",
+            "An element of Same is given a String, which does not fit its type, Nat (".to_string(),
+        ),
+        (
+            "Cons { head: \"a\", tail: v.ns }",
+            "The field tail of Cons is given a value of List<Nat>, which does not fit its type, List<String> ("
+                .to_string(),
+        ),
+        (
+            "Cons { head: \"a\", ..v.ns }",
+            "The field tail of Cons is given a value of List<Nat>, which does not fit its type, List<String> ("
+                .to_string(),
+        ),
+        (
+            "Node(v.n, [Leaf, Node(v.s, [])])",
+            "Argument 2 of Node is given a value of [Tree<String>], which does not fit its type, [Tree<Nat>] ("
+                .to_string(),
+        ),
+        ("[Some(v.n), Some(v.s)]", elements("Option<String>", "Option<Nat>")),
+        ("[{ a: v.n }, { a: v.s }]", elements("{ a: String }", "{ a: Nat }")),
+        ("[[v.n], [], [v.s]]", elements("[String]", "[Nat]")),
+        ("[v, v.p]", elements("Pair<Nat>", "V")),
+        (
+            "[1, 2].iter().map(|x| if x == 1 then v.o else Some(v.s) endif).collect().len()",
+            elements("Option<String>", "Option<Nat>"),
+        ),
+    ] {
+        let e = typed(GENERIC, GENERIC_INPUT, &format!("#values.map(|v| {})", built), None).unwrap_err();
+        assert!(e.contains(&expected), "{}: {}", built, e);
+    }
+}
+
+#[test]
+fn typed_the_numbers_of_a_built_value_have_the_kinds_that_its_type_gives_them() {
+    for (text, expected) in [
+        ("Pair(v.n, v.f).0 + 0.5", Ok("1.5;")),
+        ("{ a: v.f }.a + 0.5", Ok("2.5;")),
+        ("Two(v.n, v.f).0 + v.n", Ok("2;")),
+        ("[Pair(v.n, 2), Pair(2, v.f)][0].0 + 0.5", Ok("1.5;")),
+        ("Pair(v.n, 2.5).0 + v.n", Err("1 is a Float and is combined with a Nat")),
+        ("Some(v.n) == Some(v.f)", Err("1 is a Nat and is compared with a Float")),
+    ] {
+        let found = typed(GENERIC, GENERIC_INPUT, &format!("#values.map(|v| {})", text), None);
+        match (&found, expected) {
+            (Ok(found), Ok(expected)) => assert_eq!(found.trim(), expected, "{}", text),
+            (Err(e), Err(expected)) => assert!(e.contains(expected), "{}: {}", text, e),
+            _ => panic!("{} gave {:?}", text, found),
+        }
+    }
+}
+
+#[test]
+fn typed_an_update_settles_the_type_of_what_it_changes() {
+    let unfit = |new: &str, at: &str| {
+        Err(format!(
+            "The new value is {new}, which does not fit where it goes, which is of type {at}"
+        ))
+    };
+    let first = "Pair(None, None).update(|w| w.0 = Some(1))";
+    for (text, expected) in [
+        (
+            "Pair(1, 2).update(|w| w.other = 2.5)".to_string(),
+            unfit("a Float", "Nat"),
+        ),
+        ("{ a: 1 }.update(|w| w.a = \"x\")".to_string(), unfit("a String", "Nat")),
+        (
+            format!("{first}.update(|w| w.other = Some(\"a\"))"),
+            unfit("a value of Option<String>", "Option<Nat>"),
+        ),
+        (
+            format!("{first}.update(|w| w.other = Some(2))"),
+            Ok("Pair(Some(1), Some(2));".to_string()),
+        ),
+        // The type is settled through every kind of value that is on the path.
+        (
+            "{ l: [Box { of: [] }, Box { of: [] }] }.update(|w| w.l[0].of = [1]).update(|w| w.l[1].of = [\"a\"])"
+                .to_string(),
+            unfit("an array", "[Nat]"),
+        ),
+        // The new value is read by the type that it brought, and not as if nothing were known of it.
+        (
+            "Pair(None, None).update(|w| w.0 = Some(v.f)).0.unwrap_or(0.5) + 0.5".to_string(),
+            Ok("2.5;".to_string()),
+        ),
+        // The Option that a method gives is as one that is written.
+        (
+            "[v.n].first().update(|w| w.0 = \"a\")".to_string(),
+            unfit("a String", "Nat"),
+        ),
+    ] {
+        let found = typed(GENERIC, GENERIC_INPUT, &format!("#values.map(|v| {})", text), None);
+        match (&found, &expected) {
+            (Ok(found), Ok(expected)) => assert_eq!(found.trim(), expected, "{}", text),
+            (Err(e), Err(expected)) => assert!(e.contains(expected), "{}: {}", text, e),
+            _ => panic!("{} gave {:?}", text, found),
+        }
+    }
+    // A value from the data that leaves a type open is settled in the same way.
+    let opened = "Pair(None, None);";
+    let text = "#values.map(|v| v.update(|w| w.0 = Some(\"a\")).update(|w| w.other = Some(1)))";
+    let e = typed(GENERIC, opened, text, None).unwrap_err();
+    assert!(e.contains("is of type Option<String>"), "{}", e);
+}
+
+#[test]
+fn typed_an_update_must_agree_with_itself_about_an_open_type() {
+    let types = "enum Two<A, B> = Two(A, B);\n\
+                 enum E<T> = E({ a: T, b: T });\n\
+                 enum D<T> = D(both: Two<T, T>);\n\
+                 enum L<T> = L[Two<T, T>];\n\
+                 enum R<T> = R { of: [{ a: T, b: { c: T } }] };\n\
+                 enum Box<T> = Box { of: T };";
+    let text = |place: &str, path: &str, new: &str| format!("#values.map(|v| {place}.update(|w| w{path} = {new}))");
+    for (place, path, new, expected) in [
+        (
+            "E({ a: None, b: None })",
+            ".0",
+            "{ a: Some(1), b: Some(X) }",
+            "Argument 1 of E is given a value of { a: Option<Nat>, b: Option<String> }, \
+             which does not fit its type, { a: Option<Nat>, b: Option<Nat> }",
+        ),
+        (
+            "D(Two(None, None))",
+            ".both",
+            "Two(Some(1), Some(X))",
+            "The argument both of D is given a value of Two<Option<Nat>, Option<String>>",
+        ),
+        (
+            "L[Two([], [])]",
+            "[0]",
+            "Two([1], [X])",
+            "An element of L is given a value of Two<[Nat], [String]>",
+        ),
+        (
+            "R { of: [{ a: [], b: { c: [] } }] }",
+            ".of[0]",
+            "{ a: [1], b: { c: [X] } }",
+            "The field of of R is given a value of [{ a: [Nat], b: { c: [String] } }]",
+        ),
+        (
+            "Box { of: D(Two(None, None)) }",
+            ".of.both",
+            "Two(Some(1), Some(X))",
+            "The argument both of D is given",
+        ),
+    ] {
+        let query = |x: &str| text(place, path, &new.replace('X', x));
+        let e = typed(types, "E({ a: 1, b: 1 });", &query("\"x\""), None).unwrap_err();
+        assert!(e.contains(expected), "{}: {}", query("\"x\""), e);
+        for agreeing in ["2", "2.5"] {
+            if let Err(e) = typed(types, "E({ a: 1, b: 1 });", &query(agreeing), None) {
+                panic!("{} was refused: {}", query(agreeing), e);
+            }
+        }
+    }
+    // The same holds for a value from the data.
+    let query = "#values.map(|v| v.update(|w| w.0 = { a: Some(1), b: Some(\"x\") }))";
+    let e = typed(types, "E({ a: None, b: None });", query, None).unwrap_err();
+    assert!(e.contains("Argument 1 of E is given"), "{}", e);
+}
+
+#[test]
+fn typed_a_type_that_is_not_known_stops_the_query_only_where_it_matters() {
+    // The type of the input, which holds the type of this twice, has more nodes than the limit on what is inferred.
+    let mut large = "1".to_string();
+    for _ in 0..12 {
+        large = format!("Two({large}, {large})");
+    }
+    let input = format!("Two(Pair({large}, {large}), Box {{ of: {large} }});");
+    for (text, expected) in [
+        (
+            "Pair(v.0.0, v.0.other)",
+            Some("the parts of Pair agree with each other"),
+        ),
+        (
+            "Same[v.0.0, v.0.other]",
+            Some("the parts of Same agree with each other"),
+        ),
+        (
+            "[v.0.0, v.0.other]",
+            Some("the elements of this array have a common type"),
+        ),
+        (
+            "v.update(|w| w.0.0 = v.0.other)",
+            Some("the new value fits where it goes"),
+        ),
+        (
+            "v.update(|w| w.0.0.0 = v.0.0.0)",
+            Some("the new value fits where it goes"),
+        ),
+        ("Box { of: v.0.0 }.of == v.0.0", Some("1 is a Float or a whole number")),
+        (
+            "Two(v.0.0, v.0.other).0 == v.0.0",
+            Some("1 is a Float or a whole number"),
+        ),
+        ("[v.0.0].len()", None),
+        (
+            "v.update(|w| w.1.of = v.1.of).1.of",
+            Some("the new value fits where it goes"),
+        ),
+        ("Pair(None, Some(1))", None),
+    ] {
+        let found = typed(GENERIC, &input, &format!("#values.map(|v| {})", text), None);
+        match (found, expected) {
+            (Ok(_), None) => {}
+            (Err(e), Some(expected)) => {
+                assert!(
+                    e.contains(&format!("Cannot tell whether {}", expected)),
+                    "{}: {}",
+                    text,
+                    e
+                )
+            }
+            (Ok(_), Some(_)) => panic!("{} was not stopped", text),
+            (Err(e), None) => panic!("{} was stopped: {}", text, e),
+        }
+    }
+    // What is known is still compared.
+    let e = typed(GENERIC, &input, "#values.map(|v| Pair(v.0.0, 1))", None).unwrap_err();
+    assert!(e.contains("does not fit its type, Two<_, _>"), "{}", e);
+}
+
+#[test]
+fn typed_every_use_of_a_type_that_is_not_known_is_compared() {
+    // The large part makes the type of the whole too large to work out, so that nothing is known of the small ones.
+    let mut large = "1".to_string();
+    for _ in 0..13 {
+        large = format!("Two({large}, {large})");
+    }
+    let types = "enum Two<A, B> = Two(A, B);\n\
+                 enum E<T> = E({ a: T, b: T });\n\
+                 enum D<T> = D(Two<T, T>);\n\
+                 enum F<T> = F { p: T, q?: [T] };\n\
+                 enum List<T> = Nil, Cons { head: T, tail: List<T> };\n\
+                 enum Box<T> = Empty, Box { of: T };\n\
+                 enum W<A, B, C, G> = W { n: A, s: B, big: C, e: G };";
+    let input = format!(
+        "W {{ n: Box {{ of: 1 }}, s: Box {{ of: \"a\" }}, big: {large}, \
+         e: E({{ a: Box {{ of: 1 }}, b: Box {{ of: 2 }} }}) }};"
+    );
+    for (text, told) in [
+        // One part can use the type parameter twice.
+        ("E({ a: v.n, b: v.s })", false),
+        ("D(Two(v.n, v.s))", false),
+        ("v.e.update(|w| w.0.a = Box { of: \"x\" })", false),
+        ("v.e.update(|w| w.0.a.of = \"x\")", false),
+        ("v.e.update(|w| w.0.a = v.s)", false),
+        // One value is not taken to agree with itself, so that the order of the elements makes no difference.
+        ("[v.n, v.n]", false),
+        ("[v.n, v.n, Empty]", false),
+        ("[v.n, Empty, v.n]", false),
+        ("[Empty, v.n, v.n]", false),
+        ("[Empty, v.n]", true),
+        ("[v.n, Empty]", true),
+        // The new value replaces both of the uses, but may not be of the type that they had.
+        ("v.e.update(|w| w.0 = { a: Box { of: 1 }, b: Box { of: 2 } })", false),
+        // What nothing fixes says nothing that could disagree.
+        ("Cons { head: v.n, tail: Nil }", true),
+        ("[None, Some(v.n)]", true),
+        ("E({ a: None, b: Some(v.n) })", true),
+        ("F { p: v.n, q: [] }", true),
+        // What was not changed is not compared with itself.
+        ("{ x: 1, e: v.e }.update(|w| w.x = 2)", true),
+        ("Two(1, v.e).update(|w| w.0 = 2)", true),
+    ] {
+        let found = typed(types, &input, &format!("#values.map(|v| {})", text), None);
+        match (found, told) {
+            (Ok(_), true) => {}
+            (Err(e), false) => assert!(e.contains("Cannot tell whether"), "{}: {}", text, e),
+            (found, _) => panic!("{} gave {:?}", text, found),
+        }
+    }
+}
+
+#[test]
+fn an_update_deep_in_a_type_that_grows_does_not_double_the_work_at_each_level() {
+    crate::test_support::on_a_main_sized_stack(|| {
+        // The type of each level has that of the one above it twice.
+        let types = "enum E<T> = Stop, Step(E<{ a: T, b: T }>, n: Nat);";
+        let depth = 60;
+        let value = format!("{}Stop{}", "Step(".repeat(depth), ", 1)".repeat(depth));
+        let place = ".0".repeat(depth - 1);
+        for (path, new, last) in [
+            (".n", "7", "Step(Stop, 7)"),
+            (".0", "Step(Stop, 3)", "Step(Step(Stop, 3), 1)"),
+        ] {
+            let text = format!("#values.map(|v| {}.update(|w| w{}{} = {}))", value, place, path, new);
+            let found = typed(types, "1;", &text, None).expect("the update fits");
+            assert!(found.contains(last), "{}", found);
+        }
+    });
+}
+
+#[test]
+fn a_value_whose_type_is_too_large_gives_what_it_gives_otherwise_or_cannot_tell() {
+    let mut large = "1".to_string();
+    for _ in 0..13 {
+        large = format!("Two({large}, {large})");
+    }
+    let types = "enum Two<A, B> = Two(A, B);\n\
+                 enum Pair<T> = Pair(T, other: T);\n\
+                 enum Box<T> = Empty, Box { of: T };\n\
+                 enum C = C { x: Box<Nat> }, K(Box<Nat>), A[Box<Nat>];\n\
+                 enum W<P, Q, F, G> = W { p: P, q: Q, f: F, n: Nat, big: G };";
+    let input = |big: &str| {
+        format!(
+            "W {{ p: Pair(Empty, Box {{ of: 1 }}), q: Pair(Empty, Box {{ of: \"a\" }}), \
+             f: [1, 2.5], n: 1, big: {big} }};"
+        )
+    };
+    let (small, large) = (input("1"), input(&large));
+    // What each gives if the type is small, or `None` if it is refused. With the large one, the query is stopped.
+    for (text, expected) in [
+        // The `1` is a Float, which its text does not tell.
+        ("v.f[0] / 2", Some("0.5")),
+        ("v.f[0] + 1", Some("2.0")),
+        ("-v.f[0]", Some("-1.0")),
+        ("v.f[0] < 1.5", Some("true")),
+        ("[v.f[0], 2.5]", Some("[1, 2.5]")),
+        ("if true then v.f[0] else 2.5 endif", Some("1")),
+        ("v.f[0] == v.n", None),
+        ("[v.f[0], v.n]", None),
+        // The type of an `Empty` may be fixed by what is beside it in the data.
+        ("[v.p.0, v.q.0]", None),
+        ("Pair(v.p.0, v.q.0)", None),
+        ("C { x: v.p.0 }", Some("C { x: Empty }")),
+        ("C { x: v.q.0 }", None),
+        ("K(v.q.0)", None),
+        ("A[v.q.0]", None),
+        ("{ x: Box { of: 1 } }.update(|w| w.x = v.q.0)", None),
+        ("K(Empty).update(|w| w.0 = v.q.0)", None),
+        ("v.p.update(|w| w.other.of = 2)", Some("Pair(Empty, Box { of: 2 })")),
+        ("v.update(|w| w.p = v.q).n", None),
+    ] {
+        let query = format!("#values.map(|v| {})", text);
+        match (typed(types, &small, &query, None), expected) {
+            (Ok(found), Some(expected)) => assert_eq!(found.trim(), format!("{};", expected), "{}", text),
+            (Err(e), None) => assert!(!e.contains("Cannot tell whether"), "{}: {}", text, e),
+            (found, _) => panic!("{} gave {:?}", text, found),
+        }
+        let e = typed(types, &large, &query, None).expect_err(text);
+        assert!(e.contains("Cannot tell whether"), "{}: {}", text, e);
+    }
+    // These do not depend on what is not known.
+    for (text, expected) in [
+        ("v.f[1] / 2", "1.25"),
+        ("v.n / 2", "0"),
+        ("v.f", "[1, 2.5]"),
+        ("[v.f[0]].len()", "1"),
+        ("v.update(|w| w.n = 2).n", "2"),
+        ("K(Empty).update(|w| w.0 = Box { of: 2 })", "K(Box { of: 2 })"),
+        // A cast gives a number its type, even if the text does not change.
+        ("v.f[0] as Nat", "1"),
+        ("(v.f[0] as Nat) / 2", "0"),
+        ("(v.f[0] as Float) / 2", "0.5"),
+        ("(v.f[0] as Nat) == v.n", "true"),
+        ("[v.f[0] as Nat, v.n]", "[1, 1]"),
+    ] {
+        for input in [&small, &large] {
+            let found = typed(types, input, &format!("#values.map(|v| {})", text), None).expect(text);
+            assert_eq!(found.trim(), format!("{};", expected), "{}", text);
+        }
+    }
+    // A value that is not of an enum is no different.
+    let input = format!("{{ f: [1, 2.5], big: {} }};", large.trim_end_matches(';'));
+    let e = typed(types, &input, "#values.map(|v| v.f[0] / 2)", None).unwrap_err();
+    assert!(
+        e.contains("Cannot tell whether 1 is a Float or a whole number"),
+        "{}",
+        e
+    );
+}
+
+#[test]
+fn a_whole_number_is_exact_as_a_float() {
+    let types = "enum N = N { n: Nat, m: Nat, i: Int, f: Float };";
+    // The first is not held exactly by an `f64`, which would make it the second.
+    let input = "N { n: 9007199254740993, m: 9007199254740992, i: -9007199254740993, f: 9007199254740993 };";
+    for (text, expected) in [
+        ("v.n as Float", "9007199254740993.0"),
+        ("v.i as Float", "-9007199254740993.0"),
+        ("(v.n as Float) as Nat", "9007199254740993"),
+        ("v.f == v.n as Float", "true"),
+        ("v.f == v.m as Float", "false"),
+        ("(v.n as Float) == (v.m as Float)", "false"),
+        ("v.f == 9007199254740993", "true"),
+        ("v.f == 9007199254740992", "false"),
+        ("v.f > 9007199254740992", "true"),
+        // Arithmetic is that of an `f64`, as it is for any other Float.
+        ("(v.n as Float) + 0.0", "9007199254740992.0"),
+    ] {
+        for type_name in [None, Some("N")] {
+            let found = typed(types, input, &format!("#values.map(|v| {})", text), type_name).expect(text);
+            assert_eq!(found.trim(), format!("{};", expected), "{}", text);
+        }
+    }
+}
+
+#[test]
+fn a_number_too_large_for_arithmetic_is_an_error_at_that_number() {
+    let large = format!("1{}", "0".repeat(400));
+    let types = "enum N = N { n: Nat, f: Float };";
+    let run = |f: &str, text: &str| {
+        let query = format!("#values.map(|v| {})", text);
+        typed(types, &format!("N {{ n: {}, f: {} }};", large, f), &query, None)
+    };
+    for literal in [large.clone(), format!("{}.0", large)] {
+        for text in [format!("v.f + {}", literal), format!("{} + v.f", literal)] {
+            let e = run("1.5", &text).unwrap_err();
+            assert!(e.contains("too large to be a Float (<query>"), "{}", e);
+        }
+        let found = run("1.5", &format!("v.f < {}", literal)).expect("a comparison is exact");
+        assert_eq!(found.trim(), "true;");
+    }
+    let e = run("1.5", "1.5 + (v.n as Float)").unwrap_err();
+    assert!(e.contains("too large to be a Float") && !e.contains("<query>"), "{}", e);
+    assert!(run(&large, "v.f == v.n as Float")
+        .expect("both are exact")
+        .contains("true"));
+}
+
+#[test]
+fn a_where_is_not_stopped_by_a_type_that_is_too_large() {
+    let mut large = "1".to_string();
+    for _ in 0..13 {
+        large = format!("Two({large}, {large})");
+    }
+    let types = "enum Two<A, B> = Two(A, B); enum Pair<T> = Pair(T, other: T) where self == Pair(self.0, other);";
+    let found = typed(types, &format!("Pair({large}, {large});"), "#values.count()", None);
+    assert_eq!(found.expect("the clause holds").trim(), "1;");
+}
+
+#[test]
+fn typed_values_that_share_their_parts_do_not_double_the_work_at_each_level() {
+    crate::test_support::on_a_main_sized_stack(|| {
+        for (built, last) in [
+            ("Two(x, x)", "x"),
+            ("Pair(Two(x, x), Two(x, x))", "x == x"),
+            ("Two([x, x], x)", "[x, x, 1]"),
+            ("Two(x, x)", "x.0"),
+            ("Two({ a: x, b: x }, x)", "x.0.a"),
+        ] {
+            let mut text = last.to_string();
+            for _ in 0..40 {
+                text = format!("match {} with x => {} endmatch", built, text);
+            }
+            // There are no values, so that only the check is run, and the last of them is refused.
+            let result = typed(GENERIC, "", &format!("#values.map(|x| {})", text), Some("V"));
+            assert_eq!(result.is_err(), last.ends_with("1]"), "{:?}", result);
+        }
+        // Two values that are built alike have types that are equal but are not shared with each other.
+        for last in [
+            "x == y",
+            "[x, y]",
+            "[x].contains(y)",
+            "Pair(x, y).other",
+            "if true then x else y endif",
+            "(if true then x else y endif).0",
+            "x.update(|w| w.0 = y.0)",
+        ] {
+            let mut text = last.to_string();
+            for name in ["y", "x"] {
+                for level in (0..40).rev() {
+                    let built = if level == 0 {
+                        "v.n".to_string()
+                    } else {
+                        format!("Two({0}, {0})", name)
+                    };
+                    text = format!("match {} with {} => {} endmatch", built, name, text);
+                }
+            }
+            let result = typed(GENERIC, "", &format!("#values.map(|v| {})", text), Some("V"));
+            assert!(result.is_ok(), "{}: {:?}", last, result);
+        }
+    });
+}
+
+#[test]
+fn an_untyped_update_leaves_no_type_that_is_not_right() {
+    for text in [
+        "[1].get(0).update(|o| o.0 = 1.5).unwrap_or(0) / 2",
+        "#values.next().update(|o| o.0 = 1.5).unwrap_or(0) / 2",
+    ] {
+        assert_eq!(ok("1;", text).trim(), "0.75;", "{}", text);
+    }
+}
+
+#[test]
+fn a_whole_number_in_a_float_field_is_not_an_index_or_a_count() {
+    let types = "enum Pair<T> = Pair(T, other: T);\nenum V = V { n: Nat, x: Float };";
+    let run = |text: &str| typed(types, "V { n: 1, x: 2 };", &format!("#values.map(|v| {})", text), None);
+    for number in ["v.x", "Pair(v.n, v.x).0"] {
+        for text in [
+            format!("[1, 2, 3][{}]", number),
+            format!("[1, 2, 3].get({})", number),
+            format!("[1, 2, 3].iter().take({}).collect()", number),
+            format!("Date@\"2026-01-01\".add_days({})", number),
+        ] {
+            let e = run(&text).unwrap_err();
+            assert!(e.contains("and this is a Float"), "{}: {}", text, e);
+        }
+    }
+    assert_eq!(run("[1, 2, 3][v.x as Nat]").unwrap().trim(), "3;");
+    assert_eq!(
+        run("Date@\"2026-01-01\".add_days(v.n)").unwrap().trim(),
+        "Date@\"2026-01-02\";"
+    );
+}
+
+#[test]
+fn branches_whose_numbers_differ_inside_are_refused() {
+    let types = "enum V = V { n: Nat, x: Float, s: String };";
+    // There are no values, so that only the check before the run is made.
+    let run = |text: &str| typed(types, "", &format!("#values.map(|v| {})", text), Some("V"));
+    for (a, b) in [
+        ("[v.n]", "[2.5]"),
+        ("[v.n]", "[v.x]"),
+        ("[1]", "[v.x]"),
+        ("Some(v.n)", "Some(v.x)"),
+        ("{ a: v.n }", "{ a: v.x }"),
+    ] {
+        let e = run(&format!("if true then {} else {} endif", a, b)).unwrap_err();
+        assert!(e.contains("The branches give") && e.contains("no common type"), "{}", e);
+        let e = run(&format!("match v.n {{ 1 => {}, _ => {} }}", a, b)).unwrap_err();
+        assert!(e.contains("The arms give") && e.contains("no common type"), "{}", e);
+    }
+    for (a, b) in [
+        ("1", "v.x"),
+        ("[v.n]", "[1]"),
+        ("[]", "[v.x]"),
+        ("null", "Some(v.x)"),
+        ("None", "null"),
+    ] {
+        run(&format!("if true then {} else {} endif", a, b)).unwrap_or_else(|e| panic!("{} and {}: {}", a, b, e));
+    }
+}
+
+#[test]
+fn null_has_the_type_of_none_before_the_query_runs() {
+    for none in ["None", "null"] {
+        let text = format!(
+            "#values.map(|v| Pair(Pair({}, Some(1)), Pair(Some(\"a\"), Some(\"a\"))))",
+            none
+        );
+        let e = typed(GENERIC, "", &text, Some("V")).unwrap_err();
+        assert!(e.contains("does not fit its type"), "{}", e);
+    }
+}
+
+#[test]
+fn a_const_in_a_value_whose_type_is_too_large_does_not_tell_its_kind() {
+    let mut large = "1".to_string();
+    for _ in 0..13 {
+        large = format!("Two({large}, {large})");
+    }
+    let types = "const one: Nat = 1;\nconst half: Float = 0.5;\n\
+                 enum Two<A, B> = Two(A, B);\nenum C<F, G> = C { f: F, big: G };";
+    let options = crate::CheckOptions {
+        allow_refs: true,
+        ..Default::default()
+    };
+    let run = |big: &str, text: &str| {
+        let input = format!("C {{ f: [one, 2.5, half], big: {} }};", big);
+        typed_with(types, &input, &format!("#values.map(|v| {})", text), None, &options)
+    };
+    // The const is a Float here, because of the `2.5` beside it.
+    assert_eq!(run("1", "v.f[0] / 2").unwrap().trim(), "0.5;");
+    let e = run(&large, "v.f[0] / 2").unwrap_err();
+    assert!(e.contains("Cannot tell whether 1 is a Float"), "{}", e);
+    for (text, expected) in [("v.f[0]", "one;"), ("v.f[2] / 2", "0.25;"), ("one / 2", "0;")] {
+        for big in ["1", &large] {
+            assert_eq!(run(big, text).unwrap().trim(), expected, "{}", text);
+        }
+    }
+}
+
+#[test]
+fn a_where_cannot_build_a_generic_constructor_whose_parts_disagree() {
+    let types = |clause: &str| {
+        format!(
+            "enum May<T> = No, Yes(T); enum Pair<T> = Pair(T, other: T) where {};",
+            clause
+        )
+    };
+    for clause in ["Yes(1) != Yes(\"a\")", "self != Pair(self.0, 1)"] {
+        assert_eq!(types_errors(&types(clause)).len(), 1, "{}", clause);
+    }
+    for clause in [
+        "self == Pair(other, self.0)",
+        "Yes(other) != No",
+        "Pair(1, 2) != Pair(2, 1)",
+    ] {
+        assert_eq!(types_errors(&types(clause)), Vec::<String>::new(), "{}", clause);
+    }
+}
+
 #[test]
 fn typed_an_argument_that_is_not_optional_must_be_given() {
     let types = "enum E = E(a?: Nat, b: Nat, c?: Nat);";
@@ -1845,27 +2640,27 @@ fn the_parts_of_a_const_are_bound_with_its_type() {
 #[test]
 fn collected_elements_have_the_join_of_their_types() {
     // An [Int] and a [Float] make a [[Float]], as they would in the types, so the Int is read as a Float and a Float
-    // with the text of a whole number is not read as a Nat.
+    // with the text of a whole number is not read as a Nat. With `--type`, the branches would be refused.
     let types = "enum R = R { ints: [Int], floats: [Float], choose: Bool };";
     let input = "R { ints: [+1], floats: [1.5], choose: true };\nR { ints: [+1], floats: [1.5], choose: false };";
     let query = "#values.map(|r| if r.choose then r.ints else r.floats endif).collect().iter()\
                  .flat_map(|a| a.iter()).map(|n| n + 1)";
-    assert_eq!(typed(types, input, query, Some("R")).unwrap(), "2.0; 2.5;");
+    assert_eq!(typed(types, input, query, None).unwrap(), "2.0; 2.5;");
     let whole = "R { ints: [+1], floats: [5], choose: true };\nR { ints: [+1], floats: [5], choose: false };";
     let halves = "#values.map(|r| if r.choose then r.ints else r.floats endif).collect().iter()\
                   .flat_map(|a| a.iter()).map(|n| n / 2)";
-    assert_eq!(typed(types, whole, halves, Some("R")).unwrap(), "0.5; 2.5;");
+    assert_eq!(typed(types, whole, halves, None).unwrap(), "0.5; 2.5;");
 }
 
 #[test]
 fn collected_records_join_their_fields_by_name() {
     // The fields of the two records are declared in different orders, and are paired by name, so the join is
-    // { x: Float, y: Float } and the Int is read as a Float.
+    // { x: Float, y: Float } and the Int is read as a Float. With `--type`, the branches would be refused.
     let types = "enum R = R { p: { x: Int, y: Int }, q: { y: Float, x: Float }, choose: Bool };";
     let input = "R { p: { x: +1, y: +1 }, q: { y: 1.5, x: 5 }, choose: true };\n\
                  R { p: { x: +1, y: +1 }, q: { y: 1.5, x: 5 }, choose: false };";
     let query = "#values.map(|r| if r.choose then r.p else r.q endif).collect().iter().map(|v| v.x / 2)";
-    assert_eq!(typed(types, input, query, Some("R")).unwrap(), "0.5; 2.5;");
+    assert_eq!(typed(types, input, query, None).unwrap(), "0.5; 2.5;");
 }
 
 #[test]

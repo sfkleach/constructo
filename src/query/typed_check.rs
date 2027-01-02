@@ -13,9 +13,9 @@ use super::number::kind_of;
 use super::parser::QUERY_NAME;
 use super::syntax::*;
 use super::temporal;
-use super::types::{agree, compatible};
-use super::types::{known, Types};
-use crate::ast::{Argument, EnumDecl, Value, ValueKind, Variant, VariantBody};
+use super::types::{agree, compatible, is_open, known, number_type, open, type_name, unites, written};
+use super::types::{shared_pair, written_type, Agreement, Compared, SharedPair, TypeArguments, Types};
+use crate::ast::{Argument, EnumDecl, Type, Value, ValueKind, Variant, VariantBody};
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::typecheck::{bind_arguments, TemporalType, Ty};
 use std::collections::HashMap;
@@ -63,6 +63,11 @@ fn ty_text(ty: &Ty) -> String {
             None => "a type that is not known".to_string(),
         },
     }
+}
+
+/// A type with its type arguments, elements and fields, where `ty_text` would not tell two types apart.
+fn full_text(ty: &Ty) -> String {
+    type_name(ty).replace(OPAQUE, "")
 }
 
 /// Checks a typed query, whose constructor names have been resolved, given the type of every value if it is known.
@@ -118,7 +123,7 @@ struct Checker<'t> {
     own: Option<String>,
 }
 
-impl Checker<'_> {
+impl<'t> Checker<'t> {
     /// The type of a field of a value of a type. It is an error if no constructor of the type has the field. The type
     /// is known if every constructor that has the field gives it the same type.
     fn field(&self, ty: &Ty, name: &str, pos: Pos) -> R<Option<Ty>> {
@@ -323,7 +328,11 @@ impl Checker<'_> {
             ExprKind::Values => Ok(TK::Iter(self.target.clone())),
             ExprKind::Var(name) => val(match self.scope.iter().rev().find(|(n, _)| n == name) {
                 Some((_, ty)) => ty.clone(),
-                None => matches!(name.as_str(), "true" | "false").then(bool_type),
+                None => match name.as_str() {
+                    "true" | "false" => Some(bool_type()),
+                    "null" => Some(option_of(open())),
+                    _ => None,
+                },
             }),
             ExprKind::Const(name) => val(self.types.constant(name).and_then(|(_, ty)| ty.clone())),
             ExprKind::Lit(lit) => val(Some(match lit {
@@ -333,8 +342,8 @@ impl Checker<'_> {
                 _ => return val(None),
             })),
             ExprKind::Ctor { name, body } => {
-                self.built(name, body.as_ref(), pos)?;
-                val(self.types.ctor_type(name, None))
+                let arguments = self.built(name, body.as_ref(), pos)?;
+                val(arguments.map(|arguments| enclosing(arguments.finish())))
             }
             ExprKind::Record { fields, base } => {
                 let mut types = Vec::new();
@@ -346,16 +355,21 @@ impl Checker<'_> {
                     wanted("..", "a record", base, &ty, |f| f == Fixed::Record)?;
                     return val(None);
                 }
-                val((types.len() == fields.len()).then(|| Ty::Record(std::rc::Rc::new(types))))
+                val((types.len() == fields.len()).then(|| enclosing(Ty::Record(std::rc::Rc::new(types)))))
             }
             ExprKind::Array(items) => {
                 let mut found = Vec::new();
                 for item in items {
                     found.push((item, self.value(item)?));
                 }
-                agreeing("The elements of an array are", &found)?;
-                let element = branch_type(&found);
-                val(element.map(|t| Ty::Array(std::rc::Rc::new(t))))
+                agreeing("The elements of an array are", &found, together)?;
+                // Nothing fixes the type of the elements of an empty array.
+                let element = if items.is_empty() {
+                    Some(open())
+                } else {
+                    element_type(&found)
+                };
+                val(element.map(|t| enclosing(Ty::Array(std::rc::Rc::new(t)))))
             }
             ExprKind::Field(of, name) => match self.value(of)? {
                 Some(ty) => val(match self.own_variant(of) {
@@ -414,7 +428,7 @@ impl Checker<'_> {
                     found.push((then, self.value(then)?));
                 }
                 found.push((&**otherwise, self.value(otherwise)?));
-                agreeing("The branches give", &found)?;
+                agreeing("The branches give", &found, equated)?;
                 val(branch_type(&found))
             }
             ExprKind::Match { scrutinee, arms } => {
@@ -433,7 +447,7 @@ impl Checker<'_> {
                 if let Some(ty) = &ty {
                     self.exhaustive(ty, arms, pos)?;
                 }
-                agreeing("The arms give", &found)?;
+                agreeing("The arms give", &found, equated)?;
                 val(branch_type(&found))
             }
             ExprKind::Matches(subject, pattern) => {
@@ -449,11 +463,13 @@ impl Checker<'_> {
 
     /// Checks a constructor that the query builds a value with: it has the form that it is declared with, every part
     /// that the declaration requires and no other, and each part fits its type, as far as the types tell. The messages
-    /// about the form and the count are those of `check`.
+    /// about the form and the count are those of `check`. What it gives is the type arguments of the value, on which
+    /// the parts must agree, or `None` if the constructor is not declared.
     #[inline(never)]
-    fn built(&mut self, name: &str, body: Option<&CtorBody>, pos: Pos) -> R<()> {
+    fn built(&mut self, name: &str, body: Option<&CtorBody>, pos: Pos) -> R<Option<TypeArguments<'t>>> {
         let types = self.types;
         let declared = types.ctor(name).map(|(_, variant)| &variant.body);
+        let mut arguments = types.ctor(name).map(|(decl, _)| TypeArguments::new(decl));
         let takes = |form: &str| fail(pos, format!("Constructor {} takes {}", shown(name), form));
         match (declared, body) {
             (Some(VariantBody::Unit), Some(_)) => return takes("no fields"),
@@ -469,23 +485,27 @@ impl Checker<'_> {
             _ => {}
         }
         match body {
-            None => Ok(()),
+            None => {}
             Some(CtorBody::Record { fields, base }) => {
+                let of = match declared {
+                    Some(VariantBody::Record(of)) => of.as_slice(),
+                    _ => &[],
+                };
                 let declared = types.ctor_fields(name, None);
                 for f in fields {
                     let ty = match &declared {
-                        Some(declared) => match declared.iter().find(|(n, _)| *n == f.name) {
-                            Some((_, ty)) => Some(ty),
+                        Some(declared) => match declared.iter().zip(of).find(|((n, _), _)| *n == f.name) {
+                            Some(((_, ty), of)) => Some((ty, &of.ty)),
                             None => return fail(f.pos, format!("{} has no field {}", shown(name), f.name)),
                         },
                         None => None,
                     };
-                    self.part_fits(name, Part::Field(&f.name), &f.value, ty)?;
+                    self.part_fits(name, Part::Field(&f.name), &f.value, ty, &mut arguments)?;
                 }
                 if let Some(base) = base {
                     // The fields that are not given are those of the base, which must be of the same enum. Its type
-                    // does not tell which constructor of the enum it is, so that is left to the evaluator. Nor are the
-                    // type arguments compared, since the fields that are given may change them.
+                    // does not tell which constructor of the enum it is, so that is left to the evaluator. Its type
+                    // arguments count only for the fields that it supplies, since those that are given may change them.
                     let found = self.value(base)?;
                     let of_enum = match (&found, types.ctor(name)) {
                         (Some(Ty::Enum(of, _)), Some((decl, _))) => *of == decl.name,
@@ -495,20 +515,37 @@ impl Checker<'_> {
                     if !of_enum {
                         return fail(base.pos, not_a_base(shown(name), &a_value(base, &found)));
                     }
-                    return Ok(());
+                    let supplied = types.ctor_fields(name, found.as_ref()).unwrap_or_default();
+                    for ((field, ty), of) in supplied.into_iter().zip(of) {
+                        if fields.iter().any(|f| f.name == field) {
+                            continue;
+                        }
+                        if let Err(wanted) = arguments.as_mut().map_or(Ok(()), |a| a.add(&of.ty, Some(&ty))) {
+                            let given = in_full(base, &Some(ty));
+                            return fail(
+                                base.pos,
+                                does_not_fit(shown(name), Part::Field(&field), &given, &wanted),
+                            );
+                        }
+                    }
+                    return Ok(arguments);
                 }
                 let optional = types.optional_fields(name, None);
                 let missing = declared.iter().flatten().find(|(n, _)| {
                     fields.iter().all(|f| f.name != *n) && optional.iter().all(|(left_out, _)| left_out != n)
                 });
-                match missing {
-                    Some((field, _)) => fail(pos, format!("Missing field {} in {}", field, shown(name))),
-                    None => Ok(()),
+                if let Some((field, _)) = missing {
+                    return fail(pos, format!("Missing field {} in {}", field, shown(name)));
                 }
             }
             Some(CtorBody::Tuple(args)) => {
                 let Some((params, tys)) = types.tuple_params(name, None) else {
-                    return args.iter().try_for_each(|a| self.value(&a.value).map(|_| ()));
+                    args.iter().try_for_each(|a| self.value(&a.value).map(|_| ()))?;
+                    return Ok(arguments);
+                };
+                let of = match declared {
+                    Some(VariantBody::Tuple(of)) => of.as_slice(),
+                    _ => &[],
                 };
                 for a in args {
                     if let Some(n) = a.name.as_deref() {
@@ -533,27 +570,45 @@ impl Checker<'_> {
                     bind_arguments(pos, shown(name), &params, &shapes).or_else(|e| fail(e.pos, e.message))?;
                 for (a, index) in args.iter().zip(targets) {
                     let part = Part::Argument(params[index].name.as_deref(), index);
-                    self.part_fits(name, part, &a.value, Some(&tys[index]))?;
+                    self.part_fits(name, part, &a.value, Some((&tys[index], &of[index].ty)), &mut arguments)?;
                 }
-                Ok(())
             }
             Some(CtorBody::Array(items)) => {
                 let element = types.ctor_element(name, None);
-                items
-                    .iter()
-                    .try_for_each(|item| self.part_fits(name, Part::Element, item, element.as_ref()))
+                let of = match declared {
+                    Some(VariantBody::Array(of)) => Some(of),
+                    _ => None,
+                };
+                for item in items {
+                    self.part_fits(name, Part::Element, item, element.as_ref().zip(of), &mut arguments)?;
+                }
             }
         }
+        Ok(arguments)
     }
 
-    /// Checks a part of a constructor, and that it fits the type that the part is declared with, if that is known.
-    fn part_fits(&mut self, ctor: &str, part: Part, given: &Expr, declared: Option<&Ty>) -> R<()> {
-        let found = self.value(given)?;
-        match declared {
-            Some(at) if !self.fits(given, at) => {
-                fail(given.pos, does_not_fit(shown(ctor), part, &a_value(given, &found), at))
-            }
-            _ => Ok(()),
+    /// Checks a part of a constructor, and that it fits the type that the part is declared with, if that is known. The
+    /// type is given both with its type parameters not known and as it is declared, and what the part says of them must
+    /// agree with what the parts before it said.
+    fn part_fits(
+        &mut self,
+        ctor: &str,
+        part: Part,
+        given: &Expr,
+        declared: Option<(&Ty, &Type)>,
+        arguments: &mut Option<TypeArguments>,
+    ) -> R<()> {
+        let found = self.part(given)?;
+        let Some((at, of)) = declared else { return Ok(()) };
+        if !self.fits(given, at) {
+            return fail(given.pos, does_not_fit(shown(ctor), part, &a_value(given, &found), at));
+        }
+        match arguments.as_mut().map_or(Ok(()), |a| a.add(of, found.as_ref())) {
+            Ok(()) => Ok(()),
+            Err(wanted) => fail(
+                given.pos,
+                does_not_fit(shown(ctor), part, &in_full(given, &found), &wanted),
+            ),
         }
     }
 
@@ -622,10 +677,16 @@ impl Checker<'_> {
                 let mut found = Vec::new();
                 for item in items {
                     let ty = self.value(item)?;
-                    equated(&format!("{} is given", symbol), item.pos, (x, &of), (item, &ty))?;
+                    together(&format!("{} is given", symbol), item.pos, (x, &of), (item, &ty))?;
                     found.push((item, ty));
                 }
-                agreeing("The elements of an array are", &found)?;
+                agreeing("The elements of an array are", &found, together)?;
+                // The elements have one type, which their numbers have been widened to, and no element is compared as
+                // it is written: `[1, 2]` is a `[Nat]`, whatever is looked for in it.
+                if let (Some(element), Some(first)) = (element_type(&found), items.first()) {
+                    let element = Some(plain(&element));
+                    equated(&format!("{} is given", symbol), first.pos, (x, &of), (set, &element))?;
+                }
             }
             _ => {
                 // Only an array, or a constructor with an array for its body, is on the right of an `in`.
@@ -989,7 +1050,7 @@ impl Checker<'_> {
                 (ExprKind::Lit(Lit::Float(_)), _) => "a Float".to_string(),
                 (ExprKind::Record { .. }, _) => "a record".to_string(),
                 (ExprKind::Array(_), _) => "an array".to_string(),
-                (_, Some(new)) => ty_text(new),
+                (_, Some(_)) => in_full(value, &new),
                 (_, None) => "a value".to_string(),
             };
             return fail(
@@ -1415,25 +1476,6 @@ fn fixed_of(ty: &Ty) -> Option<Fixed> {
     })
 }
 
-/// The type of a number that is written, whose kind adapts to the one that it meets. It is kept as a parameter, which
-/// counts as a type that is not known wherever the kind does not matter. No name in a types file can start with `#`.
-fn written_type(kind: NumKind) -> Ty {
-    Ty::Param(format!("#{}", ty_text(&number_type(kind))))
-}
-
-/// The kind of a written number, if the type is that of one.
-fn written(ty: &Ty) -> Option<NumKind> {
-    match ty {
-        Ty::Param(name) => match name.as_str() {
-            "#Nat" => Some(NumKind::Nat),
-            "#Int" => Some(NumKind::Int),
-            "#Float" => Some(NumKind::Float),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 /// Whether a type says anything about its values.
 fn telling(ty: &Ty) -> bool {
     known(ty) || written(ty).is_some()
@@ -1444,8 +1486,26 @@ fn plain(ty: &Ty) -> Ty {
     written(ty).map_or_else(|| ty.clone(), number_type)
 }
 
+/// The type of a value that has just been built from its parts. A written number that is one of them has the kind that
+/// it is written as from then on, unless another part or the declaration made it wider: `Some(1)` is an `Option<Nat>`
+/// wherever it is used, since nothing in it asks for another kind. What is inside the parts was settled when they were
+/// built.
+fn enclosing(ty: Ty) -> Ty {
+    use std::rc::Rc;
+    match ty {
+        Ty::Array(element) => Ty::Array(Rc::new(plain(&element))),
+        Ty::Record(fields) => Ty::Record(Rc::new(fields.iter().map(|(n, t)| (n.clone(), plain(t))).collect())),
+        Ty::Enum(name, args) => Ty::Enum(name, Rc::new(args.iter().map(plain).collect())),
+        ty => ty,
+    }
+}
+
 /// Whether the written numbers inside two types can each be of the kind that the other type has in its place.
 fn literals_fit(a: &Ty, b: &Ty) -> bool {
+    literals_fit_in(a, b, &mut Compared::default())
+}
+
+fn literals_fit_in<'t>(a: &'t Ty, b: &'t Ty, done: &mut Compared<'t>) -> bool {
     let number = |ty: &Ty| match ty {
         Ty::Nat => Some(NumKind::Nat),
         Ty::Int => Some(NumKind::Int),
@@ -1456,50 +1516,85 @@ fn literals_fit(a: &Ty, b: &Ty) -> bool {
         (Some(_), Some(_)) => true,
         (Some(k), None) => !known(b) || number(b).is_some_and(|l| compatible_numbers(k, true, l, false)),
         (None, Some(l)) => !known(a) || number(a).is_some_and(|k| compatible_numbers(k, false, l, true)),
+        (None, None) if shared(a, b) || done.already(a, b) => true,
         (None, None) => match (a, b) {
-            (Ty::Array(x), Ty::Array(y)) => literals_fit(x, y),
+            (Ty::Array(x), Ty::Array(y)) => literals_fit_in(x, y, done),
             (Ty::Record(xs), Ty::Record(ys)) => xs
                 .iter()
-                .all(|(n, x)| ys.iter().all(|(m, y)| n != m || literals_fit(x, y))),
-            (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs.iter().zip(ys.iter()).all(|(x, y)| literals_fit(x, y)),
+                .all(|(n, x)| ys.iter().all(|(m, y)| n != m || literals_fit_in(x, y, done))),
+            (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs.iter().zip(ys.iter()).all(|(x, y)| literals_fit_in(x, y, done)),
             _ => true,
         },
     }
 }
 
+/// Whether two types are the same because they share their parts. Such types are not looked into, since a type such as
+/// that of `Two(x, x)`, nested through the patterns of a `match`, would double the work at each level.
+fn shared(a: &Ty, b: &Ty) -> bool {
+    use std::rc::Rc;
+    match (a, b) {
+        (Ty::Array(x), Ty::Array(y)) => Rc::ptr_eq(x, y),
+        (Ty::Record(x), Ty::Record(y)) => Rc::ptr_eq(x, y),
+        (Ty::Enum(n, x), Ty::Enum(m, y)) => n == m && Rc::ptr_eq(x, y),
+        _ => false,
+    }
+}
+
 /// Whether two types are the same, written numbers included.
 fn identical(a: &Ty, b: &Ty) -> bool {
+    identical_parts(a, b, &mut Compared::default())
+}
+
+fn identical_parts<'t>(a: &'t Ty, b: &'t Ty, done: &mut Compared<'t>) -> bool {
     match (a, b) {
-        (Ty::Array(x), Ty::Array(y)) => identical(x, y),
+        _ if shared(a, b) || done.already(a, b) => true,
+        (Ty::Array(x), Ty::Array(y)) => identical_parts(x, y, done),
         (Ty::Record(xs), Ty::Record(ys)) => {
             xs.len() == ys.len()
                 && xs
                     .iter()
                     .zip(ys.iter())
-                    .all(|((n, x), (m, y))| n == m && identical(x, y))
+                    .all(|((n, x), (m, y))| n == m && identical_parts(x, y, done))
         }
         (Ty::Enum(n, xs), Ty::Enum(m, ys)) => {
-            n == m && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| identical(x, y))
+            n == m && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| identical_parts(x, y, done))
         }
         _ => written(a).map_or_else(|| same(a, b), |kind| written(b) == Some(kind)),
     }
 }
 
 /// The type that has room for the values of two types: a written number takes the kind of a number that it meets, and
-/// of two written numbers the wider kind is kept.
+/// of two written numbers the wider kind is kept. An open type gives way to the other. There is none if numbers of
+/// different kinds meet, even inside the types, since what is known of a branch has to hold whichever is taken.
 fn merge(a: &Ty, b: &Ty) -> Option<Ty> {
+    merge_parts(a, b, &mut HashMap::new())
+}
+
+/// Merges two types as `merge` does. `done` has the pairs of shared parts so far.
+fn merge_parts<'t>(a: &'t Ty, b: &'t Ty, done: &mut HashMap<SharedPair<'t>, Ty>) -> Option<Ty> {
     use std::rc::Rc;
-    match (written(a), written(b)) {
+    if is_open(a) {
+        return Some(b.clone());
+    }
+    if is_open(b) || shared(a, b) {
+        return Some(a.clone());
+    }
+    let pair = shared_pair(a, b);
+    if let Some(merged) = pair.and_then(|pair| done.get(&pair)) {
+        return Some(merged.clone());
+    }
+    let number = |ty: &Ty| matches!(ty, Ty::Nat | Ty::Int | Ty::Float);
+    let merged = match (written(a), written(b)) {
         (Some(x), Some(y)) => Some(written_type(if widens(x, y) { y } else { x })),
-        (Some(_), None) => matches!(b, Ty::Nat | Ty::Int | Ty::Float).then(|| b.clone()),
-        (None, Some(_)) => matches!(a, Ty::Nat | Ty::Int | Ty::Float).then(|| a.clone()),
+        (Some(_), None) => (number(b) && literals_fit(a, b)).then(|| b.clone()),
+        (None, Some(_)) => (number(a) && literals_fit(a, b)).then(|| a.clone()),
         (None, None) => match (a, b) {
-            (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(Rc::new(merge(x, y)?))),
+            (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(Rc::new(merge_parts(x, y, done)?))),
             (Ty::Record(xs), Ty::Record(ys)) if xs.len() == ys.len() => {
                 let fields = xs
                     .iter()
                     .zip(ys.iter())
-                    .map(|((n, x), (m, y))| (n == m).then(|| merge(x, y))?.map(|ty| (n.clone(), ty)))
+                    .map(|((n, x), (m, y))| (n == m).then(|| merge_parts(x, y, done))?.map(|ty| (n.clone(), ty)))
                     .collect::<Option<Vec<_>>>()?;
                 Some(Ty::Record(Rc::new(fields)))
             }
@@ -1507,13 +1602,17 @@ fn merge(a: &Ty, b: &Ty) -> Option<Ty> {
                 let args = xs
                     .iter()
                     .zip(ys.iter())
-                    .map(|(x, y)| merge(x, y))
+                    .map(|(x, y)| merge_parts(x, y, done))
                     .collect::<Option<Vec<_>>>()?;
                 Some(Ty::Enum(n.clone(), Rc::new(args)))
             }
             _ => same(a, b).then(|| a.clone()),
         },
+    }?;
+    if let Some(pair) = pair {
+        done.insert(pair, merged.clone());
     }
+    Some(merged)
 }
 
 /// The type of the result of arithmetic: that of an operand that is a value, or else the wider of the written kinds, if
@@ -1531,15 +1630,6 @@ fn arithmetic_type(a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty>)) -> Option<T
         return None;
     }
     merge(&written_type(kind(a)?), &written_type(kind(b)?))
-}
-
-/// The type of a number of a kind.
-fn number_type(kind: NumKind) -> Ty {
-    match kind {
-        NumKind::Nat => Ty::Nat,
-        NumKind::Int => Ty::Int,
-        NumKind::Float => Ty::Float,
-    }
 }
 
 /// The kind of a number that the expression writes, which adapts to the kind that it meets: a literal, its negation, or
@@ -1583,21 +1673,41 @@ fn a_value(expr: &Expr, ty: &Option<Ty>) -> String {
         Some(ty @ Ty::Enum(..)) if fixed_of(ty) == Some(Fixed::Ctor) && ty_text(ty) == "Bool" => {
             "a value of a Bool that is not the prelude's".to_string()
         }
-        Some(ty @ Ty::Enum(..)) if fixed_of(ty) == Some(Fixed::Ctor) => format!("a value of {}", ty_text(ty)),
+        Some(ty @ Ty::Enum(..)) if fixed_of(ty) == Some(Fixed::Ctor) => {
+            // The type arguments are shown if anything is known of them.
+            let telling = matches!(ty, Ty::Enum(_, args) if args.iter().any(telling));
+            format!("a value of {}", if telling { full_text(ty) } else { ty_text(ty) })
+        }
         _ => fixed(expr, ty).map_or_else(|| "a value".to_string(), Fixed::describe),
     }
 }
 
-/// Refuses two values that cannot be compared for equality. They are refused as `together` refuses them, and also where
-/// they hold numbers of different kinds in the same place, as a `[Nat]` and a `[Float]` do: a number widens where a
-/// value is built or branches are joined, but the numbers of two values from the data are not widened to compare them.
+/// What is said of a value in a message in which only what is inside its type is wrong.
+fn in_full(expr: &Expr, ty: &Option<Ty>) -> String {
+    match ty {
+        Some(ty @ (Ty::Array(_) | Ty::Record(_))) => format!("a value of {}", full_text(ty)),
+        _ => a_value(expr, ty),
+    }
+}
+
+/// Refuses two values that cannot be compared for equality. They are refused as `together` refuses them, and also
+/// where they hold numbers of different kinds in the same place, as a `[Nat]` and a `[Float]` do, or a written `[2.5]`
+/// and a `[Nat]`: a number widens where a value is built or branches are joined, but the numbers of two values from
+/// the data are not widened to compare them.
 fn equated(said: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty>)) -> R<()> {
     together(said, pos, a, b)?;
     let (Some(x), Some(y)) = (a.1, b.1) else {
         return Ok(());
     };
     let Some((k, l)) = unlike_numbers(x, y) else {
-        return Ok(());
+        if literals_fit(x, y) {
+            return Ok(());
+        }
+        let (first, second) = (full_text(x), full_text(y));
+        return fail(
+            pos,
+            format!("{} {} and {}, which have no common type", said, first, second),
+        );
     };
     let (first, second) = (ty_text(x), ty_text(y));
     let what = if first == second {
@@ -1616,6 +1726,10 @@ fn equated(said: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty>
 /// The kinds of the first two numbers that are in the same place inside two types and are of different kinds. A written
 /// number is not one of them, since it adapts.
 fn unlike_numbers(a: &Ty, b: &Ty) -> Option<(NumKind, NumKind)> {
+    unlike_numbers_in(a, b, &mut Compared::default())
+}
+
+fn unlike_numbers_in<'t>(a: &'t Ty, b: &'t Ty, done: &mut Compared<'t>) -> Option<(NumKind, NumKind)> {
     let number = |ty: &Ty| match ty {
         Ty::Nat => Some(NumKind::Nat),
         Ty::Int => Some(NumKind::Int),
@@ -1623,12 +1737,16 @@ fn unlike_numbers(a: &Ty, b: &Ty) -> Option<(NumKind, NumKind)> {
         _ => None,
     };
     match (a, b) {
-        (Ty::Array(x), Ty::Array(y)) => unlike_numbers(x, y),
+        _ if shared(a, b) || done.already(a, b) => None,
+        (Ty::Array(x), Ty::Array(y)) => unlike_numbers_in(x, y, done),
         (Ty::Record(xs), Ty::Record(ys)) => xs.iter().find_map(|(n, x)| {
             let (_, y) = ys.iter().find(|(m, _)| n == m)?;
-            unlike_numbers(x, y)
+            unlike_numbers_in(x, y, done)
         }),
-        (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs.iter().zip(ys.iter()).find_map(|(x, y)| unlike_numbers(x, y)),
+        (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs
+            .iter()
+            .zip(ys.iter())
+            .find_map(|(x, y)| unlike_numbers_in(x, y, done)),
         _ => number(a).zip(number(b)).filter(|(k, l)| k != l),
     }
 }
@@ -1645,7 +1763,8 @@ fn together(said: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty
         _ => {
             x == y
                 && match (a.1, b.1) {
-                    (Some(a), Some(b)) => (compatible(a, b) || compatible(b, a)) && literals_fit(a, b),
+                    // The numbers inside two values widen, whether or not they are written.
+                    (Some(a), Some(b)) => unites(a, b),
                     _ => true,
                 }
         }
@@ -1656,7 +1775,7 @@ fn together(said: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty
     let (mut first, mut second) = (a_value(a.0, a.1), a_value(b.0, b.1));
     // Two records or two arrays are described alike, so their types are what tells them apart.
     if let (true, Some(x), Some(y)) = (first == second, a.1, b.1) {
-        (first, second) = (ty_text(x), ty_text(y));
+        (first, second) = (full_text(x), full_text(y));
     }
     fail(
         pos,
@@ -1664,18 +1783,23 @@ fn together(said: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty
     )
 }
 
+/// Refuses two values that do not go together, each with its type if that is known, in a message that starts with what
+/// is said of them.
+type Refuse = fn(&str, Pos, (&Expr, &Option<Ty>), (&Expr, &Option<Ty>)) -> R<()>;
+
 /// Refuses branches of an `if`, arms of a `match` or elements of an array of which any two have no type together, at
-/// the later of the two. Every pair has to agree, since a literal adapts to a type that another literal does not. One
-/// that is like an earlier one is not kept to compare with, so that a long array of like elements is not compared pair
-/// by pair.
-fn agreeing(said: &str, found: &[(&Expr, Option<Ty>)]) -> R<()> {
+/// the later of the two, as `refuse` finds. That is `together` for the elements of an array, inside which a number
+/// widens, and `equated` for branches: only one is taken, and the numbers inside it stay as they are. Every pair has to
+/// agree, since a literal adapts to a type that another literal does not. One that is like an earlier one is not kept
+/// to compare with, so that a long array of like elements is not compared pair by pair.
+fn agreeing(said: &str, found: &[(&Expr, Option<Ty>)], refuse: Refuse) -> R<()> {
     let mut unlike: Vec<(&Expr, &Option<Ty>)> = Vec::new();
     for (expr, ty) in found {
         let Some(kind) = fixed(expr, ty) else {
             continue;
         };
         for (earlier, earlier_ty) in &unlike {
-            together(said, expr.pos, (earlier, earlier_ty), (expr, ty))?;
+            refuse(said, expr.pos, (earlier, earlier_ty), (expr, ty))?;
         }
         let alike = |(e, t): &(&Expr, &Option<Ty>)| {
             fixed(e, t) == Some(kind)
@@ -1710,7 +1834,7 @@ fn a_nat(what: &str, expr: &Expr, ty: &Option<Ty>) -> R<()> {
     wanted(what, "a Nat", expr, ty, |f| matches!(f, Fixed::Num(NumKind::Nat, _)))
 }
 
-/// The type that the branches of an `if` or a `match`, or the elements of an array, have together, if every one of them
+/// The type that the branches of an `if` or a `match` have together, if every one of them
 /// has a type or is a written number, and the types merge. Otherwise there is no type, as when one widens to another.
 fn branch_type(branches: &[(&Expr, Option<Ty>)]) -> Option<Ty> {
     let mut types = branches
@@ -1718,6 +1842,18 @@ fn branch_type(branches: &[(&Expr, Option<Ty>)]) -> Option<Ty> {
         .map(|(expr, ty)| ty.clone().or_else(|| literal_number(expr).map(written_type)));
     let first = types.next()??;
     types.try_fold(first, |all, ty| merge(&all, &ty?))
+}
+
+/// The type of the elements of an array that the query writes, if every one of them has a type or is a written number.
+/// Numbers of different kinds inside them widen, so that it is the type that the array has as the query runs.
+fn element_type(elements: &[(&Expr, Option<Ty>)]) -> Option<Ty> {
+    let mut common = Agreement::default();
+    for (expr, ty) in elements {
+        let ty = ty.clone().or_else(|| literal_number(expr).map(written_type))?;
+        // The elements have been found to agree.
+        common.add(&ty).ok()?;
+    }
+    Some(common.finish())
 }
 
 /// Refuses a value that `<` and `in` do not compare: they compare numbers, strings, and dates and times.
@@ -1892,17 +2028,31 @@ mod tests {
         }
         for (query, of) in [
             ("#values.map(|x| [x] == [1])", Ty::Nat),
-            ("#values.map(|x| [1] == [x])", Ty::Float),
+            ("#values.map(|x| [1.0] == [x])", Ty::Float),
             ("#values.map(|x| [[1], [x]])", Ty::Float),
             ("#values.map(|x| [1, x, -2])", Ty::Int),
             ("#values.map(|x| [[1], [2.5], [-1]].contains([x]))", Ty::Float),
-            ("#values.map(|x| [1].iter().any(|n| n + x > 0.5))", Ty::Float),
+            ("#values.map(|x| [1, x].iter().any(|n| n + x > 0.5))", Ty::Float),
+            ("#values.map(|x| x == 1)", Ty::Float),
+            ("#values.map(|x| 1 in [x])", Ty::Float),
             ("#values.map(|x| [x].iter().any(|n| n == [0, 1][1]))", Ty::Nat),
             ("#values.map(|x| (0..[3][0]).iter().map(|n| n + x).collect())", Ty::Nat),
             ("#values.map(|x| { a: 1 }.update(|r| r.a += 1))", Ty::Nat),
             ("#values.map(|x| -[1][0] == x)", Ty::Int),
         ] {
             check(query, of).unwrap_or_else(|e| panic!("{query}: {e}"));
+        }
+        // A number in a value that is built has the kind that it is written as, since nothing there asks for another.
+        for query in [
+            "#values.map(|x| [1] == [x])",
+            "#values.map(|x| { a: 1 } == { a: x })",
+            "#values.map(|x| x in [1, 2])",
+            "#values.map(|x| [1].contains(x))",
+            "#values.map(|x| [1][0] + x)",
+            "#values.map(|x| [1].iter().any(|n| n + x > 0.5))",
+            "#values.map(|x| match [1] with [n] => n == x, _ => false endmatch)",
+        ] {
+            assert!(check(query, Ty::Float).is_err(), "{query}");
         }
     }
 
@@ -2010,15 +2160,22 @@ mod tests {
             "#values.map(|e| e.r == e.s)",
             "#values.map(|e| e.o == e.p)",
             "#values.map(|e| e.fs == [e.n])",
+            "#values.map(|e| e.fs == [1])",
+            "#values.map(|e| e.s == { a: 1 })",
+            "#values.map(|e| Box(1) == e.p)",
+            "#values.map(|e| if true then e.ns else e.fs endif)",
         ] {
             assert!(check(query).is_err(), "{query}");
         }
         for query in [
             "#values.map(|e| e.ns == e.ns)",
-            "#values.map(|e| e.fs == [1])",
-            "#values.map(|e| e.s == { a: 1 })",
+            "#values.map(|e| e.fs == [1.0])",
+            "#values.map(|e| e.s == { a: 1.0 })",
+            "#values.map(|e| Box(1) == e.o)",
+            // A place that is declared to hold a wider number asks for it.
+            "#values.map(|e| e.update(|e| e.p = Box(1)))",
+            "#values.map(|e| e.update(|e| e.fs = [1]))",
             "#values.map(|e| [e.fs, [1]].contains([2.5]))",
-            "#values.map(|e| if true then e.ns else e.fs endif)",
         ] {
             check(query).unwrap_or_else(|e| panic!("{query}: {e}"));
         }

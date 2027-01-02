@@ -1202,16 +1202,13 @@ fn run_query(
 }
 
 /// The type that the check inferred for a top-level value, with the types that the value leaves open, such as the `T` of
-/// `None`, as the unknown type of a query. It is `None` if the type is too large to work out, and the query then makes
+/// `None`, as the open type of a query. It is `None` if the type is too large to work out, and the query then makes
 /// do with what the value tells of its type.
 fn inferred_type(typed: &typecheck::Typed, value: &ast::Value, infer_limit: usize) -> Option<Ty> {
     // The limit is that of the types of consts. A lower one than the default is not applied here, since a `where` can
     // need the type of a value, to give an omitted argument its default.
     let scheme = typed.scheme(value, infer_limit.max(DEFAULT_INFER_LIMIT))?;
-    Some(typecheck::fill(
-        &scheme.ty,
-        &vec![query::types::unknown(); scheme.arity],
-    ))
+    Some(typecheck::fill(&scheme.ty, &vec![query::types::open(); scheme.arity]))
 }
 
 /// Describes the type of each const that has one: the declared types, and the inferred ones that could be worked out.

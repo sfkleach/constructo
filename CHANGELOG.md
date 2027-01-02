@@ -9,7 +9,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
 - Every field and parameter of a constructor must be given, unless its declaration marks it as optional with `?:`, as in
   `enum Server = Server { host: String, port?: Nat };` and `enum Image = Image(String, width?: Nat, alt: String);`.
   Before, any named parameter of a tuple could be left out, so a schema whose values leave some out has to mark those
-  parameters. The error is `Missing argument alt in Image`.
+  parameters. The error is `Missing argument alt in Image`. The reasons are in
+  [decision 72](docs/decisions/0072-a-part-of-a-constructor-is-mandatory-unless-it-is-marked-optional.md).
 - An optional part whose type has no default that can be used is an error where it is declared, whether or not anything
   leaves it out. So `when?: Date` is refused, and so is `x?: T`, where `T` is a type parameter. Use an `Option`.
   It is also an error if the default is too large or too deep for its `where` clause to be tried, and the message then
@@ -23,6 +24,39 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   the syntax tree have the new field `optional`, and `Tok` the new variant `QuestionColon`.
 - In the API of the crate `constructo`, `codegen::model::Field` and `codegen::model::Parameter` have the new field
   `optional`.
+
+- A typed `query` refuses a value whose parts do not have one type, which it wrote although `check` refuses it. With
+  `enum Pair<T> = Pair(T, other: T);`, these are now errors: `Pair(1, "a")`, `[Some(1), Some("a")]`, an array or a
+  `collect` of values of two enums, and `Some(1) == Some("a")` before any value is read. It is reported before the query
+  runs if the types show it, and otherwise when the value is built. This holds in a `where` too, so a types file whose
+  clause builds such a value is refused.
+- In a typed `query`, `update` keeps the type of a value that the query made, as it does of one from the data. So
+  `Pair(1, 2).update(|p| p.other = 2.5)` and `{ a: 1 }.update(|r| r.a = "x")` are now errors.
+- In a typed `query`, the numbers in a value that the query made have the kinds that its type gives them. Where `n` is a
+  `Nat` and `f` a `Float`, `Pair(v.n, v.f).0 + 0.5` was an error and is now a `Float`, while `Pair(v.n, 2.5).0 + v.n`
+  was a `Nat` and is now an error, as is `Some(v.n) == Some(v.f)`, which compared the text.
+- A typed `query` whose answer depends on a type that is too large to work out stops with an error that starts with
+  `Cannot tell whether`. Give `--type`, or raise `--infer-limit`. This is so for whether the parts of a value agree,
+  whether the new value of an `update` or a part of a constructor fits its place, and the kind of a number. The last
+  could give a wrong result: the `1` of `[1, 2.5]` in such a value was taken for a `Nat`, so `/ 2` gave `0` and not
+  `0.5`.
+- A number that is written inside a value no longer adapts to what the whole is compared with, so where `f` is a
+  `Float`, `Some(v.f) == Some(1)` and `{ a: v.f } == { a: 1 }` are errors, also when `f` holds a whole number. They were
+  errors only when it did not. Write `Some(1.0)`. The reasons are in
+  [decision 73](docs/decisions/0073-a-literal-widens-only-where-its-place-asks-for-it.md).
+- `as Float` in a `query` or a `where` keeps a whole number exactly and adds `.0`, and so does a whole number that is
+  written where a `Float` is asked for. It was rounded to the nearest `f64`, so where `f` holds `9007199254740993`,
+  `v.f == 9007199254740993` was false. A large number is now written in full, and not as `1.0e26`, and one that
+  is too large for an `f64` can be cast, though arithmetic on it is still an error.
+- The branches of an `if` or a `match` in a typed `query` may not hold numbers of different kinds in the same place, so
+  `if c then [v.n] else [v.f] endif` is refused if the types show it. Its elements were a `Nat` or a `Float` by the
+  branch that was taken. A branch that is itself a written number still adapts to the others.
+- `null` has the type of `None` in a typed `query`, an `Option`. So the branches `{ round: true }` and `{ round: null }`
+  are refused, as they are with `None`. Write `{ round: Some(true) }`.
+- Where the types say that a number is a `Float` or an `Int`, it is not an index or a count for `take` and the like, and
+  a `Float` is not a number of days for `add_days`, however it is written. It was refused only with `--type`, or if the
+  text showed it. Cast it, as in `xs[v.f as Nat]`.
+- In the API of `constructo-runtime`, `query::eval::Typing` has the new field `must_tell`.
 
 ### Added
 
@@ -41,6 +75,8 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   is not known until then. This holds in a `where` too, so a types file whose clause builds such a value is refused.
 - A number that `update` puts in a field, and that is written as arithmetic or with a `-`, is checked against the type
   of the field before the query runs, and not only when a value arrives.
+- With `--type`, `query` refused an array, or an `if` or a `match`, whose values hold numbers of different kinds in the
+  same place, such as `[[v.n], [2.5]]`, although `check` accepts it. The numbers now widen, as they do without `--type`.
 - `update` refused to put a const from the data in a field of the type `Date`, `TimeOfDay`, `DateTime` or
   `OffsetDateTime`, though the const was of that type.
 - With `--type`, the `..base` of a constructor is refused before the query runs if it is of another type, as is one
