@@ -44,6 +44,10 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   `Float`, `Some(v.f) == Some(1)` and `{ a: v.f } == { a: 1 }` are errors, also when `f` holds a whole number. They were
   errors only when it did not. Write `Some(1.0)`. The reasons are in
   [decision 73](docs/decisions/0073-a-literal-widens-only-where-its-place-asks-for-it.md).
+- `as Float` in a `query` or a `where` keeps a whole number exactly and adds `.0`, and so does a whole number that is
+  written where a `Float` is asked for. It was rounded to the nearest `f64`, so where `f` holds `9007199254740993`,
+  `v.f == 9007199254740993` was false. A large number is now written in full, and not as `1.0e26`, and one that
+  is too large for an `f64` can be cast, though arithmetic on it is still an error.
 - In the API of `constructo-runtime`, `query::eval::Typing` has the new field `must_tell`.
 
 ### Added

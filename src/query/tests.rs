@@ -2033,6 +2033,54 @@ fn a_value_whose_type_is_too_large_gives_what_it_gives_otherwise_or_cannot_tell(
 }
 
 #[test]
+fn a_whole_number_is_exact_as_a_float() {
+    let types = "enum N = N { n: Nat, m: Nat, i: Int, f: Float };";
+    // The first is not held exactly by an `f64`, which would make it the second.
+    let input = "N { n: 9007199254740993, m: 9007199254740992, i: -9007199254740993, f: 9007199254740993 };";
+    for (text, expected) in [
+        ("v.n as Float", "9007199254740993.0"),
+        ("v.i as Float", "-9007199254740993.0"),
+        ("(v.n as Float) as Nat", "9007199254740993"),
+        ("v.f == v.n as Float", "true"),
+        ("v.f == v.m as Float", "false"),
+        ("(v.n as Float) == (v.m as Float)", "false"),
+        ("v.f == 9007199254740993", "true"),
+        ("v.f == 9007199254740992", "false"),
+        ("v.f > 9007199254740992", "true"),
+        // Arithmetic is that of an `f64`, as it is for any other Float.
+        ("(v.n as Float) + 0.0", "9007199254740992.0"),
+    ] {
+        for type_name in [None, Some("N")] {
+            let found = typed(types, input, &format!("#values.map(|v| {})", text), type_name).expect(text);
+            assert_eq!(found.trim(), format!("{};", expected), "{}", text);
+        }
+    }
+}
+
+#[test]
+fn a_number_too_large_for_arithmetic_is_an_error_at_that_number() {
+    let large = format!("1{}", "0".repeat(400));
+    let types = "enum N = N { n: Nat, f: Float };";
+    let run = |f: &str, text: &str| {
+        let query = format!("#values.map(|v| {})", text);
+        typed(types, &format!("N {{ n: {}, f: {} }};", large, f), &query, None)
+    };
+    for literal in [large.clone(), format!("{}.0", large)] {
+        for text in [format!("v.f + {}", literal), format!("{} + v.f", literal)] {
+            let e = run("1.5", &text).unwrap_err();
+            assert!(e.contains("too large to be a Float (<query>"), "{}", e);
+        }
+        let found = run("1.5", &format!("v.f < {}", literal)).expect("a comparison is exact");
+        assert_eq!(found.trim(), "true;");
+    }
+    let e = run("1.5", "1.5 + (v.n as Float)").unwrap_err();
+    assert!(e.contains("too large to be a Float") && !e.contains("<query>"), "{}", e);
+    assert!(run(&large, "v.f == v.n as Float")
+        .expect("both are exact")
+        .contains("true"));
+}
+
+#[test]
 fn a_where_is_not_stopped_by_a_type_that_is_too_large() {
     let mut large = "1".to_string();
     for _ in 0..13 {

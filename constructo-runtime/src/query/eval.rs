@@ -2541,7 +2541,16 @@ fn arithmetic(op: BinOp, a: &Item, b: &Item, pos: Pos) -> R<Item> {
     }
     let (kind, x, y) = unify(a, b, "combined with")?;
     let blamed = if a.lit && !b.lit { b } else { a };
-    let text = number::arithmetic(op, kind, &x, &y).map_err(num_error(blamed))?;
+    let text = number::arithmetic(op, kind, &x, &y).map_err(|m| {
+        // An operand that is too large for an `f64` is an error at itself. Any other is an error of the two together.
+        let too_large = |text: &str| kind == NumKind::Float && number::to_f64(text).is_err();
+        let at = match (too_large(&x), too_large(&y)) {
+            (true, _) => a,
+            (_, true) => b,
+            _ => blamed,
+        };
+        num_error(at)(m)
+    })?;
     Ok(num_value(text, blamed.value.pos, &blamed.src, a.lit && b.lit))
 }
 

@@ -128,8 +128,9 @@ of its own, so a Rust programmer is never misled by a familiar name with a new m
 - **Arithmetic:** the result has the operands' kind. `Nat` and `Int` are unbounded, so nothing overflows. A `Nat` below
   zero is an error, so cast to `Int` to go negative. Integer `/` truncates and `%` is the remainder, as in Rust, and
   dividing by zero is an error. `Float` arithmetic is `f64`: programmers expect floating point to be inexact, and exact
-  decimals would cost a great deal for a benefit few users would notice. Converting a literal too large for `f64`
-  (`1e400`) is an error, not an infinity. Untouched literals still compare exactly on their text.
+  decimals would cost a great deal for a benefit few users would notice. Arithmetic on a number too large for `f64`
+  (`1.0e400`) is an error, not an infinity. Untouched literals still compare exactly on their text. Converting a whole
+  number to a `Float` is not arithmetic, so it is exact: it adds `.0` to the text.
 - **The text of a new number:** a `Nat` is plain digits; an `Int` always has a sign (`+8081`, `-3`); a `Float` is the
   shortest text that reads back as the same `f64`, always with a `.` or an exponent (`3.0`, `1.5e300`), so each reads
   back as its own kind.

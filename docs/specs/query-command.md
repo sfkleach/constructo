@@ -202,15 +202,15 @@ is Rust's, but stands only on the right of `in` or, in parentheses, before `.con
   reasons are in [decision 73][literals].
 - `as` to the same kind does nothing. A narrowing cast that would change the
   number, such as `-1 as Nat` or `1.5 as Int`, is an error; one that would not,
-  such as `5.0 as Nat`, is allowed. `as Float` rounds to the nearest `f64`, and
-  is an error only beyond its range.
+  such as `5.0 as Nat`, is allowed. `as Float` adds `.0` to a whole number,
+  without a `+`, and never changes its value, however large it is.
 - `Nat` and `Int` are unbounded. A `Nat` below zero is an error. `/` truncates,
   `%` is the remainder, and division by zero is an error. `Float` arithmetic is
-  `f64`, and a literal too large for one is an error.
+  `f64`, and a number too large for one is an error there.
 - Comparison is exact on the text of the numbers, so `1.50 == 1.5`.
 - A new `Nat` is plain digits, a new `Int` always has a sign, and a new `Float`
-  is the shortest text that reads back as the same `f64`, always with a `.`. A
-  value that is not changed keeps its text.
+  from arithmetic is the shortest text that reads back as the same `f64`, always
+  with a `.`. A value that is not changed keeps its text.
 
 ### Dates and times
 
