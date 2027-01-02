@@ -57,18 +57,37 @@ const UNTOUCHED: &str = "?=";
 /// A type in which what is not known is marked as that of a value that an `update` does not touch. Two such values were
 /// together before, so only a new value beside them leaves any doubt.
 pub fn untouched(ty: &Ty) -> Ty {
-    with_unknown(ty, &Ty::Param(UNTOUCHED.to_string()), &mut HashMap::new())
+    with_unknown(ty, &Ty::Param(UNTOUCHED.to_string()))
 }
 
 /// A type without the marks of `untouched`.
 pub fn unmarked(ty: &Ty) -> Ty {
-    with_unknown(ty, &unknown(), &mut HashMap::new())
+    with_unknown(ty, &unknown())
+}
+
+/// The type of a const that is met where the type is not known. What is around it may have widened its numbers, as the
+/// `2.5` does in `[one, 2.5]`, or fixed what its own value leaves open, so neither is known.
+pub fn widenable(ty: &Ty) -> Ty {
+    let replaced = |ty: &Ty| matches!(ty, Ty::Nat | Ty::Int) || is_open(ty);
+    replace(ty, &replaced, &unknown(), &mut HashMap::new())
 }
 
 /// What tells apart the types whose parts are shared: where the parts are kept, and the name of an enum. A type such as
 /// `{ a: T, b: T }`, nested, is small as it is kept but doubles at each level if it is written out, so a walk of a type
 /// must take each shared part only once.
-type Shared<'t> = (*const (), &'t str);
+pub type Shared<'t> = (*const (), &'t str);
+
+/// The pairs of shared parts that a walk of two types has compared and found nothing wrong with. A walk that finds
+/// something wrong ends there, so a pair that is met again needs no second look.
+#[derive(Default)]
+pub struct Compared<'t>(HashSet<SharedPair<'t>>);
+
+impl<'t> Compared<'t> {
+    /// Whether the parts of the two types have been compared, or are the same ones, and if not, notes that they are.
+    pub fn already(&mut self, a: &'t Ty, b: &'t Ty) -> bool {
+        shared_pair(a, b).is_some_and(|pair| !self.0.insert(pair))
+    }
+}
 
 /// The parts of a type, if it has any, and whether they are shared with another type.
 fn parts(ty: &Ty) -> Option<(Shared<'_>, bool)> {
@@ -86,31 +105,36 @@ fn shared_parts(ty: &Ty) -> Option<Shared<'_>> {
 }
 
 /// The parts of two types that are walked together.
-type SharedPair<'t> = (Shared<'t>, Shared<'t>);
+pub type SharedPair<'t> = (Shared<'t>, Shared<'t>);
 
 /// The parts of two types that are walked together, if those of either are shared.
-fn shared_pair<'t>(a: &'t Ty, b: &'t Ty) -> Option<SharedPair<'t>> {
+pub fn shared_pair<'t>(a: &'t Ty, b: &'t Ty) -> Option<SharedPair<'t>> {
     let ((a, a_shared), (b, b_shared)) = (parts(a)?, parts(b)?);
     (a_shared || b_shared).then_some((a, b))
 }
 
-/// A type with each part that is not known, as opposed to open, made `with`. `done` has the shared parts so far.
-fn with_unknown<'t>(ty: &'t Ty, with: &Ty, done: &mut HashMap<Shared<'t>, Ty>) -> Ty {
+/// A type with each part that is not known, as opposed to open, made `with`.
+fn with_unknown(ty: &Ty, with: &Ty) -> Ty {
+    replace(ty, &vague, with, &mut HashMap::new())
+}
+
+/// A type with each part that is `replaced` made `with`. `done` has the shared parts so far.
+fn replace<'t>(ty: &'t Ty, replaced: &dyn Fn(&Ty) -> bool, with: &Ty, done: &mut HashMap<Shared<'t>, Ty>) -> Ty {
     let shared = shared_parts(ty);
     if let Some(made) = shared.and_then(|shared| done.get(&shared)) {
         return made.clone();
     }
     let made = match ty {
-        Ty::Array(element) => Ty::Array(Rc::new(with_unknown(element, with, done))),
+        Ty::Array(element) => Ty::Array(Rc::new(replace(element, replaced, with, done))),
         Ty::Record(fields) => {
-            let field = |(name, ty): &'t (String, Ty)| (name.clone(), with_unknown(ty, with, done));
+            let field = |(name, ty): &'t (String, Ty)| (name.clone(), replace(ty, replaced, with, done));
             Ty::Record(Rc::new(fields.iter().map(field).collect()))
         }
         Ty::Enum(name, args) if !args.is_empty() => {
-            let args = args.iter().map(|arg| with_unknown(arg, with, done)).collect();
+            let args = args.iter().map(|arg| replace(arg, replaced, with, done)).collect();
             Ty::Enum(name.clone(), Rc::new(args))
         }
-        ty if vague(ty) => with.clone(),
+        ty if replaced(ty) => with.clone(),
         ty => ty.clone(),
     };
     if let Some(shared) = shared {
@@ -589,20 +613,25 @@ fn write_type(ty: &Ty, out: &mut String) {
 /// Whether two types agree, comparing their arguments, elements and fields. A part that is not known agrees with
 /// anything when `lenient`, and with nothing otherwise.
 pub fn agree(a: &Ty, b: &Ty, lenient: bool) -> bool {
+    agree_parts(a, b, lenient, &mut Compared::default())
+}
+
+fn agree_parts<'t>(a: &'t Ty, b: &'t Ty, lenient: bool, done: &mut Compared<'t>) -> bool {
     if !known(a) || !known(b) {
         return lenient;
     }
     match (a, b) {
+        _ if done.already(a, b) => true,
         (Ty::Enum(x, xs), Ty::Enum(y, ys)) => {
-            x == y && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| agree(p, q, lenient))
+            x == y && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| agree_parts(p, q, lenient, done))
         }
-        (Ty::Array(x), Ty::Array(y)) => agree(x, y, lenient),
+        (Ty::Array(x), Ty::Array(y)) => agree_parts(x, y, lenient, done),
         (Ty::Record(xs), Ty::Record(ys)) => {
             xs.len() == ys.len()
                 && xs
                     .iter()
                     .zip(ys.iter())
-                    .all(|((n, p), (m, q))| n == m && agree(p, q, lenient))
+                    .all(|((n, p), (m, q))| n == m && agree_parts(p, q, lenient, done))
         }
         (Ty::Temporal(x), Ty::Temporal(y)) => x == y,
         (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
@@ -665,6 +694,10 @@ pub fn join(a: &Ty, b: &Ty) -> Option<Ty> {
 
 /// Whether a value of one type can go where another is expected, with the widening of numbers.
 pub fn compatible(new: &Ty, at: &Ty) -> bool {
+    compatible_parts(new, at, &mut Compared::default())
+}
+
+fn compatible_parts<'t>(new: &'t Ty, at: &'t Ty, done: &mut Compared<'t>) -> bool {
     match (new, at) {
         (Ty::Nat, Ty::Int | Ty::Float) | (Ty::Int, Ty::Float) => true,
         (x, y) if !known(x) || !known(y) => true,
@@ -672,8 +705,9 @@ pub fn compatible(new: &Ty, at: &Ty) -> bool {
         (Ty::Array(x), Ty::Array(y)) if Rc::ptr_eq(x, y) => true,
         (Ty::Record(x), Ty::Record(y)) if Rc::ptr_eq(x, y) => true,
         (Ty::Enum(n, x), Ty::Enum(m, y)) if Rc::ptr_eq(x, y) => n == m,
+        (x, y) if done.already(x, y) => true,
         // A number widens where it is inside another type too, as it does when the value is fitted as the query runs.
-        (Ty::Array(x), Ty::Array(y)) => compatible(x, y),
+        (Ty::Array(x), Ty::Array(y)) => compatible_parts(x, y, done),
         // The fields are paired by name and not by position, as `fits` and the checker do, so the order that the
         // fields are declared in makes no difference. The lengths are equal and the names of a record differ, so
         // every field of one is a field of the other.
@@ -681,10 +715,10 @@ pub fn compatible(new: &Ty, at: &Ty) -> bool {
             xs.len() == ys.len()
                 && xs
                     .iter()
-                    .all(|(n, p)| ys.iter().any(|(m, q)| n == m && compatible(p, q)))
+                    .all(|(n, p)| ys.iter().any(|(m, q)| n == m && compatible_parts(p, q, done)))
         }
         (Ty::Enum(x, xs), Ty::Enum(y, ys)) => {
-            x == y && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| compatible(p, q))
+            x == y && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| compatible_parts(p, q, done))
         }
         (x, y) => agree(x, y, true),
     }
@@ -795,7 +829,7 @@ pub fn in_doubt(new: &Ty, at: &Ty) -> bool {
 /// Whether it cannot be told that a value of a type can be a part of a constructor that is declared with another. What
 /// is not known in the declared type is a type parameter, which the parts of the constructor are compared for.
 pub fn in_doubt_as_part(new: &Ty, declared: &Ty) -> bool {
-    in_doubt(new, &with_unknown(declared, &open(), &mut HashMap::new()))
+    in_doubt(new, &with_unknown(declared, &open()))
 }
 
 /// Whether values of two types can be given for one type parameter, or be put in one array, as far as the types tell.

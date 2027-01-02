@@ -41,7 +41,7 @@ This is about the expressions of a query. The typing of documents is as in
 - `Some(v.f) == Some(1)`, `{ a: v.f } == { a: 1 }`, `v.f in [1, 2]` and `Pair(1, 2).0 + v.f` are errors. The literal has
   to be written as `1.0`. With `--type`, these are found before the query runs.
 - Some places do not follow the rule yet. The elements of an array, the parts of a constructor that share a type
-  parameter, and the branches of an `if` or a `match` still widen to each other, and a value that is not a literal
-  still widens to its place. The task
+  parameter still widen to each other, as does a literal that is a branch of an `if` or a `match`, and a value that is
+  not a literal still widens to its place. The task
   [Widen only literals in queries](../tasks/todo/2026-12-31-query-widen-only-literals/query-widen-only-literals.md)
   is to change them.

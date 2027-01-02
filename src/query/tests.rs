@@ -2093,18 +2093,145 @@ fn a_where_is_not_stopped_by_a_type_that_is_too_large() {
 
 #[test]
 fn typed_values_that_share_their_parts_do_not_double_the_work_at_each_level() {
-    for (built, last) in [
-        ("Two(x, x)", "x"),
-        ("Pair(Two(x, x), Two(x, x))", "x == x"),
-        ("Two([x, x], x)", "[x, x, 1]"),
-    ] {
-        let mut text = last.to_string();
-        for _ in 0..40 {
-            text = format!("match {} with x => {} endmatch", built, text);
+    crate::test_support::on_a_main_sized_stack(|| {
+        for (built, last) in [
+            ("Two(x, x)", "x"),
+            ("Pair(Two(x, x), Two(x, x))", "x == x"),
+            ("Two([x, x], x)", "[x, x, 1]"),
+            ("Two(x, x)", "x.0"),
+            ("Two({ a: x, b: x }, x)", "x.0.a"),
+        ] {
+            let mut text = last.to_string();
+            for _ in 0..40 {
+                text = format!("match {} with x => {} endmatch", built, text);
+            }
+            // There are no values, so that only the check is run, and the last of them is refused.
+            let result = typed(GENERIC, "", &format!("#values.map(|x| {})", text), Some("V"));
+            assert_eq!(result.is_err(), last.ends_with("1]"), "{:?}", result);
         }
-        // There are no values, so that only the check is run, and the last of them is refused.
-        let result = typed(GENERIC, "", &format!("#values.map(|x| {})", text), Some("V"));
-        assert_eq!(result.is_err(), last.ends_with("1]"), "{:?}", result);
+        // Two values that are built alike have types that are equal but are not shared with each other.
+        for last in [
+            "x == y",
+            "[x, y]",
+            "[x].contains(y)",
+            "Pair(x, y).other",
+            "if true then x else y endif",
+            "(if true then x else y endif).0",
+            "x.update(|w| w.0 = y.0)",
+        ] {
+            let mut text = last.to_string();
+            for name in ["y", "x"] {
+                for level in (0..40).rev() {
+                    let built = if level == 0 {
+                        "v.n".to_string()
+                    } else {
+                        format!("Two({0}, {0})", name)
+                    };
+                    text = format!("match {} with {} => {} endmatch", built, name, text);
+                }
+            }
+            let result = typed(GENERIC, "", &format!("#values.map(|v| {})", text), Some("V"));
+            assert!(result.is_ok(), "{}: {:?}", last, result);
+        }
+    });
+}
+
+#[test]
+fn an_untyped_update_leaves_no_type_that_is_not_right() {
+    for text in [
+        "[1].get(0).update(|o| o.0 = 1.5).unwrap_or(0) / 2",
+        "#values.next().update(|o| o.0 = 1.5).unwrap_or(0) / 2",
+    ] {
+        assert_eq!(ok("1;", text).trim(), "0.75;", "{}", text);
+    }
+}
+
+#[test]
+fn a_whole_number_in_a_float_field_is_not_an_index_or_a_count() {
+    let types = "enum Pair<T> = Pair(T, other: T);\nenum V = V { n: Nat, x: Float };";
+    let run = |text: &str| typed(types, "V { n: 1, x: 2 };", &format!("#values.map(|v| {})", text), None);
+    for number in ["v.x", "Pair(v.n, v.x).0"] {
+        for text in [
+            format!("[1, 2, 3][{}]", number),
+            format!("[1, 2, 3].get({})", number),
+            format!("[1, 2, 3].iter().take({}).collect()", number),
+            format!("Date@\"2026-01-01\".add_days({})", number),
+        ] {
+            let e = run(&text).unwrap_err();
+            assert!(e.contains("and this is a Float"), "{}: {}", text, e);
+        }
+    }
+    assert_eq!(run("[1, 2, 3][v.x as Nat]").unwrap().trim(), "3;");
+    assert_eq!(
+        run("Date@\"2026-01-01\".add_days(v.n)").unwrap().trim(),
+        "Date@\"2026-01-02\";"
+    );
+}
+
+#[test]
+fn branches_whose_numbers_differ_inside_are_refused() {
+    let types = "enum V = V { n: Nat, x: Float, s: String };";
+    // There are no values, so that only the check before the run is made.
+    let run = |text: &str| typed(types, "", &format!("#values.map(|v| {})", text), Some("V"));
+    for (a, b) in [
+        ("[v.n]", "[2.5]"),
+        ("[v.n]", "[v.x]"),
+        ("[1]", "[v.x]"),
+        ("Some(v.n)", "Some(v.x)"),
+        ("{ a: v.n }", "{ a: v.x }"),
+    ] {
+        let e = run(&format!("if true then {} else {} endif", a, b)).unwrap_err();
+        assert!(e.contains("The branches give") && e.contains("no common type"), "{}", e);
+        let e = run(&format!("match v.n {{ 1 => {}, _ => {} }}", a, b)).unwrap_err();
+        assert!(e.contains("The arms give") && e.contains("no common type"), "{}", e);
+    }
+    for (a, b) in [
+        ("1", "v.x"),
+        ("[v.n]", "[1]"),
+        ("[]", "[v.x]"),
+        ("null", "Some(v.x)"),
+        ("None", "null"),
+    ] {
+        run(&format!("if true then {} else {} endif", a, b)).unwrap_or_else(|e| panic!("{} and {}: {}", a, b, e));
+    }
+}
+
+#[test]
+fn null_has_the_type_of_none_before_the_query_runs() {
+    for none in ["None", "null"] {
+        let text = format!(
+            "#values.map(|v| Pair(Pair({}, Some(1)), Pair(Some(\"a\"), Some(\"a\"))))",
+            none
+        );
+        let e = typed(GENERIC, "", &text, Some("V")).unwrap_err();
+        assert!(e.contains("does not fit its type"), "{}", e);
+    }
+}
+
+#[test]
+fn a_const_in_a_value_whose_type_is_too_large_does_not_tell_its_kind() {
+    let mut large = "1".to_string();
+    for _ in 0..13 {
+        large = format!("Two({large}, {large})");
+    }
+    let types = "const one: Nat = 1;\nconst half: Float = 0.5;\n\
+                 enum Two<A, B> = Two(A, B);\nenum C<F, G> = C { f: F, big: G };";
+    let options = crate::CheckOptions {
+        allow_refs: true,
+        ..Default::default()
+    };
+    let run = |big: &str, text: &str| {
+        let input = format!("C {{ f: [one, 2.5, half], big: {} }};", big);
+        typed_with(types, &input, &format!("#values.map(|v| {})", text), None, &options)
+    };
+    // The const is a Float here, because of the `2.5` beside it.
+    assert_eq!(run("1", "v.f[0] / 2").unwrap().trim(), "0.5;");
+    let e = run(&large, "v.f[0] / 2").unwrap_err();
+    assert!(e.contains("Cannot tell whether 1 is a Float"), "{}", e);
+    for (text, expected) in [("v.f[0]", "one;"), ("v.f[2] / 2", "0.25;"), ("one / 2", "0;")] {
+        for big in ["1", &large] {
+            assert_eq!(run(big, text).unwrap().trim(), expected, "{}", text);
+        }
     }
 }
 
@@ -2513,27 +2640,27 @@ fn the_parts_of_a_const_are_bound_with_its_type() {
 #[test]
 fn collected_elements_have_the_join_of_their_types() {
     // An [Int] and a [Float] make a [[Float]], as they would in the types, so the Int is read as a Float and a Float
-    // with the text of a whole number is not read as a Nat.
+    // with the text of a whole number is not read as a Nat. With `--type`, the branches would be refused.
     let types = "enum R = R { ints: [Int], floats: [Float], choose: Bool };";
     let input = "R { ints: [+1], floats: [1.5], choose: true };\nR { ints: [+1], floats: [1.5], choose: false };";
     let query = "#values.map(|r| if r.choose then r.ints else r.floats endif).collect().iter()\
                  .flat_map(|a| a.iter()).map(|n| n + 1)";
-    assert_eq!(typed(types, input, query, Some("R")).unwrap(), "2.0; 2.5;");
+    assert_eq!(typed(types, input, query, None).unwrap(), "2.0; 2.5;");
     let whole = "R { ints: [+1], floats: [5], choose: true };\nR { ints: [+1], floats: [5], choose: false };";
     let halves = "#values.map(|r| if r.choose then r.ints else r.floats endif).collect().iter()\
                   .flat_map(|a| a.iter()).map(|n| n / 2)";
-    assert_eq!(typed(types, whole, halves, Some("R")).unwrap(), "0.5; 2.5;");
+    assert_eq!(typed(types, whole, halves, None).unwrap(), "0.5; 2.5;");
 }
 
 #[test]
 fn collected_records_join_their_fields_by_name() {
     // The fields of the two records are declared in different orders, and are paired by name, so the join is
-    // { x: Float, y: Float } and the Int is read as a Float.
+    // { x: Float, y: Float } and the Int is read as a Float. With `--type`, the branches would be refused.
     let types = "enum R = R { p: { x: Int, y: Int }, q: { y: Float, x: Float }, choose: Bool };";
     let input = "R { p: { x: +1, y: +1 }, q: { y: 1.5, x: 5 }, choose: true };\n\
                  R { p: { x: +1, y: +1 }, q: { y: 1.5, x: 5 }, choose: false };";
     let query = "#values.map(|r| if r.choose then r.p else r.q endif).collect().iter().map(|v| v.x / 2)";
-    assert_eq!(typed(types, input, query, Some("R")).unwrap(), "0.5; 2.5;");
+    assert_eq!(typed(types, input, query, None).unwrap(), "0.5; 2.5;");
 }
 
 #[test]

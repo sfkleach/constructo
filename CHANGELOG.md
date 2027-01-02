@@ -48,6 +48,14 @@ Following the style in https://keepachangelog.com/en/1.0.0/
   written where a `Float` is asked for. It was rounded to the nearest `f64`, so where `f` holds `9007199254740993`,
   `v.f == 9007199254740993` was false. A large number is now written in full, and not as `1.0e26`, and one that
   is too large for an `f64` can be cast, though arithmetic on it is still an error.
+- The branches of an `if` or a `match` in a typed `query` may not hold numbers of different kinds in the same place, so
+  `if c then [v.n] else [v.f] endif` is refused if the types show it. Its elements were a `Nat` or a `Float` by the
+  branch that was taken. A branch that is itself a written number still adapts to the others.
+- `null` has the type of `None` in a typed `query`, an `Option`. So the branches `{ round: true }` and `{ round: null }`
+  are refused, as they are with `None`. Write `{ round: Some(true) }`.
+- Where the types say that a number is a `Float` or an `Int`, it is not an index or a count for `take` and the like, and
+  a `Float` is not a number of days for `add_days`, however it is written. It was refused only with `--type`, or if the
+  text showed it. Cast it, as in `xs[v.f as Nat]`.
 - In the API of `constructo-runtime`, `query::eval::Typing` has the new field `must_tell`.
 
 ### Added

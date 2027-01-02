@@ -352,7 +352,10 @@ another type, a new value that cannot fit where `update` puts it, and a `match`
 that does not cover every constructor of its enum. The operands of operators, the
 arguments of methods, conditions, guards, indexes and literal patterns must fit
 the types. The branches of an `if`, the arms of a `match` and the elements of an
-array must have a common type, whichever of them would be taken.
+array must have a common type, whichever of them would be taken. A written number
+that is a branch adapts to the others, but numbers inside the branches must be of
+one kind, so `[v.n]` and `[v.f]` are not branches of one `if` where `n` is a `Nat`
+and `f` a `Float`.
 
 Checked and unchecked processing give the same result whenever both succeed,
 given types that agree with the distinctions that the text shows; either may

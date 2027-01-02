@@ -11,7 +11,7 @@ use super::syntax::*;
 use super::temporal;
 use super::types::{
     in_doubt, in_doubt_as_part, known, number_type, open, outline, settled, unknown, unmarked, untouched, vague,
-    Agreement, TypeArguments, Types,
+    widenable, Agreement, TypeArguments, Types,
 };
 use crate::ast::{Argument, Member, TaggedBody, Type, Value, ValueKind, VariantBody};
 use crate::diagnostics::{Diagnostic, Pos};
@@ -252,7 +252,7 @@ fn type_found(ty: Ty, value: &Value) -> Option<Ty> {
     if !vague(&ty) {
         return Some(ty).filter(known);
     }
-    Some(outline(value, |name| tagged_type(name, true)))
+    Some(outline(value, |name| widenable(&tagged_type(name, true))))
 }
 
 /// The part of an item at `index` among its elements, members or arguments, which is `value`, with its type if the
@@ -345,7 +345,7 @@ fn some(item: Item) -> Item {
     // The Option is put where what it holds came from, so only the parts of what it holds need recording.
     let parts = parts_from([&item], &src, file);
     // The Option keeps the type of what it holds, so that it is known again when it is taken out.
-    let ty = Ty::Enum(PRELUDE_OPTION.to_string(), Rc::new(vec![type_of(&item)]));
+    let ty = option_type(type_of(&item));
     let arg = Argument {
         name: None,
         pos,
@@ -353,15 +353,21 @@ fn some(item: Item) -> Item {
     };
     let mut result = made(tagged("Some", Some(TaggedBody::Tuple(vec![arg]))), pos, &src, false);
     result.file = file;
-    result.ty = Some(ty);
+    result.ty = ty;
     result.parts = parts;
     result
 }
 
 fn none(pos: Pos) -> Item {
     let mut none = made(tagged("None", None), pos, &query_src(), false);
-    none.ty = Some(Ty::Enum(PRELUDE_OPTION.to_string(), Rc::new(vec![open()])));
+    none.ty = option_type(open());
     none
+}
+
+/// The type of an Option, in a typed query. An untyped one records no type, since its `update` checks none and could
+/// leave one that is no longer right.
+fn option_type(of: Ty) -> Option<Ty> {
+    typing().map(|_| Ty::Enum(PRELUDE_OPTION.to_string(), Rc::new(vec![of])))
 }
 
 /// The name of a constructor or const of the prelude, with `true` and `True` made one, and `null` and `None`, since
@@ -1255,13 +1261,14 @@ fn elements(of: &Item) -> Option<&Vec<Value>> {
 
 fn index_of(index: &Item) -> R<usize> {
     kind_told(index)?;
-    match &index.value.kind {
-        ValueKind::Nat(t) => t
+    // The kind is that of its type, since a whole number that is written in a Float field is a Float.
+    match num(index) {
+        Some((NumKind::Nat, t)) => t
             .parse::<usize>()
             .or_else(|_| at_item(index, format!("{} is too large to be an index", t))),
         _ => at_item(
             index,
-            format!("An index must be a Nat, and this is {}", describe(&index.value)),
+            format!("An index must be a Nat, and this is {}", describe_item(index)),
         ),
     }
 }
@@ -1989,12 +1996,12 @@ fn temporal_method(
         temporal::Method::Add => {
             let count = argument()?;
             kind_told(&count)?;
-            let number = match &count.value.kind {
-                ValueKind::Nat(text) | ValueKind::Int(text) => text.parse::<i64>().ok(),
+            let number = match num(&count) {
+                Some((NumKind::Nat | NumKind::Int, text)) => text.parse::<i64>().ok(),
                 _ => {
                     return at_item(
                         &count,
-                        format!("{} takes an Int or a Nat, and this is {}", name, describe(&count.value)),
+                        format!("{} takes an Int or a Nat, and this is {}", name, describe_item(&count)),
                     )
                 }
             };

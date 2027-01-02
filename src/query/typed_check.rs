@@ -14,7 +14,7 @@ use super::parser::QUERY_NAME;
 use super::syntax::*;
 use super::temporal;
 use super::types::{agree, compatible, is_open, known, number_type, open, type_name, unites, written};
-use super::types::{written_type, Agreement, TypeArguments, Types};
+use super::types::{shared_pair, written_type, Agreement, Compared, SharedPair, TypeArguments, Types};
 use crate::ast::{Argument, EnumDecl, Type, Value, ValueKind, Variant, VariantBody};
 use crate::diagnostics::{Diagnostic, Pos};
 use crate::typecheck::{bind_arguments, TemporalType, Ty};
@@ -328,7 +328,11 @@ impl<'t> Checker<'t> {
             ExprKind::Values => Ok(TK::Iter(self.target.clone())),
             ExprKind::Var(name) => val(match self.scope.iter().rev().find(|(n, _)| n == name) {
                 Some((_, ty)) => ty.clone(),
-                None => matches!(name.as_str(), "true" | "false").then(bool_type),
+                None => match name.as_str() {
+                    "true" | "false" => Some(bool_type()),
+                    "null" => Some(option_of(open())),
+                    _ => None,
+                },
             }),
             ExprKind::Const(name) => val(self.types.constant(name).and_then(|(_, ty)| ty.clone())),
             ExprKind::Lit(lit) => val(Some(match lit {
@@ -358,7 +362,7 @@ impl<'t> Checker<'t> {
                 for item in items {
                     found.push((item, self.value(item)?));
                 }
-                agreeing("The elements of an array are", &found)?;
+                agreeing("The elements of an array are", &found, together)?;
                 // Nothing fixes the type of the elements of an empty array.
                 let element = if items.is_empty() {
                     Some(open())
@@ -424,7 +428,7 @@ impl<'t> Checker<'t> {
                     found.push((then, self.value(then)?));
                 }
                 found.push((&**otherwise, self.value(otherwise)?));
-                agreeing("The branches give", &found)?;
+                agreeing("The branches give", &found, equated)?;
                 val(branch_type(&found))
             }
             ExprKind::Match { scrutinee, arms } => {
@@ -443,7 +447,7 @@ impl<'t> Checker<'t> {
                 if let Some(ty) = &ty {
                     self.exhaustive(ty, arms, pos)?;
                 }
-                agreeing("The arms give", &found)?;
+                agreeing("The arms give", &found, equated)?;
                 val(branch_type(&found))
             }
             ExprKind::Matches(subject, pattern) => {
@@ -676,7 +680,7 @@ impl<'t> Checker<'t> {
                     together(&format!("{} is given", symbol), item.pos, (x, &of), (item, &ty))?;
                     found.push((item, ty));
                 }
-                agreeing("The elements of an array are", &found)?;
+                agreeing("The elements of an array are", &found, together)?;
                 // The elements have one type, which their numbers have been widened to, and no element is compared as
                 // it is written: `[1, 2]` is a `[Nat]`, whatever is looked for in it.
                 if let (Some(element), Some(first)) = (element_type(&found), items.first()) {
@@ -1498,6 +1502,10 @@ fn enclosing(ty: Ty) -> Ty {
 
 /// Whether the written numbers inside two types can each be of the kind that the other type has in its place.
 fn literals_fit(a: &Ty, b: &Ty) -> bool {
+    literals_fit_in(a, b, &mut Compared::default())
+}
+
+fn literals_fit_in<'t>(a: &'t Ty, b: &'t Ty, done: &mut Compared<'t>) -> bool {
     let number = |ty: &Ty| match ty {
         Ty::Nat => Some(NumKind::Nat),
         Ty::Int => Some(NumKind::Int),
@@ -1508,13 +1516,13 @@ fn literals_fit(a: &Ty, b: &Ty) -> bool {
         (Some(_), Some(_)) => true,
         (Some(k), None) => !known(b) || number(b).is_some_and(|l| compatible_numbers(k, true, l, false)),
         (None, Some(l)) => !known(a) || number(a).is_some_and(|k| compatible_numbers(k, false, l, true)),
-        (None, None) if shared(a, b) => true,
+        (None, None) if shared(a, b) || done.already(a, b) => true,
         (None, None) => match (a, b) {
-            (Ty::Array(x), Ty::Array(y)) => literals_fit(x, y),
+            (Ty::Array(x), Ty::Array(y)) => literals_fit_in(x, y, done),
             (Ty::Record(xs), Ty::Record(ys)) => xs
                 .iter()
-                .all(|(n, x)| ys.iter().all(|(m, y)| n != m || literals_fit(x, y))),
-            (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs.iter().zip(ys.iter()).all(|(x, y)| literals_fit(x, y)),
+                .all(|(n, x)| ys.iter().all(|(m, y)| n != m || literals_fit_in(x, y, done))),
+            (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs.iter().zip(ys.iter()).all(|(x, y)| literals_fit_in(x, y, done)),
             _ => true,
         },
     }
@@ -1534,18 +1542,22 @@ fn shared(a: &Ty, b: &Ty) -> bool {
 
 /// Whether two types are the same, written numbers included.
 fn identical(a: &Ty, b: &Ty) -> bool {
+    identical_parts(a, b, &mut Compared::default())
+}
+
+fn identical_parts<'t>(a: &'t Ty, b: &'t Ty, done: &mut Compared<'t>) -> bool {
     match (a, b) {
-        _ if shared(a, b) => true,
-        (Ty::Array(x), Ty::Array(y)) => identical(x, y),
+        _ if shared(a, b) || done.already(a, b) => true,
+        (Ty::Array(x), Ty::Array(y)) => identical_parts(x, y, done),
         (Ty::Record(xs), Ty::Record(ys)) => {
             xs.len() == ys.len()
                 && xs
                     .iter()
                     .zip(ys.iter())
-                    .all(|((n, x), (m, y))| n == m && identical(x, y))
+                    .all(|((n, x), (m, y))| n == m && identical_parts(x, y, done))
         }
         (Ty::Enum(n, xs), Ty::Enum(m, ys)) => {
-            n == m && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| identical(x, y))
+            n == m && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| identical_parts(x, y, done))
         }
         _ => written(a).map_or_else(|| same(a, b), |kind| written(b) == Some(kind)),
     }
@@ -1555,6 +1567,11 @@ fn identical(a: &Ty, b: &Ty) -> bool {
 /// of two written numbers the wider kind is kept. An open type gives way to the other. There is none if numbers of
 /// different kinds meet, even inside the types, since what is known of a branch has to hold whichever is taken.
 fn merge(a: &Ty, b: &Ty) -> Option<Ty> {
+    merge_parts(a, b, &mut HashMap::new())
+}
+
+/// Merges two types as `merge` does. `done` has the pairs of shared parts so far.
+fn merge_parts<'t>(a: &'t Ty, b: &'t Ty, done: &mut HashMap<SharedPair<'t>, Ty>) -> Option<Ty> {
     use std::rc::Rc;
     if is_open(a) {
         return Some(b.clone());
@@ -1562,18 +1579,22 @@ fn merge(a: &Ty, b: &Ty) -> Option<Ty> {
     if is_open(b) || shared(a, b) {
         return Some(a.clone());
     }
+    let pair = shared_pair(a, b);
+    if let Some(merged) = pair.and_then(|pair| done.get(&pair)) {
+        return Some(merged.clone());
+    }
     let number = |ty: &Ty| matches!(ty, Ty::Nat | Ty::Int | Ty::Float);
-    match (written(a), written(b)) {
+    let merged = match (written(a), written(b)) {
         (Some(x), Some(y)) => Some(written_type(if widens(x, y) { y } else { x })),
         (Some(_), None) => (number(b) && literals_fit(a, b)).then(|| b.clone()),
         (None, Some(_)) => (number(a) && literals_fit(a, b)).then(|| a.clone()),
         (None, None) => match (a, b) {
-            (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(Rc::new(merge(x, y)?))),
+            (Ty::Array(x), Ty::Array(y)) => Some(Ty::Array(Rc::new(merge_parts(x, y, done)?))),
             (Ty::Record(xs), Ty::Record(ys)) if xs.len() == ys.len() => {
                 let fields = xs
                     .iter()
                     .zip(ys.iter())
-                    .map(|((n, x), (m, y))| (n == m).then(|| merge(x, y))?.map(|ty| (n.clone(), ty)))
+                    .map(|((n, x), (m, y))| (n == m).then(|| merge_parts(x, y, done))?.map(|ty| (n.clone(), ty)))
                     .collect::<Option<Vec<_>>>()?;
                 Some(Ty::Record(Rc::new(fields)))
             }
@@ -1581,13 +1602,17 @@ fn merge(a: &Ty, b: &Ty) -> Option<Ty> {
                 let args = xs
                     .iter()
                     .zip(ys.iter())
-                    .map(|(x, y)| merge(x, y))
+                    .map(|(x, y)| merge_parts(x, y, done))
                     .collect::<Option<Vec<_>>>()?;
                 Some(Ty::Enum(n.clone(), Rc::new(args)))
             }
             _ => same(a, b).then(|| a.clone()),
         },
+    }?;
+    if let Some(pair) = pair {
+        done.insert(pair, merged.clone());
     }
+    Some(merged)
 }
 
 /// The type of the result of arithmetic: that of an operand that is a value, or else the wider of the written kinds, if
@@ -1701,6 +1726,10 @@ fn equated(said: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty>
 /// The kinds of the first two numbers that are in the same place inside two types and are of different kinds. A written
 /// number is not one of them, since it adapts.
 fn unlike_numbers(a: &Ty, b: &Ty) -> Option<(NumKind, NumKind)> {
+    unlike_numbers_in(a, b, &mut Compared::default())
+}
+
+fn unlike_numbers_in<'t>(a: &'t Ty, b: &'t Ty, done: &mut Compared<'t>) -> Option<(NumKind, NumKind)> {
     let number = |ty: &Ty| match ty {
         Ty::Nat => Some(NumKind::Nat),
         Ty::Int => Some(NumKind::Int),
@@ -1708,13 +1737,16 @@ fn unlike_numbers(a: &Ty, b: &Ty) -> Option<(NumKind, NumKind)> {
         _ => None,
     };
     match (a, b) {
-        _ if shared(a, b) => None,
-        (Ty::Array(x), Ty::Array(y)) => unlike_numbers(x, y),
+        _ if shared(a, b) || done.already(a, b) => None,
+        (Ty::Array(x), Ty::Array(y)) => unlike_numbers_in(x, y, done),
         (Ty::Record(xs), Ty::Record(ys)) => xs.iter().find_map(|(n, x)| {
             let (_, y) = ys.iter().find(|(m, _)| n == m)?;
-            unlike_numbers(x, y)
+            unlike_numbers_in(x, y, done)
         }),
-        (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs.iter().zip(ys.iter()).find_map(|(x, y)| unlike_numbers(x, y)),
+        (Ty::Enum(_, xs), Ty::Enum(_, ys)) => xs
+            .iter()
+            .zip(ys.iter())
+            .find_map(|(x, y)| unlike_numbers_in(x, y, done)),
         _ => number(a).zip(number(b)).filter(|(k, l)| k != l),
     }
 }
@@ -1751,18 +1783,23 @@ fn together(said: &str, pos: Pos, a: (&Expr, &Option<Ty>), b: (&Expr, &Option<Ty
     )
 }
 
+/// Refuses two values that do not go together, each with its type if that is known, in a message that starts with what
+/// is said of them.
+type Refuse = fn(&str, Pos, (&Expr, &Option<Ty>), (&Expr, &Option<Ty>)) -> R<()>;
+
 /// Refuses branches of an `if`, arms of a `match` or elements of an array of which any two have no type together, at
-/// the later of the two. Every pair has to agree, since a literal adapts to a type that another literal does not. One
-/// that is like an earlier one is not kept to compare with, so that a long array of like elements is not compared pair
-/// by pair.
-fn agreeing(said: &str, found: &[(&Expr, Option<Ty>)]) -> R<()> {
+/// the later of the two, as `refuse` finds. That is `together` for the elements of an array, inside which a number
+/// widens, and `equated` for branches: only one is taken, and the numbers inside it stay as they are. Every pair has to
+/// agree, since a literal adapts to a type that another literal does not. One that is like an earlier one is not kept
+/// to compare with, so that a long array of like elements is not compared pair by pair.
+fn agreeing(said: &str, found: &[(&Expr, Option<Ty>)], refuse: Refuse) -> R<()> {
     let mut unlike: Vec<(&Expr, &Option<Ty>)> = Vec::new();
     for (expr, ty) in found {
         let Some(kind) = fixed(expr, ty) else {
             continue;
         };
         for (earlier, earlier_ty) in &unlike {
-            together(said, expr.pos, (earlier, earlier_ty), (expr, ty))?;
+            refuse(said, expr.pos, (earlier, earlier_ty), (expr, ty))?;
         }
         let alike = |(e, t): &(&Expr, &Option<Ty>)| {
             fixed(e, t) == Some(kind)
@@ -2126,6 +2163,7 @@ mod tests {
             "#values.map(|e| e.fs == [1])",
             "#values.map(|e| e.s == { a: 1 })",
             "#values.map(|e| Box(1) == e.p)",
+            "#values.map(|e| if true then e.ns else e.fs endif)",
         ] {
             assert!(check(query).is_err(), "{query}");
         }
@@ -2138,7 +2176,6 @@ mod tests {
             "#values.map(|e| e.update(|e| e.p = Box(1)))",
             "#values.map(|e| e.update(|e| e.fs = [1]))",
             "#values.map(|e| [e.fs, [1]].contains([2.5]))",
-            "#values.map(|e| if true then e.ns else e.fs endif)",
         ] {
             check(query).unwrap_or_else(|e| panic!("{query}: {e}"));
         }
